@@ -20,6 +20,7 @@ const PHOTO_REFRESH_SECONDS = 15;
 
 let picturePoolCache = {time: 0, pools: []};
 const pictureAssignments = new Map();
+const PHOTO_SETTINGS_KEY = 'photos-directories';
 
 function collectPictures(directory, images, seenDirectories, depth = 0) {
 	if (!directory || depth > 4 || images.length >= 300) return;
@@ -73,21 +74,29 @@ function invalidatePicturePool() {
 	picturePoolCache = {time: 0, pools: []};
 };
 
-function picturePools(force = false) {
-	const now = Date.now();
-
-	if (!force && now - picturePoolCache.time < PHOTO_CACHE_TTL_MS) {
-		return picturePoolCache.pools;
+function getConfiguredDirectories(settings) {
+	const directories = settings?.get_strv(PHOTO_SETTINGS_KEY) ?? [];
+	if (directories && directories.length > 0) {
+		return directories.map(dir => GLib.build_filenamev([GLib.get_home_dir(), dir]));
 	};
-
 	const homeDir = GLib.get_home_dir();
 	const picturesDir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) ?? GLib.build_filenamev([homeDir, 'Pictures']);
 	const downloadsDir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) ?? GLib.build_filenamev([homeDir, 'Downloads']);
-	const searchRoots = [
+	return [
 		GLib.build_filenamev([picturesDir, 'Camera']),
 		GLib.build_filenamev([picturesDir, 'Screenshots']),
 		downloadsDir,
 	];
+};
+
+function picturePools(force = false, settings = null) {
+	const now = Date.now();
+
+	if (!force && !settings && now - picturePoolCache.time < PHOTO_CACHE_TTL_MS) {
+		return picturePoolCache.pools;
+	};
+
+	const searchRoots = getConfiguredDirectories(settings);
 
 	picturePoolCache = {
 		time: now,
@@ -113,8 +122,8 @@ function stablePictureIndex(widgetId, length) {
 	return hash % length;
 };
 
-function assignPictureFile(assignment, force = false, excludedPath = null) {
-	const pools = picturePools(force);
+function assignPictureFile(assignment, force = false, excludedPath = null, settings = null) {
+	const pools = picturePools(force, settings);
 	const currentPath = pictureAssignments.get(assignment) ?? null;
 	const poolPaths = new Set(pools.flatMap(pool => pool.map(filePath)));
 	const usedPaths = new Set([...pictureAssignments.entries()].filter(([key, path]) => key !== assignment && poolPaths.has(path)).map(([, path]) => path));
@@ -163,7 +172,7 @@ function releasePictureFile(assignment, file) {
 
 const PhotoFrame = GObject.registerClass(
 	class PhotoFrame extends St.Widget {
-		_init(assignment, file, radius) {
+		_init(assignment, file, radius, settings) {
 			super._init({
 				style_class: 'widget-photo',
 				x_expand: true,
@@ -175,6 +184,7 @@ const PhotoFrame = GObject.registerClass(
 			this._assignment = assignment;
 			this._radius = radius;
 			this._file = null;
+			this._settings = settings;
 			this._setFile(file);
 
 			this._refreshTimeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, PHOTO_REFRESH_SECONDS, () => {
@@ -183,7 +193,7 @@ const PhotoFrame = GObject.registerClass(
 					return GLib.SOURCE_REMOVE;
 				};
 
-				this._refreshFile(false);
+				this._refreshFile(false, this._settings);
 				return GLib.SOURCE_CONTINUE;
 			});
 
@@ -215,7 +225,7 @@ const PhotoFrame = GObject.registerClass(
 			return true;
 		};
 
-		_refreshFile(force, excludedPath = null) {
+		_refreshFile(force, excludedPath = null, settings = null) {
 			const currentPath = filePath(this._file);
 
 			if (currentPath && !this._file.query_exists(null)) {
@@ -224,7 +234,7 @@ const PhotoFrame = GObject.registerClass(
 				invalidatePicturePool();
 			};
 
-			return this._setFile(assignPictureFile(this._assignment, force, excludedPath));
+			return this._setFile(assignPictureFile(this._assignment, force, excludedPath, settings));
 		};
 	}
 );
@@ -233,9 +243,9 @@ export function style(theme) {
 	return surfaceStyle(theme, {background: null, border: false});
 };
 
-export function render({body, widget, theme}) {
+export function render({body, widget, theme, settings}) {
 	const assignment = {seed: widget.id};
-	const frame = new PhotoFrame(assignment, assignPictureFile(assignment), theme.radius);
+	const frame = new PhotoFrame(assignment, assignPictureFile(assignment, false, null, settings), theme.radius, settings);
 
 	body.add_style_class_name('widget-photos-body');
 	body.set_clip_to_allocation(true);
