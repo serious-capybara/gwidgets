@@ -135,6 +135,38 @@ export default class WidgetsPreferences extends ExtensionPreferences {
 			_('Prevent browser media sessions from taking over the Music widget')
 		));
 
+	group.add(this._switchRow(
+		settings,
+		'photos-enable-slide-show',
+		_('Enable slide show'),
+		_('Cycle through photos automatically')
+	));
+
+	group.add(this._spinRow(
+		settings,
+		'photos-slide-interval',
+		_('Slide show interval (seconds)'),
+		_('Time between photo changes'),
+		5,
+		300,
+		5,
+		30
+	));
+
+	const photoPathsRow = new Adw.EntryRow({
+		title: _('Photo directories'),
+		text: settings.get_strv('photos-directories').join('\n'),
+		show_apply_button: true,
+	});
+	photoPathsRow.set_tooltip_text(_('One directory path per line. Leave empty to use default locations (Pictures, Camera, Screenshots, Downloads)'));
+	photoPathsRow.connect('apply', () => {
+		const paths = photoPathsRow.get_text().split('\n')
+			.map(value => value.trim())
+			.filter(value => value.length > 0);
+		settings.set_strv('photos-directories', paths);
+	});
+	group.add(photoPathsRow);
+
 		group.add(this._switchRow(
 			settings,
 			'music-blurred-background',
