@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 
 import St from 'gi://St';
@@ -15,26 +16,36 @@ import {DesktopAppLauncher} from './appLauncher.js';
 
 
 export class DesktopRenderer {
-	constructor(settings, layout, theme, workspaceIntegration, onRemove) {
+	constructor(settings, layout, theme, workspaceIntegration, onRemove, ensureStylesheet = null) {
 		this._layoutSettings = settings;
 		this._layout = layout;
 		this._theme = theme;
 		this._workspaceIntegration = workspaceIntegration;
+		this._ensureStylesheet = ensureStylesheet;
 		this._layer = null;
 		this._views = new Map();
 		this._editMode = false;
+		this._rebuildIdleId = 0;
 		this._editor = new DesktopEditor(this, layout, theme, onRemove);
 		this._appLauncher = new DesktopAppLauncher(this);
 	};
 
 	enable() {
 		this._createLayer();
-		this.rebuild();
 		this._appLauncher.enable();
 		Main.layoutManager.connectObject('monitors-changed', () => this._syncLayerGeometry(), this);
+		this._rebuildIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+			this._rebuildIdleId = 0;
+			this.rebuild();
+			return GLib.SOURCE_REMOVE;
+		});
 	};
 
 	destroy() {
+		if (this._rebuildIdleId) {
+			GLib.Source.remove(this._rebuildIdleId);
+			this._rebuildIdleId = 0;
+		};
 		Main.layoutManager.disconnectObject(this);
 		this._appLauncher.destroy();
 		this._destroyLayer();
@@ -43,6 +54,7 @@ export class DesktopRenderer {
 		this._layout = null;
 		this._theme = null;
 		this._workspaceIntegration = null;
+		this._ensureStylesheet = null;
 	};
 
 	get layer() {
@@ -94,7 +106,7 @@ export class DesktopRenderer {
 
 		this._layer = new St.Widget({
 			style_class: 'widget-layer',
-			reactive: true,
+			reactive: false,
 			x_expand: true,
 			y_expand: true,
 		});
@@ -113,7 +125,9 @@ export class DesktopRenderer {
 		this._layer.set_position(monitor.x, monitor.y);
 		this._layer.set_size(monitor.width, monitor.height);
 		raiseActor(this._layer);
-		this.resolveLayout(null, false, true);
+		if (!this._rebuildIdleId) {
+			this.resolveLayout(null, false, true);
+		};
 
 		this._workspaceIntegration.queueSync();
 	};
@@ -160,6 +174,11 @@ export class DesktopRenderer {
 
 	rebuild() {
 		if (!this._layer) return;
+
+		if (this._rebuildIdleId) {
+			GLib.Source.remove(this._rebuildIdleId);
+			this._rebuildIdleId = 0;
+		};
 
 		this._editor.cancelDrag();
 		const oldViews = [...this._views.values()];
@@ -239,6 +258,7 @@ export class DesktopRenderer {
 
 
 	_renderWidget(widget, host, theme, editMode, interactive = true) {
+		this._ensureStylesheet?.(widget.type);
 		host.destroy_all_children();
 		const widgetModule = WIDGETS.get(widget.type);
 

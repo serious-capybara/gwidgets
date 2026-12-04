@@ -1,7 +1,17 @@
 import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
+
+const LAYOUT_KEY = 'layout-json';
+const DEFAULT_PLACED_WIDGETS = [
+	{id: 'clock-default', type: 'clock'},
+	{id: 'calendar-default', type: 'calendar'},
+	{id: 'weather-default', type: 'weather'},
+	{id: 'photos-default', type: 'photos'},
+	{id: 'battery-default', type: 'battery'},
+];
 
 const MODIFIER_KEYVALS = new Set([
 	Gdk.KEY_Shift_L, Gdk.KEY_Shift_R,
@@ -102,6 +112,40 @@ export function createEntryRow(settings, key, title, {
 	});
 
 	return row;
+}
+
+export function getPlacedWidgets(settings) {
+	const raw = settings?.get_string(LAYOUT_KEY)?.trim();
+	if (!raw) {
+		return DEFAULT_PLACED_WIDGETS.map(widget => ({...widget}));
+	};
+
+	try {
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed?.widgets)) {
+			return DEFAULT_PLACED_WIDGETS.map(widget => ({...widget}));
+		};
+		return parsed.widgets
+			.filter(widget => widget && widget.id && widget.type)
+			.map(widget => ({id: String(widget.id), type: String(widget.type)}));
+	} catch {
+		return DEFAULT_PLACED_WIDGETS.map(widget => ({...widget}));
+	};
+}
+
+export function bindSingleInstanceDescription(group, settings, type, baseText, _) {
+	const update = () => {
+		const match = getPlacedWidgets(settings).find(widget => widget.type === type);
+		const safeId = match ? GLib.markup_escape_text(match.id, -1) : null;
+		const instanceInfo = safeId
+			? _('Single instance (ID: %s)').replace('%s', safeId)
+			: _('Single instance (Not placed on desktop)');
+		group.set_description(`${baseText} · ${instanceInfo}`);
+	};
+
+	update();
+	const signalId = settings.connect(`changed::${LAYOUT_KEY}`, update);
+	group.connect('destroy', () => settings.disconnect(signalId));
 }
 
 export function createLinkRow(window, title, subtitle, iconName, uri) {

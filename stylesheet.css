@@ -198,9 +198,22 @@ StWidget.widget.widget-blurred-surface {
 	spacing: 6px;
 }
 
+.widget-gallery-title-row {
+	spacing: 8px;
+}
+
 .widget-gallery-preview-title {
 	font-size: 14px;
 	font-weight: 600;
+}
+
+.widget-gallery-added-badge {
+	font-size: 11px;
+	font-weight: 700;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background-color: rgba(255, 255, 255, 0.14);
+	color: rgba(255, 255, 255, 0.78);
 }
 
 .widget-gallery-size-label {

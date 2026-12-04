@@ -1,11 +1,13 @@
 import Adw from 'gi://Adw';
 import Gtk from 'gi://Gtk';
-import {createPhotosPreferencesGroup} from '../widgets/photos/preferences.js';
+import {populatePhotosPreferencesPage} from '../widgets/photos/preferences.js';
 import {
+	bindSingleInstanceDescription,
 	createEntryRow,
 	createLinkRow,
 	createSpinRow,
 	createSwitchRow,
+	getPlacedWidgets,
 	showToast,
 } from './helpers.js';
 
@@ -18,13 +20,83 @@ const SOURCE_URL = 'https://github.com/TheRealSourcer/widgets';
 const ISSUES_URL = `${SOURCE_URL}/issues`;
 const OPEN_METEO_URL = 'https://open-meteo.com/';
 
+function createMultiInstanceOverviewPage({settings, type, title, itemLabel, iconName, description, _}) {
+	const page = new Adw.PreferencesPage({title, icon_name: iconName});
+
+	const group = new Adw.PreferencesGroup({
+		title,
+		description,
+	});
+
+	let dynamicRows = [];
+	const rebuild = () => {
+		for (const row of dynamicRows) {
+			group.remove(row);
+		};
+		dynamicRows = [];
+
+		const matches = getPlacedWidgets(settings).filter(widget => widget.type === type);
+		if (matches.length === 0) {
+			const emptyRow = new Adw.ActionRow({
+				title: _('Not placed on desktop'),
+				subtitle: _('Add this widget from the gallery (Super+W) to create a new instance.'),
+			});
+			emptyRow.add_prefix(new Gtk.Image({icon_name: iconName}));
+			group.add(emptyRow);
+			dynamicRows.push(emptyRow);
+			return;
+		};
+
+		matches.forEach((widget, index) => {
+			const row = new Adw.ActionRow({
+				title: `${itemLabel} ${index + 1}`,
+				subtitle: _('Widget ID: %s · Independent data').replace('%s', widget.id),
+				use_markup: false,
+			});
+			row.add_prefix(new Gtk.Image({icon_name: iconName}));
+			group.add(row);
+			dynamicRows.push(row);
+		});
+	};
+
+	rebuild();
+	const signalId = settings.connect('changed::layout-json', rebuild);
+	page.connect('destroy', () => settings.disconnect(signalId));
+
+	page.add(group);
+	return page;
+}
+
 export function createPhotosPage({settings, window, _}) {
 	const page = new Adw.PreferencesPage({
 		title: _('Photos Widget'),
 		icon_name: 'image-x-generic-symbolic',
 	});
-	page.add(createPhotosPreferencesGroup(settings, window, _));
-	return page;
+	return populatePhotosPreferencesPage(page, settings, window, _);
+}
+
+export function createTasksPage({settings, _}) {
+	return createMultiInstanceOverviewPage({
+		settings,
+		type: 'todo',
+		title: _('Tasks Widget'),
+		itemLabel: _('Tasks'),
+		iconName: 'view-list-symbolic',
+		description: _('Multiple instances supported · Each widget saves its own task list by ID directly on the desktop.'),
+		_,
+	});
+}
+
+export function createAppLauncherPage({settings, _}) {
+	return createMultiInstanceOverviewPage({
+		settings,
+		type: 'applauncher',
+		title: _('App Launcher Widget'),
+		itemLabel: _('App Launcher'),
+		iconName: 'view-app-grid-symbolic',
+		description: _('Multiple instances supported · Each launcher saves its own pinned apps by ID directly on the desktop.'),
+		_,
+	});
 }
 
 export function createScreenTimePage({settings, _}) {
@@ -35,8 +107,14 @@ export function createScreenTimePage({settings, _}) {
 
 	const group = new Adw.PreferencesGroup({
 		title: _('Screen Time'),
-		description: _('Configure local application usage history retention.'),
 	});
+	bindSingleInstanceDescription(
+		group,
+		settings,
+		'screentime',
+		_('Configure local application usage retention'),
+		_
+	);
 
 	group.add(createSpinRow(
 		settings,
@@ -58,8 +136,14 @@ export function createMusicPage({settings, _}) {
 
 	const playbackGroup = new Adw.PreferencesGroup({
 		title: _('Playback Sources'),
-		description: _('Control which media players appear in the Music widget.'),
 	});
+	bindSingleInstanceDescription(
+		playbackGroup,
+		settings,
+		'music',
+		_('Control which media players appear in the Music widget'),
+		_
+	);
 
 	playbackGroup.add(createSwitchRow(
 		settings,
@@ -97,8 +181,14 @@ export function createWeatherPage({settings, window, toastOverlay, _}) {
 
 	const group = new Adw.PreferencesGroup({
 		title: _('Weather Location'),
-		description: _('Set a custom city or leave empty to follow the GNOME Weather app.'),
 	});
+	bindSingleInstanceDescription(
+		group,
+		settings,
+		'weather',
+		_('Set a custom city or sync with GNOME Weather'),
+		_
+	);
 
 	const locationRow = createEntryRow(settings, 'weather-location', _('City name'), {
 		tooltip: _('City for Open-Meteo, for example New York or Tokyo'),
@@ -147,8 +237,14 @@ export function createDigitalClockPage({settings, _}) {
 
 	const group = new Adw.PreferencesGroup({
 		title: _('Time Display'),
-		description: _('Customize how time is formatted in the Digital Clock widget.'),
 	});
+	bindSingleInstanceDescription(
+		group,
+		settings,
+		'digitalclock',
+		_('Customize Digital Clock formatting'),
+		_
+	);
 
 	const formatRow = new Adw.ComboRow({
 		title: _('Clock format'),
@@ -206,8 +302,14 @@ export function createGitHubPage({settings, toastOverlay, _}) {
 
 	const group = new Adw.PreferencesGroup({
 		title: _('Profile and Theme'),
-		description: _('Configure the public GitHub profile displayed by GitHub Activity widgets.'),
 	});
+	bindSingleInstanceDescription(
+		group,
+		settings,
+		'github',
+		_('Configure the public GitHub profile'),
+		_
+	);
 
 	group.add(createEntryRow(settings, 'github-username', _('GitHub username'), {
 		tooltip: _('Public GitHub handle (without @)'),
@@ -234,8 +336,14 @@ export function createStocksPage({settings, toastOverlay, _}) {
 
 	const group = new Adw.PreferencesGroup({
 		title: _('Watchlist'),
-		description: _('Add up to 8 market ticker symbols (for example ^GSPC, AAPL, MSFT).'),
 	});
+	bindSingleInstanceDescription(
+		group,
+		settings,
+		'stocks',
+		_('Add up to 8 market ticker symbols (for example ^GSPC, AAPL, MSFT)'),
+		_
+	);
 
 	const addRow = new Adw.EntryRow({
 		title: _('Add ticker symbol'),

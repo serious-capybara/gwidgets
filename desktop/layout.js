@@ -1,6 +1,6 @@
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {DEFAULT_WIDGETS, WIDGETS, WIDGET_SIZES, GRID_SIZE, WIDGET_GAP, SMALL_WIDGET_SIZE, MEDIUM_WIDGET_WIDTH, supportedWidgetSize} from './catalog.js';
+import {DEFAULT_WIDGETS, WIDGETS, WIDGET_SIZES, GRID_SIZE, WIDGET_GAP, SMALL_WIDGET_SIZE, MEDIUM_WIDGET_WIDTH, allowsMultipleWidgets, supportedWidgetSize} from './catalog.js';
 
 const LAYOUT_KEY = 'layout-json';
 
@@ -94,8 +94,11 @@ export class DesktopLayout {
 			this._settings.set_boolean('style-background-blur', false);
 			this._settings.set_boolean('style-surface-default-migrated', true);
 		};
+		const serialized = this._settings.get_string(LAYOUT_KEY);
 		this.widgets = this._loadWidgets();
-		this.save();
+		if (!serialized) {
+			this.save();
+		};
 	};
 
 	destroy() {
@@ -119,9 +122,18 @@ export class DesktopLayout {
 			return cloneDefaultWidgets();
 		};
 
+		const seenSingleTypes = new Set();
+
 		return parsed.widgets
 			.filter(widget => widget.id && widget.type)
 			.filter(widget => WIDGETS.has(widget.type))
+			.filter(widget => {
+				const type = String(widget.type);
+				if (allowsMultipleWidgets(type)) return true;
+				if (seenSingleTypes.has(type)) return false;
+				seenSingleTypes.add(type);
+				return true;
+			})
 			.map(widget => {
 				const size = supportedWidgetSize(widget.size, WIDGETS.get(widget.type));
 				const [width, height] = WIDGET_SIZES[size];
@@ -149,10 +161,15 @@ export class DesktopLayout {
 		this._settings.set_string(LAYOUT_KEY, JSON.stringify({widgets: this.widgets}));
 	};
 
+	canAdd(type) {
+		if (!WIDGETS.has(type)) return false;
+		return allowsMultipleWidgets(type) || !this.widgets.some(widget => widget.type === type);
+	};
+
 	add(type, requestedSize = null, dropPoint = null) {
 		const widgetModule = WIDGETS.get(type);
 
-		if (!widgetModule) return;
+		if (!widgetModule || !this.canAdd(type)) return false;
 
 		const index = this.widgets.length;
 		const supportedSizes = widgetModule.supportedSizes;
@@ -189,6 +206,7 @@ export class DesktopLayout {
 		this.widgets.push(widget);
 
 		this.save();
+		return true;
 	};
 
 	clampWidget(widget) {

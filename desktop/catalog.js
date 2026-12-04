@@ -1,6 +1,5 @@
 import * as AppLauncherWidget from '../widgets/applauncher/widget.js';
 import * as BatteryWidget from '../widgets/battery/widget.js';
-import * as BinaryClockWidget from '../widgets/binaryclock/widget.js';
 import * as CalendarWidget from '../widgets/calendar/widget.js';
 import * as ClockWidget from '../widgets/clock/widget.js';
 import * as DigitalClockWidget from '../widgets/digitalclock/widget.js';
@@ -23,7 +22,6 @@ export const MEDIUM_WIDGET_WIDTH = SMALL_WIDGET_SIZE * 2 + WIDGET_GAP;
 export const WIDGET_MODULES = [
 	ClockWidget,
 	DigitalClockWidget,
-	BinaryClockWidget,
 	CalendarWidget,
 	EventsWidget,
 	WeatherWidget,
@@ -48,6 +46,11 @@ export const DEFAULT_WIDGETS = WIDGET_MODULES
 export const WIDGET_APP_IDS = Object.fromEntries(WIDGET_MODULES
 	.filter(widgetModule => widgetModule.appIds)
 	.map(widgetModule => [widgetModule.type, widgetModule.appIds]));
+export const MULTI_INSTANCE_WIDGETS = new Set(['photos', 'todo', 'applauncher']);
+
+export function allowsMultipleWidgets(type) {
+	return MULTI_INSTANCE_WIDGETS.has(type);
+};
 export const WIDGET_SIZES = {
 	small: [SMALL_WIDGET_SIZE, SMALL_WIDGET_SIZE],
 	medium: [MEDIUM_WIDGET_WIDTH, SMALL_WIDGET_SIZE],
@@ -67,8 +70,6 @@ export function widgetCatalog() {
 			keywords: ['time'], iconName: 'preferences-system-time-symbolic'},
 		{type: 'digitalclock', label: _('Digital Clock'), category: _('Clocks'), description: _('A scalable digital time display'),
 			keywords: ['time', 'numbers'], iconName: 'alarm-symbolic'},
-		{type: 'binaryclock', label: _('Binary Clock'), category: _('Clocks'), description: _('Time displayed as binary-coded dots'),
-			keywords: ['time', 'binary'], iconName: 'view-grid-symbolic'},
 		{type: 'calendar', label: _('Calendar'), category: _('Calendar'), description: _('A compact monthly calendar'),
 			keywords: ['date', 'month'], iconName: 'x-office-calendar-symbolic'},
 		{type: 'events', label: _('Events'), category: _('Calendar'), description: _('Upcoming events from GNOME Calendar'),

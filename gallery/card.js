@@ -24,13 +24,15 @@ export function createCard(record, options) {
 		});
 		card.add_child(content);
 
+		const canAdd = options.canAdd !== false;
 		const preview = new St.Widget({
 			layout_manager: new Clutter.FixedLayout(),
 			width: CARD_WIDTH,
 			height: options.previewHeight,
 			x_align: Clutter.ActorAlign.CENTER,
-			reactive: true,
-			track_hover: true,
+			reactive: canAdd,
+			track_hover: canAdd,
+			opacity: canAdd ? 255 : 150,
 			style_class: 'widget-gallery-card-preview',
 			clip_to_allocation: true,
 		});
@@ -45,25 +47,36 @@ export function createCard(record, options) {
 			};
 		};
 		renderPreview(selectedSize);
-		preview.connectObject('button-press-event', (_actor, event) =>
-			options.drag.begin(preview, record, event, selectedSize), preview);
-		preview.connectObject('button-release-event', (_actor, event) => {
-			if (event.get_button() === 1 && !options.drag.suppressClick) {
-				options.onAdd(record, selectedSize);
-			};
-			return Clutter.EVENT_STOP;
-		}, preview);
+		if (canAdd) {
+			preview.connectObject('button-press-event', (_actor, event) =>
+				options.drag.begin(preview, record, event, selectedSize), preview);
+			preview.connectObject('button-release-event', (_actor, event) => {
+				if (event.get_button() === 1 && !options.drag.suppressClick) {
+					options.onAdd(record, selectedSize);
+				};
+				return Clutter.EVENT_STOP;
+			}, preview);
+		};
 
 		const titleRow = new St.BoxLayout({
 			width: CARD_WIDTH,
 			x_align: Clutter.ActorAlign.CENTER,
+			style_class: 'widget-gallery-title-row',
 		});
 		content.add_child(titleRow);
 		titleRow.add_child(new St.Widget({x_expand: true}));
 		titleRow.add_child(new St.Label({
 			text: record.label,
 			style_class: 'widget-gallery-preview-title',
+			y_align: Clutter.ActorAlign.CENTER,
 		}));
+		if (!canAdd) {
+			titleRow.add_child(new St.Label({
+				text: _('Added'),
+				style_class: 'widget-gallery-added-badge',
+				y_align: Clutter.ActorAlign.CENTER,
+			}));
+		};
 		titleRow.add_child(new St.Widget({x_expand: true}));
 
 		card.add_child(new St.Label({
@@ -121,8 +134,10 @@ export function createCard(record, options) {
 					};
 				};
 			}, chip);
-			chip.connectObject('button-press-event', (_actor, event) =>
-				options.drag.begin(chip, record, event, sizeRecord.size), chip);
+			if (canAdd) {
+				chip.connectObject('button-press-event', (_actor, event) =>
+					options.drag.begin(chip, record, event, sizeRecord.size), chip);
+			};
 			chipButtons.push([sizeRecord.size, chip]);
 
 			if (!card._focusButton) {

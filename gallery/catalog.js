@@ -42,7 +42,7 @@ function categoryKey(record) {
 	if (type === 'calendar' || explicit === 'calendar') {
 		return 'calendar';
 	};
-	if (['clock', 'digitalclock', 'binaryclock'].includes(type) ||
+	if (['clock', 'digitalclock'].includes(type) ||
       ['time', 'clock', 'clocks', 'time/clocks'].includes(explicit)) {
 		return 'time';
 	};

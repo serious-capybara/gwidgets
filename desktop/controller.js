@@ -14,14 +14,15 @@ export class ExtensionController {
 		this._resources = new WidgetResources(settings, directory);
 		this._workspaceIntegration = new WorkspaceIntegration();
 		this._renderer = new DesktopRenderer(settings, this._layout, this._theme,
-			this._workspaceIntegration, id => this.removeWidget(id));
+			this._workspaceIntegration, id => this.removeWidget(id),
+			type => this._resources?.ensureStylesheet(type));
 		this._gallery = new DesktopGallery(settings, this._theme, this._renderer,
-			this._workspaceIntegration, this);
+			this._workspaceIntegration, this, () => this._resources?.ensureAllStylesheets());
 	};
 
 	enable() {
 		this._layout.enable();
-		this._resources.enable();
+		this._resources.enable(this._layout.widgets.map(widget => widget.type));
 		this._theme.enable(() => this._renderer.rebuild(),
 			accent => this._gallery.setAccentColor(accent));
 		this._renderer.enable();
@@ -46,6 +47,7 @@ export class ExtensionController {
 	};
 
 	toggleGallery() {
+		this._resources?.ensureAllStylesheets();
 		this._gallery.toggle();
 	};
 
@@ -57,9 +59,14 @@ export class ExtensionController {
 		this._renderer.setEditMode(enabled);
 	};
 
+	canAddWidget(type) {
+		return this._layout.canAdd(type);
+	};
+
 	addWidget(type, size = null, dropPoint = null) {
-		this._layout.add(type, size, dropPoint);
-		this._renderer.rebuild();
+		if (this._layout.add(type, size, dropPoint)) {
+			this._renderer.rebuild();
+		};
 	};
 
 	removeWidget(id) {
