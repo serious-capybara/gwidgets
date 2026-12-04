@@ -34,6 +34,8 @@ export class WidgetGallery {
 		this._onReset = options.onReset;
 		this._onSettings = options.onSettings;
 		this._getEditMode = options.getEditMode;
+		this._canAdd = options.canAdd ?? (() => true);
+		this._onOpen = options.onOpen ?? null;
 		this._createPreview = options.createPreview;
 		this._accentColor = options.accentColor ?? '#77767b';
 
@@ -331,6 +333,7 @@ export class WidgetGallery {
 				const card = createCard(record, {
 					previewHeight: this._previewHeight,
 					accentColor: this._accentColor,
+					canAdd: Boolean(safeCall(() => this._canAdd(record.type), true)),
 					createPreview: this._createPreview,
 					drag: this._drag,
 					onAdd: (item, size) => this._addWidget(item, size),
@@ -483,6 +486,7 @@ export class WidgetGallery {
 	open() {
 		if (!this._overlay || this._isOpen) return;
 
+		safeCall(this._onOpen);
 		this._animation.cancel();
 		this._syncGeometry();
 		this._disarmReset();
@@ -579,6 +583,8 @@ export class WidgetGallery {
 		this._onReset = null;
 		this._onSettings = null;
 		this._getEditMode = null;
+		this._canAdd = null;
+		this._onOpen = null;
 		this._createPreview = null;
 	};
 };

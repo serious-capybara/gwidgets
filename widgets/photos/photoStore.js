@@ -4,18 +4,21 @@ import {warn} from '../../logger.js';
 
 export const IMAGE_EXTENSIONS = ['.avif', '.bmp', '.gif', '.jpeg', '.jpg', '.png', '.svg', '.webp'];
 export const PHOTO_SETTINGS_KEY = 'photos-directories';
+export const PHOTO_WIDGET_SOURCES_KEY = 'photos-widget-sources';
+export const PHOTO_WIDGET_CONFIGS_KEY = 'photos-widget-configs';
+export const SLIDESHOW_ENABLED_KEY = 'photos-enable-slide-show';
+export const SLIDESHOW_INTERVAL_KEY = 'photos-slide-interval';
+
+export const MIN_SLIDESHOW_INTERVAL = 5;
+export const MAX_SLIDESHOW_INTERVAL = 300;
+export const DEFAULT_SLIDESHOW_INTERVAL = 30;
 
 const MAX_SCAN_DEPTH = 4;
 const MAX_IMAGES_PER_ROOT = 300;
 const PHOTO_CACHE_TTL_MS = 60 * 1000;
 const ENUMERATE_BATCH_SIZE = 64;
 
-let poolCache = {
-	time: 0,
-	configKey: null,
-	pools: [],
-};
-
+const poolCache = new Map();
 const activeAssignments = new Map();
 const rememberedPaths = new Map();
 
@@ -151,6 +154,80 @@ export function resolveConfiguredFile(entry) {
 	return Gio.File.new_for_path(expanded);
 }
 
+export function parseWidgetSourcesMap(settings) {
+	return parseJsonMap(settings, PHOTO_WIDGET_SOURCES_KEY);
+}
+
+export function parseWidgetConfigsMap(settings) {
+	return parseJsonMap(settings, PHOTO_WIDGET_CONFIGS_KEY);
+}
+
+function parseJsonMap(settings, key) {
+	if (!settings) {
+		return {};
+	};
+
+	if (settings.settings_schema && !settings.settings_schema.has_key(key)) {
+		return {};
+	};
+
+	try {
+		const raw = settings.get_string(key);
+		if (!raw) {
+			return {};
+		};
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			return {};
+		};
+		return parsed;
+	} catch {
+		return {};
+	};
+}
+
+export function getConfiguredEntries(settings, widgetId = null) {
+	if (widgetId) {
+		const map = parseWidgetSourcesMap(settings);
+		const perWidget = map[widgetId];
+		if (Array.isArray(perWidget)) {
+			return perWidget.map(value => String(value ?? '').trim()).filter(Boolean);
+		};
+		return [];
+	};
+
+	return (settings?.get_strv(PHOTO_SETTINGS_KEY) ?? [])
+		.map(value => String(value ?? '').trim())
+		.filter(Boolean);
+}
+
+export function getWidgetSlideshowConfig(settings, widgetId = null) {
+	const fallbackEnabled = settings?.get_boolean(SLIDESHOW_ENABLED_KEY) ?? false;
+	const fallbackInterval = settings?.get_int(SLIDESHOW_INTERVAL_KEY) ?? DEFAULT_SLIDESHOW_INTERVAL;
+	const clampInterval = value => Math.max(
+		MIN_SLIDESHOW_INTERVAL,
+		Math.min(MAX_SLIDESHOW_INTERVAL, Math.round(Number(value)))
+	);
+
+	if (widgetId) {
+		const map = parseWidgetConfigsMap(settings);
+		const cfg = map[widgetId];
+		if (cfg && typeof cfg === 'object') {
+			return {
+				enabled: typeof cfg.slideshowEnabled === 'boolean' ? cfg.slideshowEnabled : fallbackEnabled,
+				interval: Number.isFinite(cfg.slideInterval)
+					? clampInterval(cfg.slideInterval)
+					: clampInterval(fallbackInterval),
+			};
+		};
+	};
+
+	return {
+		enabled: fallbackEnabled,
+		interval: clampInterval(fallbackInterval),
+	};
+}
+
 async function collectPicturesAsync(directory, images, seenDirectories, seenFiles, cancellable, depth = 0, ignoreMissing = false) {
 	if (!directory || cancellable?.is_cancelled() || depth > MAX_SCAN_DEPTH || images.length >= MAX_IMAGES_PER_ROOT) {
 		return;
@@ -269,7 +346,6 @@ async function scanCustomEntriesAsync(entries, cancellable) {
 
 async function scanDefaultDirectoriesAsync(cancellable) {
 	const directories = getDefaultPhotoDirectories();
-	const pools = [];
 
 	for (const dirPath of directories) {
 		if (cancellable?.is_cancelled()) {
@@ -286,32 +362,31 @@ async function scanDefaultDirectoriesAsync(cancellable) {
 			0,
 			true
 		);
-		sortFilesByPath(images);
 		if (images.length > 0) {
-			pools.push(images);
+			sortFilesByPath(images);
+			return [images];
 		};
 	};
 
-	return pools;
+	return [];
 }
 
-export function invalidatePoolCache() {
-	poolCache = {
-		time: 0,
-		configKey: null,
-		pools: [],
+export function invalidatePoolCache(configKey = null) {
+	if (configKey === null) {
+		poolCache.clear();
+		return;
 	};
+	poolCache.delete(configKey);
 }
 
-export async function loadPhotoPoolsAsync(settings, {force = false, cancellable = null} = {}) {
-	const entries = (settings?.get_strv(PHOTO_SETTINGS_KEY) ?? [])
-		.map(value => String(value ?? '').trim())
-		.filter(Boolean);
+export async function loadPhotoPoolsAsync(settings, {widgetId = null, force = false, cancellable = null} = {}) {
+	const entries = getConfiguredEntries(settings, widgetId);
 	const configKey = JSON.stringify(entries);
 	const now = Date.now();
+	const cached = poolCache.get(configKey);
 
-	if (!force && poolCache.configKey === configKey && now - poolCache.time < PHOTO_CACHE_TTL_MS) {
-		return poolCache.pools;
+	if (!force && cached && now - cached.time < PHOTO_CACHE_TTL_MS) {
+		return cached.pools;
 	};
 
 	const pools = entries.length > 0
@@ -319,11 +394,10 @@ export async function loadPhotoPoolsAsync(settings, {force = false, cancellable 
 		: await scanDefaultDirectoriesAsync(cancellable);
 
 	if (!cancellable?.is_cancelled()) {
-		poolCache = {
+		poolCache.set(configKey, {
 			time: Date.now(),
-			configKey,
 			pools,
-		};
+		});
 	};
 
 	return pools;

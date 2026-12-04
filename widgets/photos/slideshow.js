@@ -1,25 +1,30 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {
+	DEFAULT_SLIDESHOW_INTERVAL,
+	MAX_SLIDESHOW_INTERVAL,
+	MIN_SLIDESHOW_INTERVAL,
 	PHOTO_SETTINGS_KEY,
+	PHOTO_WIDGET_CONFIGS_KEY,
+	PHOTO_WIDGET_SOURCES_KEY,
+	SLIDESHOW_ENABLED_KEY,
+	SLIDESHOW_INTERVAL_KEY,
 	activePoolForFile,
 	assignPictureFile,
 	fileExistsAsync,
 	filePath,
 	forgetRememberedPath,
+	getConfiguredEntries,
+	getWidgetSlideshowConfig,
 	invalidatePoolCache,
 	loadPhotoPoolsAsync,
 	releasePictureFile,
 	stepPictureFile,
 } from './photoStore.js';
 
-export const SLIDESHOW_ENABLED_KEY = 'photos-enable-slide-show';
-export const SLIDESHOW_INTERVAL_KEY = 'photos-slide-interval';
+export {SLIDESHOW_ENABLED_KEY, SLIDESHOW_INTERVAL_KEY};
 
-const MIN_INTERVAL_SECONDS = 5;
-const MAX_INTERVAL_SECONDS = 300;
-const DEFAULT_INTERVAL_SECONDS = 30;
-const EXISTENCE_CHECK_SECONDS = 30;
+const EXISTENCE_CHECK_SECONDS = 120;
 
 export class SlideshowController {
 	constructor(widgetId, settings, onUpdate) {
@@ -37,6 +42,16 @@ export class SlideshowController {
 		this._loadGeneration = 0;
 		this._destroyed = false;
 		this._localSlideshowEnabled = false;
+		this._lastEntriesKey = this._currentEntriesKey();
+		this._lastSlideshowKey = this._currentSlideshowKey();
+	};
+
+	_currentEntriesKey() {
+		return JSON.stringify(getConfiguredEntries(this._settings, this._assignment.id));
+	};
+
+	_currentSlideshowKey() {
+		return JSON.stringify(getWidgetSlideshowConfig(this._settings, this._assignment.id));
 	};
 
 	start() {
@@ -50,6 +65,18 @@ export class SlideshowController {
 				this._settings.connect(`changed::${SLIDESHOW_ENABLED_KEY}`, () => this._onSlideshowSettingsChanged()),
 				this._settings.connect(`changed::${SLIDESHOW_INTERVAL_KEY}`, () => this._onSlideshowSettingsChanged()),
 			];
+
+			if (!this._settings.settings_schema || this._settings.settings_schema.has_key(PHOTO_WIDGET_SOURCES_KEY)) {
+				this._settingsSignalIds.push(
+					this._settings.connect(`changed::${PHOTO_WIDGET_SOURCES_KEY}`, () => this._onDirectoriesChanged())
+				);
+			};
+
+			if (!this._settings.settings_schema || this._settings.settings_schema.has_key(PHOTO_WIDGET_CONFIGS_KEY)) {
+				this._settingsSignalIds.push(
+					this._settings.connect(`changed::${PHOTO_WIDGET_CONFIGS_KEY}`, () => this._onSlideshowSettingsChanged())
+				);
+			};
 		};
 
 		this._loadPools({force: false});
@@ -78,14 +105,16 @@ export class SlideshowController {
 
 	isSlideshowEnabled() {
 		if (this._settings) {
-			return this._settings.get_boolean(SLIDESHOW_ENABLED_KEY);
+			return getWidgetSlideshowConfig(this._settings, this._assignment.id).enabled;
 		};
 		return this._localSlideshowEnabled;
 	};
 
 	getSlideInterval() {
-		const raw = this._settings?.get_int(SLIDESHOW_INTERVAL_KEY) ?? DEFAULT_INTERVAL_SECONDS;
-		return Math.max(MIN_INTERVAL_SECONDS, Math.min(MAX_INTERVAL_SECONDS, raw));
+		if (this._settings) {
+			return getWidgetSlideshowConfig(this._settings, this._assignment.id).interval;
+		};
+		return Math.max(MIN_SLIDESHOW_INTERVAL, Math.min(MAX_SLIDESHOW_INTERVAL, DEFAULT_SLIDESHOW_INTERVAL));
 	};
 
 	getActivePoolSize() {
@@ -124,11 +153,11 @@ export class SlideshowController {
 			return;
 		};
 
-		this._verifyAndApply(nextFile, direction);
+		this._verifyAndApply(nextFile);
 		this._rescheduleTimer();
 	};
 
-	async _verifyAndApply(candidate, direction) {
+	async _verifyAndApply(candidate) {
 		const generation = this._loadGeneration;
 		const exists = await fileExistsAsync(candidate, this._cancellable);
 
@@ -142,12 +171,18 @@ export class SlideshowController {
 			return;
 		};
 
-		invalidatePoolCache();
+		invalidatePoolCache(this._currentEntriesKey());
 		await this._loadPools({force: true, excludedPath: filePath(candidate)});
 	};
 
 	_onDirectoriesChanged() {
-		invalidatePoolCache();
+		const nextEntriesKey = this._currentEntriesKey();
+		if (nextEntriesKey === this._lastEntriesKey) {
+			return;
+		};
+
+		this._lastEntriesKey = nextEntriesKey;
+		invalidatePoolCache(nextEntriesKey);
 		forgetRememberedPath(this._assignment.id);
 		releasePictureFile(this._assignment);
 		this._currentFile = null;
@@ -158,6 +193,13 @@ export class SlideshowController {
 		if (this._destroyed) {
 			return;
 		};
+
+		const nextSlideshowKey = this._currentSlideshowKey();
+		if (nextSlideshowKey === this._lastSlideshowKey) {
+			return;
+		};
+
+		this._lastSlideshowKey = nextSlideshowKey;
 		this._rescheduleTimer();
 		this._notify();
 	};
@@ -169,6 +211,7 @@ export class SlideshowController {
 
 		const generation = ++this._loadGeneration;
 		const pools = await loadPhotoPoolsAsync(this._settings, {
+			widgetId: this._assignment.id,
 			force,
 			cancellable: this._cancellable,
 		});
@@ -219,7 +262,7 @@ export class SlideshowController {
 		if (this.isSlideshowEnabled() && this.canNavigate()) {
 			const nextFile = stepPictureFile(this._assignment, this._pools, this._currentFile, 1);
 			if (nextFile) {
-				await this._verifyAndApply(nextFile, 1);
+				await this._verifyAndApply(nextFile);
 			};
 			return;
 		};
@@ -231,7 +274,7 @@ export class SlideshowController {
 				return;
 			};
 			if (!exists) {
-				invalidatePoolCache();
+				invalidatePoolCache(this._currentEntriesKey());
 				await this._loadPools({force: true, excludedPath: filePath(this._currentFile)});
 			};
 			return;

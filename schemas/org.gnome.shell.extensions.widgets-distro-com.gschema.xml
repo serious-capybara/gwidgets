@@ -71,6 +71,16 @@
 			<summary>Photo directories</summary>
 			<description>Custom directory paths to search for photos. Empty list uses default paths.</description>
 		</key>
+		<key name="photos-widget-sources" type="s">
+			<default>'{}'</default>
+			<summary>Per-widget photo sources</summary>
+			<description>JSON map from Photos widget ID to custom folder or image file paths.</description>
+		</key>
+		<key name="photos-widget-configs" type="s">
+			<default>'{}'</default>
+			<summary>Per-widget photo slideshow settings</summary>
+			<description>JSON map from Photos widget ID to slideshow enabled state and interval seconds.</description>
+		</key>
 		<key name="hide-system-media-controls" type="b">
 			<default>false</default>
 			<summary>Hide GNOME media controls</summary>

@@ -6,12 +6,13 @@ import {widgetCatalog} from './catalog.js';
 
 
 export class DesktopGallery {
-	constructor(settings, theme, renderer, workspaceIntegration, controller) {
+	constructor(settings, theme, renderer, workspaceIntegration, controller, onGalleryOpen = null) {
 		this._settings = settings;
 		this._theme = theme;
 		this._renderer = renderer;
 		this._workspaceIntegration = workspaceIntegration;
 		this._controller = controller;
+		this._onGalleryOpen = onGalleryOpen;
 		this._gallery = null;
 	};
 
@@ -30,6 +31,8 @@ export class DesktopGallery {
 			onReset: () => this._controller.resetWidgets(),
 			onSettings: () => this._controller.openPreferences(),
 			getEditMode: () => this._controller.editMode,
+			canAdd: type => this._controller.canAddWidget(type),
+			onOpen: () => this._onGalleryOpen?.(),
 		});
 		this._syncLauncher();
 		this._settings.connectObject('changed::edge-launcher-enabled', () => this._syncLauncher(), this);
@@ -44,6 +47,7 @@ export class DesktopGallery {
 		this._renderer = null;
 		this._workspaceIntegration = null;
 		this._controller = null;
+		this._onGalleryOpen = null;
 	};
 
 	toggle() {

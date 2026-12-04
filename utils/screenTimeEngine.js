@@ -4,7 +4,7 @@ import Shell from 'gi://Shell';
 
 import {getDataDir, loadJsonFromFileAsync, saveJsonToFile} from './storage.js';
 
-const TICK_INTERVAL_MS = 1000;
+const TICK_INTERVAL_MS = 4000;
 const SAVE_THROTTLE_MS = 15000;
 const MICROSECONDS_PER_SECOND = 1000000;
 const SECONDS_PER_HOUR = 3600;

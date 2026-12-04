@@ -5,6 +5,7 @@ import {ExtensionPreferences, gettext as _} from 'resource:///org/gnome/Shell/Ex
 import {createGeneralPage} from './preferences/generalPage.js';
 import {
 	createAboutPage,
+	createAppLauncherPage,
 	createAppearancePage,
 	createDigitalClockPage,
 	createGitHubPage,
@@ -12,6 +13,7 @@ import {
 	createPhotosPage,
 	createScreenTimePage,
 	createStocksPage,
+	createTasksPage,
 	createWeatherPage,
 } from './preferences/widgetPages.js';
 
@@ -72,6 +74,8 @@ export default class WidgetsPreferences extends ExtensionPreferences {
 			{id: 'digitalclock', title: _('Digital Clock Widget'), iconName: 'alarm-symbolic', build: () => createDigitalClockPage(context)},
 			{id: 'github', title: _('GitHub Widget'), iconName: 'system-users-symbolic', build: () => createGitHubPage(context)},
 			{id: 'stocks', title: _('Stocks Widget'), iconName: 'utilities-system-monitor-symbolic', build: () => createStocksPage(context)},
+			{id: 'todo', title: _('Tasks Widget'), iconName: 'view-list-symbolic', build: () => createTasksPage(context)},
+			{id: 'applauncher', title: _('App Launcher Widget'), iconName: 'view-app-grid-symbolic', build: () => createAppLauncherPage(context)},
 			{id: 'appearance', title: _('Appearance'), iconName: 'applications-graphics-symbolic', build: () => createAppearancePage(context)},
 			{id: 'about', title: _('About'), iconName: 'dialog-information-symbolic', build: () => createAboutPage(context)},
 		];
