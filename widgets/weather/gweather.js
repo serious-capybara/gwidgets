@@ -4,14 +4,20 @@ import {warn} from '../../logger.js';
 
 export const GWEATHER_CACHE_TTL_MS = 10 * 60 * 1000;
 
-const REFRESH_SECONDS = 30;
+const REFRESH_SECONDS = 300;
 const GNOME_WEATHER_SCHEMA = 'org.gnome.Weather';
+const GWEATHER4_SCHEMA = 'org.gnome.GWeather4';
 const LOCATIONS_KEY = 'locations';
-const UNAVAILABLE_HINT = 'Set a city in Widgets preferences to use Open-Meteo';
+const TEMP_UNIT_KEY = 'temperature-unit';
+const UNAVAILABLE_HINT = 'Select a city in GNOME Weather or set one in Preferences';
 const FLATPAK_SCHEMA_DIRS = [
 	'/var/lib/flatpak/app/org.gnome.Weather/current/active/files/share/glib-2.0/schemas',
 	GLib.build_filenamev([GLib.get_home_dir(), '.local/share/flatpak/app/org.gnome.Weather/current/active/files/share/glib-2.0/schemas']),
 ];
+const FLATPAK_KEYFILE_PATH = GLib.build_filenamev([
+	GLib.get_home_dir(),
+	'.var/app/org.gnome.Weather/config/glib-2.0/settings/keyfile',
+]);
 
 let GWeather = null;
 
@@ -21,9 +27,9 @@ try {
 	warn('weather-gweather-missing', `GWeather is unavailable: ${error.message}`);
 };
 
-function gnomeWeatherSettings() {
+function findSchema(schemaId) {
 	const defaultSource = Gio.SettingsSchemaSource.get_default();
-	let schema = defaultSource.lookup(GNOME_WEATHER_SCHEMA, true);
+	let schema = defaultSource.lookup(schemaId, true);
 
 	for (const dir of FLATPAK_SCHEMA_DIRS) {
 		if (schema) {
@@ -36,13 +42,127 @@ function gnomeWeatherSettings() {
 
 		try {
 			schema = Gio.SettingsSchemaSource.new_from_directory(dir, defaultSource, false)
-				.lookup(GNOME_WEATHER_SCHEMA, true);
+				.lookup(schemaId, true);
 		} catch (error) {
-			warn('weather-gnome-schema', `Could not load GNOME Weather schema from ${dir}: ${error.message}`);
+			warn('weather-gnome-schema', `Could not load ${schemaId} schema from ${dir}: ${error.message}`);
 		};
 	};
 
-	return schema?.has_key(LOCATIONS_KEY) ? new Gio.Settings({settings_schema: schema}) : null;
+	return schema;
+};
+
+function findFlatpakSchema(schemaId) {
+	const defaultSource = Gio.SettingsSchemaSource.get_default();
+
+	for (const dir of FLATPAK_SCHEMA_DIRS) {
+		if (!GLib.file_test(GLib.build_filenamev([dir, 'gschemas.compiled']), GLib.FileTest.EXISTS)) {
+			continue;
+		};
+
+		try {
+			const schema = Gio.SettingsSchemaSource.new_from_directory(dir, defaultSource, false)
+				.lookup(schemaId, true);
+			if (schema) {
+				return schema;
+			};
+		} catch (error) {
+			warn('weather-gnome-schema', `Could not load Flatpak ${schemaId} schema from ${dir}: ${error.message}`);
+		};
+	};
+
+	return findSchema(schemaId);
+};
+
+function loadGnomeWeatherConfig() {
+	const defaultSource = Gio.SettingsSchemaSource.get_default();
+	const hostSchema = defaultSource.lookup(GNOME_WEATHER_SCHEMA, true);
+
+	if (hostSchema?.has_key(LOCATIONS_KEY)) {
+		const hostSettings = new Gio.Settings({settings_schema: hostSchema});
+		if (hostSettings.get_value(LOCATIONS_KEY).n_children() > 0) {
+			const unitSchema = defaultSource.lookup(GWEATHER4_SCHEMA, true);
+			const unitSettings = unitSchema?.has_key(TEMP_UNIT_KEY)
+				? new Gio.Settings({settings_schema: unitSchema})
+				: null;
+			return {settings: hostSettings, unitSettings, isFlatpak: false};
+		};
+	};
+
+	if (GLib.file_test(FLATPAK_KEYFILE_PATH, GLib.FileTest.EXISTS)) {
+		const flatpakSchema = findFlatpakSchema(GNOME_WEATHER_SCHEMA);
+		if (flatpakSchema?.has_key(LOCATIONS_KEY)) {
+			const backend = Gio.keyfile_settings_backend_new(FLATPAK_KEYFILE_PATH, '/', null);
+			const flatpakSettings = Gio.Settings.new_full(flatpakSchema, backend, null);
+			const unitSchema = findFlatpakSchema(GWEATHER4_SCHEMA);
+			const unitSettings = unitSchema?.has_key(TEMP_UNIT_KEY)
+				? Gio.Settings.new_full(unitSchema, backend, null)
+				: null;
+			return {settings: flatpakSettings, unitSettings, isFlatpak: true};
+		};
+	};
+
+	if (hostSchema?.has_key(LOCATIONS_KEY)) {
+		const unitSchema = defaultSource.lookup(GWEATHER4_SCHEMA, true);
+		const unitSettings = unitSchema?.has_key(TEMP_UNIT_KEY)
+			? new Gio.Settings({settings_schema: unitSchema})
+			: null;
+		return {settings: new Gio.Settings({settings_schema: hostSchema}), unitSettings, isFlatpak: false};
+	};
+
+	const fallbackSchema = findSchema(GNOME_WEATHER_SCHEMA);
+	if (fallbackSchema?.has_key(LOCATIONS_KEY)) {
+		return {settings: new Gio.Settings({settings_schema: fallbackSchema}), unitSettings: null, isFlatpak: false};
+	};
+
+	return {settings: null, unitSettings: null, isFlatpak: false};
+};
+
+function temperatureUnitFromSettings(unitSettings) {
+	if (!GWeather || !unitSettings) {
+		return GWeather?.TemperatureUnit?.DEFAULT ?? null;
+	};
+
+	const unit = unitSettings.get_string(TEMP_UNIT_KEY);
+	if (unit === 'centigrade') {
+		return GWeather.TemperatureUnit.CENTIGRADE;
+	};
+	if (unit === 'fahrenheit') {
+		return GWeather.TemperatureUnit.FAHRENHEIT;
+	};
+	if (unit === 'kelvin') {
+		return GWeather.TemperatureUnit.KELVIN;
+	};
+	return GWeather.TemperatureUnit.DEFAULT;
+};
+
+function formatInfoTemperature(info, unit) {
+	if (!info) {
+		return '--';
+	};
+
+	if (unit !== null && unit !== GWeather?.TemperatureUnit?.DEFAULT && typeof info.get_value_temp === 'function') {
+		const [ok, value] = info.get_value_temp(unit);
+		if (ok && Number.isFinite(value)) {
+			return `${Math.round(value)}°`;
+		};
+	};
+
+	return formatTemperature(info.get_temp());
+};
+
+function formatInfoApparent(info, unit) {
+	if (!info) {
+		return '--';
+	};
+
+	if (unit !== null && unit !== GWeather?.TemperatureUnit?.DEFAULT && typeof info.get_value_apparent === 'function') {
+		const [ok, value] = info.get_value_apparent(unit);
+		if (ok && Number.isFinite(value)) {
+			return `${Math.round(value)}°`;
+		};
+	};
+
+	return formatTemperature(info.get_apparent());
 };
 
 function messageWeather(name, summary, hint = null) {
@@ -69,22 +189,22 @@ function infoForLocation(location) {
 	return info;
 };
 
-function weatherFromInfo(info, location, displayName = null) {
-	const currentInfo = currentConditionsInfo(info);
+function weatherFromInfo(info, location, unit, displayName = null) {
+	const currentInfo = currentConditionsInfo(info, unit);
 	const locationName = currentInfo.get_location_name();
-	const apparent = formatTemperature(currentInfo.get_apparent());
+	const apparent = formatInfoApparent(currentInfo, unit);
 
 	return {
-		temp: formatTemperature(currentInfo.get_temp()),
+		temp: formatInfoTemperature(currentInfo, unit),
 		summary: cleanSummary(currentInfo.get_weather_summary(), locationName),
 		location: displayName || location.get_city_name() || locationName,
 		icon: currentInfo.get_icon_name() || 'weather-clear',
 		feelsLike: apparent && apparent !== '--' ? `It feels like ${apparent}` : null,
-		forecast: forecastDays(info),
+		forecast: forecastDays(info, unit),
 	};
 };
 
-function forecastDays(info) {
+function forecastDays(info, unit) {
 	const today = new Date();
 	const dayKey = date => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 	const byDay = new Map();
@@ -100,7 +220,7 @@ function forecastDays(info) {
 		if (key === dayKey(today)) {
 			continue;
 		};
-		const temp = formatTemperature(forecast.get_temp());
+		const temp = formatInfoTemperature(forecast, unit);
 		if (temp === '--') {
 			continue;
 		};
@@ -115,8 +235,8 @@ function forecastDays(info) {
 	return [...byDay.values()].sort((a, b) => a.time - b.time).slice(0, 5);
 };
 
-function currentConditionsInfo(info) {
-	return formatTemperature(info.get_temp()) !== '--' ? info : currentForecastInfo(info);
+function currentConditionsInfo(info, unit) {
+	return formatInfoTemperature(info, unit) !== '--' ? info : currentForecastInfo(info, unit);
 };
 
 function forecastUpdateTime(info) {
@@ -125,7 +245,7 @@ function forecastUpdateTime(info) {
 	return ok ? updateTime : null;
 };
 
-function currentForecastInfo(info) {
+function currentForecastInfo(info, unit) {
 	const forecasts = info.get_forecast_list();
 	const now = Math.floor(Date.now() / 1000);
 	let bestPast = null;
@@ -133,7 +253,7 @@ function currentForecastInfo(info) {
 
 	for (const forecast of forecasts) {
 		const updateTime = forecastUpdateTime(forecast);
-		const temp = formatTemperature(forecast.get_temp());
+		const temp = formatInfoTemperature(forecast, unit);
 
 		if (updateTime === null || temp === '--') {
 			continue;
@@ -180,7 +300,15 @@ export class GWeatherService {
 	constructor(onUpdate) {
 		this._onUpdate = onUpdate;
 		this._settings = null;
+		this._settingsSignalId = 0;
+		this._unitSettings = null;
+		this._unitSettingsSignalId = 0;
+		this._isFlatpak = false;
+		this._keyfileMonitor = null;
+		this._keyfileMonitorSignalId = 0;
+		this._keyfileReloadId = 0;
 		this._info = null;
+		this._infoSignalId = 0;
 		this._active = false;
 		this._location = null;
 		this._locationKey = null;
@@ -203,12 +331,8 @@ export class GWeatherService {
 	};
 
 	start() {
-		this._settings = gnomeWeatherSettings();
-		this._settings?.connectObject(`changed::${LOCATIONS_KEY}`, () => {
-			this._cancel();
-			this._weather = null;
-			this.refresh(true);
-		}, this);
+		this._bindSettings();
+		this._watchFlatpakKeyfile();
 
 		if (this._timerId) {
 			GLib.Source.remove(this._timerId);
@@ -218,6 +342,92 @@ export class GWeatherService {
 			this.refresh();
 			return GLib.SOURCE_CONTINUE;
 		});
+	};
+
+	_bindSettings() {
+		if (this._settings && this._settingsSignalId) {
+			this._settings.disconnect(this._settingsSignalId);
+		};
+		if (this._unitSettings && this._unitSettingsSignalId) {
+			this._unitSettings.disconnect(this._unitSettingsSignalId);
+		};
+		this._settingsSignalId = 0;
+		this._unitSettingsSignalId = 0;
+
+		const {settings, unitSettings, isFlatpak} = loadGnomeWeatherConfig();
+		this._settings = settings;
+		this._unitSettings = unitSettings;
+		this._isFlatpak = isFlatpak;
+
+		if (this._settings) {
+			this._settingsSignalId = this._settings.connect(`changed::${LOCATIONS_KEY}`, () => {
+				this._onExternalConfigChanged();
+			});
+		};
+		if (this._unitSettings) {
+			this._unitSettingsSignalId = this._unitSettings.connect(`changed::${TEMP_UNIT_KEY}`, () => {
+				this._onExternalConfigChanged();
+			});
+		};
+	};
+
+	_watchFlatpakKeyfile() {
+		this._cancelFlatpakWatch();
+		try {
+			const file = Gio.File.new_for_path(FLATPAK_KEYFILE_PATH);
+			this._keyfileMonitor = file.monitor_file(Gio.FileMonitorFlags.NONE, null);
+			this._keyfileMonitorSignalId = this._keyfileMonitor.connect('changed', (_mon, _file, _other, eventType) => {
+				if (![
+					Gio.FileMonitorEvent.CHANGED,
+					Gio.FileMonitorEvent.CHANGES_DONE_HINT,
+					Gio.FileMonitorEvent.CREATED,
+					Gio.FileMonitorEvent.MOVED_IN,
+				].includes(eventType)) {
+					return;
+				};
+				if (this._keyfileReloadId) {
+					GLib.Source.remove(this._keyfileReloadId);
+				};
+				this._keyfileReloadId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
+					this._keyfileReloadId = 0;
+					this._reloadSettingsAndRefresh();
+					return GLib.SOURCE_REMOVE;
+				});
+			});
+		} catch (error) {
+			warn('weather-flatpak-monitor', `Could not watch GNOME Weather keyfile: ${error.message}`);
+		};
+	};
+
+	_cancelFlatpakWatch() {
+		if (this._keyfileReloadId) {
+			GLib.Source.remove(this._keyfileReloadId);
+			this._keyfileReloadId = 0;
+		};
+		if (this._keyfileMonitor) {
+			if (this._keyfileMonitorSignalId) {
+				this._keyfileMonitor.disconnect(this._keyfileMonitorSignalId);
+				this._keyfileMonitorSignalId = 0;
+			};
+			this._keyfileMonitor.cancel();
+			this._keyfileMonitor = null;
+		};
+	};
+
+	_reloadSettingsAndRefresh() {
+		this._bindSettings();
+		this._locationKey = null;
+		this._onExternalConfigChanged();
+	};
+
+	_onExternalConfigChanged() {
+		if (!this._active) {
+			this._weather = null;
+			return;
+		};
+		this._cancel();
+		this._weather = null;
+		this.refresh(true);
 	};
 
 	setActive(active) {
@@ -239,6 +449,11 @@ export class GWeatherService {
 			return;
 		};
 
+		if (force) {
+			this._bindSettings();
+			this._locationKey = null;
+		};
+
 		if (!force && (this._updating || Date.now() - this._updatedAt < GWEATHER_CACHE_TTL_MS)) {
 			return;
 		};
@@ -252,18 +467,22 @@ export class GWeatherService {
 			return;
 		};
 
+		const unit = temperatureUnitFromSettings(this._unitSettings);
 		const info = infoForLocation(location);
 
 		this._info = info;
 		this._updating = true;
-		info.connectObject('updated', () => {
+		this._infoSignalId = info.connect('updated', () => {
+			if (this._infoSignalId) {
+				info.disconnect(this._infoSignalId);
+				this._infoSignalId = 0;
+			};
 			this._info = null;
 			this._updating = false;
-			info.disconnectObject(this);
 			this._finish(info.is_valid()
-				? weatherFromInfo(info, location, location.get_city_name())
+				? weatherFromInfo(info, location, unit, location.get_city_name())
 				: messageWeather(location.get_city_name(), 'GNOME Weather unavailable', UNAVAILABLE_HINT));
-		}, this);
+		});
 		info.update();
 	};
 
@@ -272,8 +491,17 @@ export class GWeatherService {
 			GLib.Source.remove(this._timerId);
 			this._timerId = 0;
 		};
-		this._settings?.disconnectObject(this);
+		this._cancelFlatpakWatch();
+		if (this._settings && this._settingsSignalId) {
+			this._settings.disconnect(this._settingsSignalId);
+		};
+		if (this._unitSettings && this._unitSettingsSignalId) {
+			this._unitSettings.disconnect(this._unitSettingsSignalId);
+		};
+		this._settingsSignalId = 0;
+		this._unitSettingsSignalId = 0;
 		this._settings = null;
+		this._unitSettings = null;
 		this._cancel();
 		this._onUpdate = null;
 		this._location = null;
@@ -310,7 +538,10 @@ export class GWeatherService {
 
 	_cancel() {
 		if (this._info) {
-			this._info.disconnectObject(this);
+			if (this._infoSignalId) {
+				this._info.disconnect(this._infoSignalId);
+				this._infoSignalId = 0;
+			};
 			this._info.abort();
 			this._info = null;
 		};
