@@ -55,6 +55,22 @@
 			<summary>Use an artwork background</summary>
 			<description>Show an enlarged, dimmed, and tinted version of the current album artwork behind Music controls.</description>
 		</key>
+		<key name="photos-enable-slide-show" type="b">
+			<default>false</default>
+			<summary>Enable slide show</summary>
+			<description>Cycle through photos automatically.</description>
+		</key>
+		<key name="photos-slide-interval" type="i">
+			<range min="5" max="300" />
+			<default>30</default>
+			<summary>Slide show interval</summary>
+			<description>Time between photo changes in seconds.</description>
+		</key>
+		<key name="photos-directories" type="as">
+			<default>[]</default>
+			<summary>Photo directories</summary>
+			<description>Custom directory paths to search for photos. Empty list uses default paths.</description>
+		</key>
 		<key name="hide-system-media-controls" type="b">
 			<default>false</default>
 			<summary>Hide GNOME media controls</summary>
