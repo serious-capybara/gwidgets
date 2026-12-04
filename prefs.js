@@ -3,6 +3,7 @@ import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences, gettext as _} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+import {createPhotosPreferencesGroup} from './widgets/photos/preferences.js';
 
 const HOUR_FORMATS = ['12', '24'];
 const PROJECT_URL = 'https://extensions.gnome.org/extension/10607/widgets/';
@@ -24,6 +25,7 @@ export default class WidgetsPreferences extends ExtensionPreferences {
 
 		page.add(this._createGeneralGroup(settings));
 		page.add(this._createWidgetsGroup(settings));
+		page.add(createPhotosPreferencesGroup(settings, window, _));
 		page.add(this._createAboutGroup(window));
 	};
 
@@ -134,70 +136,6 @@ export default class WidgetsPreferences extends ExtensionPreferences {
 			_('Ignore web browsers'),
 			_('Prevent browser media sessions from taking over the Music widget')
 		));
-
-	group.add(this._switchRow(
-		settings,
-		'photos-enable-slide-show',
-		_('Enable slide show'),
-		_('Cycle through photos automatically')
-	));
-
-	group.add(this._spinRow(
-		settings,
-		'photos-slide-interval',
-		_('Slide show interval (seconds)'),
-		_('Time between photo changes'),
-		5,
-		300,
-		5,
-		30
-	));
-
-	const photoPathsRow = new Adw.EntryRow({
-		title: _('Photo directories or image file'),
-		text: settings.get_strv('photos-directories').join('\n'),
-		show_apply_button: true,
-	});
-	photoPathsRow.set_tooltip_text(_('Enter one directory or image file path per line. Leave empty to use default locations. Click the Browse button to open Files.'));
-
-	const browseButton = new Gtk.Button({
-		icon_name: 'folder-open-symbolic',
-		tooltip_text: _('Browse for folder or image'),
-	});
-	browseButton.connect('clicked', () => {
-		const text = photoPathsRow.get_text().trim().split('\n')[0] ?? '';
-		let startPath = text;
-		if (!startPath || !startPath.startsWith('/')) {
-			startPath = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) || GLib.get_home_dir();
-		}
-		const file = Gio.File.new_for_path(startPath);
-		const uri = file.get_uri();
-		const launcher = new Gtk.UriLauncher({uri});
-		launcher.launch(window, null, (_launcher, result) => {
-			try {
-				const launchedFile = launcher.launch_finish(result);
-				if (launchedFile) {
-					const selectedPath = launchedFile.get_path();
-					if (selectedPath) {
-						const currentText = photoPathsRow.get_text().trim();
-						const newEntry = selectedPath + (currentText ? '\n' + currentText : '');
-						photoPathsRow.set_text(newEntry);
-					}
-				}
-			} catch (error) {
-				console.error(`Unable to open folder: ${error.message}`);
-			}
-		});
-	});
-	photoPathsRow.add_suffix(browseButton);
-
-	photoPathsRow.connect('apply', () => {
-		const paths = photoPathsRow.get_text().split('\n')
-			.map(value => value.trim())
-			.filter(value => value.length > 0);
-		settings.set_strv('photos-directories', paths);
-	});
-	group.add(photoPathsRow);
 
 		group.add(this._switchRow(
 			settings,

@@ -12,7 +12,35 @@
 
 .widget-photo {
 	background-color: #000;
-	background-repeat: no-repeat;
-	background-size: cover;
 	border-radius: 26px;
+}
+
+.widget-photo-layer {
+	background-color: transparent;
+	background-repeat: no-repeat;
+	background-position: center;
+	background-size: cover;
+}
+
+.widget-photo-empty {
+	padding: 16px;
+	spacing: 6px;
+}
+
+.widget-photo-empty-icon {
+	color: rgba(255, 255, 255, 0.55);
+	margin-bottom: 4px;
+}
+
+.widget-photo-empty-title {
+	font-size: 13px;
+	font-weight: 700;
+	color: rgba(255, 255, 255, 0.85);
+	text-align: center;
+}
+
+.widget-photo-empty-subtitle {
+	font-size: 11px;
+	color: rgba(255, 255, 255, 0.55);
+	text-align: center;
 }
