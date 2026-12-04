@@ -22,6 +22,9 @@ let picturePoolCache = {time: 0, pools: []};
 const pictureAssignments = new Map();
 const PHOTO_SETTINGS_KEY = 'photos-directories';
 
+// Track whether user has configured custom paths or files
+const userConfigured = new Set();
+
 function collectPictures(directory, images, seenDirectories, depth = 0) {
 	if (!directory || depth > 4 || images.length >= 300) return;
 
@@ -75,18 +78,60 @@ function invalidatePicturePool() {
 };
 
 function getConfiguredDirectories(settings) {
-	const directories = settings?.get_strv(PHOTO_SETTINGS_KEY) ?? [];
-	if (directories && directories.length > 0) {
-		return directories.map(dir => GLib.build_filenamev([GLib.get_home_dir(), dir]));
+	const entries = settings?.get_strv(PHOTO_SETTINGS_KEY) ?? [];
+	userConfigured.clear();
+
+	if (!entries || entries.length === 0) {
+		// No custom paths - use defaults
+		const homeDir = GLib.get_home_dir();
+		const picturesDir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) ?? GLib.build_filenamev([homeDir, 'Pictures']);
+		const downloadsDir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) ?? GLib.build_filenamev([homeDir, 'Downloads']);
+		return [
+			GLib.build_filenamev([picturesDir, 'Camera']),
+			GLib.build_filenamev([picturesDir, 'Screenshots']),
+			downloadsDir,
+		];
 	};
-	const homeDir = GLib.get_home_dir();
-	const picturesDir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) ?? GLib.build_filenamev([homeDir, 'Pictures']);
-	const downloadsDir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) ?? GLib.build_filenamev([homeDir, 'Downloads']);
-	return [
-		GLib.build_filenamev([picturesDir, 'Camera']),
-		GLib.build_filenamev([picturesDir, 'Screenshots']),
-		downloadsDir,
-	];
+
+	const searchRoots = [];
+
+	for (const entry of entries) {
+		const fullPath = entry.startsWith('/') ? entry : GLib.build_filenamev([GLib.get_home_dir(), entry]);
+		const file = Gio.File.new_for_path(fullPath);
+
+		try {
+			const fileType = file.get_file_type();
+
+			if (fileType === Gio.FileType.DIRECTORY) {
+				// User selected a directory - search it
+				userConfigured.add('directory');
+				searchRoots.push(file);
+			} else if (fileType === Gio.FileType.REGULAR) {
+				// User selected a single file - add directly
+				userConfigured.add('file');
+				searchRoots.push(file);
+			} else {
+				// Unknown type, skip
+				continue;
+			}
+		} catch (error) {
+			warn('photos-path-read', `Could not read path ${fullPath}: ${error.message}`);
+		}
+	};
+
+	// Always include default directories if no valid custom paths found
+	if (searchRoots.length === 0) {
+		const homeDir = GLib.get_home_dir();
+		const picturesDir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) ?? GLib.build_filenamev([homeDir, 'Pictures']);
+		const downloadsDir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) ?? GLib.build_filenamev([homeDir, 'Downloads']);
+		return [
+			GLib.build_filenamev([picturesDir, 'Camera']),
+			GLib.build_filenamev([picturesDir, 'Screenshots']),
+			downloadsDir,
+		];
+	};
+
+	return searchRoots;
 };
 
 function picturePools(force = false, settings = null) {
@@ -98,6 +143,31 @@ function picturePools(force = false, settings = null) {
 
 	const searchRoots = getConfiguredDirectories(settings);
 
+	// If user configured specific files/directories, handle differently
+	if (userConfigured.has('file')) {
+		// User selected a single file - just use it directly
+		picturePoolCache = {
+			time: now,
+			pools: searchRoots.map(root => [root]),
+		};
+		return picturePoolCache.pools;
+	}
+
+	if (userConfigured.has('directory')) {
+		// User selected directory/directories - collect pictures from them
+		picturePoolCache = {
+			time: now,
+			pools: searchRoots.map(root => {
+				const images = [];
+				collectPictures(root, images, new Set());
+				images.sort((a, b) => a.get_path().localeCompare(b.get_path()));
+				return images;
+			}),
+		};
+		return picturePoolCache.pools;
+	}
+
+	// Default behavior: no custom paths configured
 	picturePoolCache = {
 		time: now,
 		pools: searchRoots.map(root => {

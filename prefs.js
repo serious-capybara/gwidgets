@@ -154,11 +154,43 @@ export default class WidgetsPreferences extends ExtensionPreferences {
 	));
 
 	const photoPathsRow = new Adw.EntryRow({
-		title: _('Photo directories'),
+		title: _('Photo directories or image file'),
 		text: settings.get_strv('photos-directories').join('\n'),
 		show_apply_button: true,
 	});
-	photoPathsRow.set_tooltip_text(_('One directory path per line. Leave empty to use default locations (Pictures, Camera, Screenshots, Downloads)'));
+	photoPathsRow.set_tooltip_text(_('Enter one directory or image file path per line. Leave empty to use default locations. Click the Browse button to open Files.'));
+
+	const browseButton = new Gtk.Button({
+		icon_name: 'folder-open-symbolic',
+		tooltip_text: _('Browse for folder or image'),
+	});
+	browseButton.connect('clicked', () => {
+		const text = photoPathsRow.get_text().trim().split('\n')[0] ?? '';
+		let startPath = text;
+		if (!startPath || !startPath.startsWith('/')) {
+			startPath = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) || GLib.get_home_dir();
+		}
+		const file = Gio.File.new_for_path(startPath);
+		const uri = file.get_uri();
+		const launcher = new Gtk.UriLauncher({uri});
+		launcher.launch(window, null, (_launcher, result) => {
+			try {
+				const launchedFile = launcher.launch_finish(result);
+				if (launchedFile) {
+					const selectedPath = launchedFile.get_path();
+					if (selectedPath) {
+						const currentText = photoPathsRow.get_text().trim();
+						const newEntry = selectedPath + (currentText ? '\n' + currentText : '');
+						photoPathsRow.set_text(newEntry);
+					}
+				}
+			} catch (error) {
+				console.error(`Unable to open folder: ${error.message}`);
+			}
+		});
+	});
+	photoPathsRow.add_suffix(browseButton);
+
 	photoPathsRow.connect('apply', () => {
 		const paths = photoPathsRow.get_text().split('\n')
 			.map(value => value.trim())
