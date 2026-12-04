@@ -227,7 +227,7 @@ export class WorkspaceIntegration {
     const workspaceView = controls._workspacesDisplay?._workspacesViews?.[primaryIndex];
 
     for (const workspace of workspaceView?._workspaces ?? []) {
-      const container = workspace._background?._bin ?? workspace._background?._backgroundGroup;
+      const container = workspace._background?._backgroundGroup;
 
       if (workspace.monitorIndex === primaryIndex && container) {
         targets.set(container, {
