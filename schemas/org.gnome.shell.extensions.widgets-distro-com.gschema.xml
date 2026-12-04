@@ -108,6 +108,21 @@
 			<summary>Widget border radius</summary>
 			<description>Corner radius of widgets in pixels.</description>
 		</key>
+		<key name="style-theme-mode" type="s">
+			<choices>
+				<choice value="system" />
+				<choice value="light" />
+				<choice value="dark" />
+			</choices>
+			<default>'system'</default>
+			<summary>Widget color theme</summary>
+			<description>Choose whether widgets follow the system appearance or stay light or dark.</description>
+		</key>
+		<key name="style-blur-my-shell-sync" type="b">
+			<default>false</default>
+			<summary>Sync blur theme with Blur My Shell</summary>
+			<description>Follow Blur My Shell Window List blur and pipeline settings.</description>
+		</key>
 		<key name="style-background-blur" type="b">
 			<default>false</default>
 			<summary>Use translucent blurred widget surfaces</summary>

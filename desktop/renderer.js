@@ -219,7 +219,11 @@ export class DesktopRenderer {
 
 		if (blurredSurface) {
 			try {
-				const blurredBackground = createBlurredSurface(actor);
+				const blurredBackground = createBlurredSurface(actor, {
+					radius: theme.bms?.enabled ? theme.bms.radius : 18,
+					brightness: theme.bms?.enabled ? theme.bms.brightness : 1,
+					attachPipeline: theme.bms?.attachPipeline ?? null,
+				});
 				actor.add_child(blurredBackground);
 				clipRounded(blurredBackground, theme.radius, 1);
 			} catch (error) {

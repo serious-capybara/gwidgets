@@ -1,6 +1,7 @@
 import Gio from 'gi://Gio';
 import {hasSetting} from '../compatibility.js';
 import {surfaceStyle} from '../utils/widget.js';
+import {BlurMyShellBridge} from './blurMyShell.js';
 import {WIDGETS} from './catalog.js';
 
 
@@ -22,14 +23,22 @@ function accentColor(settings) {
 	return ACCENT_COLORS[accent] ?? ACCENT_COLORS.blue;
 };
 
-function darkStyleEnabled(settings) {
-	return settings.get_string('color-scheme') === 'prefer-dark';
+function darkStyleEnabled(interfaceSettings, layoutSettings) {
+	const mode = hasSetting(layoutSettings, 'style-theme-mode')
+		? layoutSettings.get_string('style-theme-mode')
+		: 'system';
+	if (mode === 'dark')
+		return true;
+	if (mode === 'light')
+		return false;
+	return interfaceSettings.get_string('color-scheme') === 'prefer-dark';
 };
 
 export class DesktopTheme {
 	constructor(settings) {
 		this._layoutSettings = settings;
 		this._interfaceSettings = null;
+		this._bmsBridge = new BlurMyShellBridge();
 	};
 
 	enable(onChanged, onAccentChanged) {
@@ -45,14 +54,26 @@ export class DesktopTheme {
 		this._layoutSettings.connectObject(
 			'changed::style-border-radius', onChanged,
 			'changed::style-background-blur', onChanged,
+			'changed::style-theme-mode', onChanged,
+			'changed::style-blur-my-shell-sync', onChanged,
 			this);
+		this._bmsBridge.enable(() => {
+			if (this._isBmsSyncEnabled())
+				onChanged();
+		});
 	};
 
 	destroy() {
+		this._bmsBridge.destroy();
 		this._interfaceSettings?.disconnectObject(this);
 		this._layoutSettings.disconnectObject(this);
 		this._interfaceSettings = null;
 		this._layoutSettings = null;
+	};
+
+	_isBmsSyncEnabled() {
+		return hasSetting(this._layoutSettings, 'style-blur-my-shell-sync') &&
+			this._layoutSettings.get_boolean('style-blur-my-shell-sync');
 	};
 
 	get accent() {
@@ -60,16 +81,43 @@ export class DesktopTheme {
 	};
 
 	current() {
-		const dark = darkStyleEnabled(this._interfaceSettings);
-		const blur = this._layoutSettings.get_boolean('style-background-blur');
+		const dark = darkStyleEnabled(this._interfaceSettings, this._layoutSettings);
+		const syncBms = this._isBmsSyncEnabled();
+		const bmsState = syncBms ? this._bmsBridge.state(dark) : null;
+		const blur = syncBms && bmsState?.installed
+			? bmsState.blur
+			: this._layoutSettings.get_boolean('style-background-blur');
+
+		let background = dark ? '#242424' : '#ffffff';
+		if (blur) {
+			if (bmsState?.pipelineAvailable) {
+				background = dark ? 'rgba(24, 24, 24, 0.28)' : 'rgba(255, 255, 255, 0.28)';
+			} else if (bmsState?.tint) {
+				const {r, g, b, a} = bmsState.tint;
+				const alpha = Math.min(0.75, Math.max(0.28, a));
+				background = `rgba(${r}, ${g}, ${b}, ${alpha})`;
+			} else {
+				background = dark ? 'rgba(36, 36, 36, 0.68)' : 'rgba(255, 255, 255, 0.68)';
+			}
+		}
 
 		return {
 			dark,
 			blur,
+			bms: {
+				enabled: syncBms,
+				installed: bmsState?.installed ?? false,
+				pipelineAvailable: bmsState?.pipelineAvailable ?? false,
+				pipelineId: bmsState?.pipelineId ?? null,
+				radius: bmsState?.radius ?? 18,
+				brightness: bmsState?.brightness ?? 1.0,
+				tint: bmsState?.tint ?? null,
+				attachPipeline: bmsState?.pipelineAvailable
+					? targetActor => this._bmsBridge.attachPipeline(targetActor, bmsState.pipelineId)
+					: null,
+			},
 			accent: accentColor(this._interfaceSettings),
-			background: blur
-				? dark ? 'rgba(36, 36, 36, 0.68)' : 'rgba(255, 255, 255, 0.68)'
-				: dark ? '#242424' : '#ffffff',
+			background,
 			border: dark ? '#3d3d3d' : '#deddda',
 			text: dark ? '#ffffff' : '#241f31',
 			muted: dark ? '#c0bfbc' : '#5e5c64',

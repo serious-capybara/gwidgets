@@ -1,4 +1,5 @@
 import Adw from 'gi://Adw';
+import {createBmsSyncRow, createThemeComboRow} from './blurMyShell.js';
 import Gtk from 'gi://Gtk';
 import {populatePhotosPreferencesPage} from '../widgets/photos/preferences.js';
 import {
@@ -422,17 +423,39 @@ export function createAppearancePage({settings, _}) {
 		icon_name: 'applications-graphics-symbolic',
 	});
 
+	const themeGroup = new Adw.PreferencesGroup({
+		title: _('Widget Theme'),
+		description: _('Choose light, dark, or system styling for all desktop widgets.'),
+	});
+	themeGroup.add(createThemeComboRow({settings, _}));
+	themeGroup.add(createBmsSyncRow({settings, _}));
+	page.add(themeGroup);
+
 	const group = new Adw.PreferencesGroup({
 		title: _('Widget Surfaces'),
 		description: _('Customize widget transparency, blur, and corner roundness.'),
 	});
 
-	group.add(createSwitchRow(
+	const blurRow = createSwitchRow(
 		settings,
 		'style-background-blur',
 		_('Translucent blurred widgets'),
 		_('Make widget surfaces semi-transparent and blur the wallpaper behind them')
-	));
+	);
+	const hasBmsSync = Boolean(settings.settings_schema?.has_key('style-blur-my-shell-sync'));
+	const updateBlurSensitivity = () => {
+		const synced = hasBmsSync && settings.get_boolean('style-blur-my-shell-sync');
+		blurRow.set_sensitive(!synced);
+	};
+	updateBlurSensitivity();
+	const syncChangedId = hasBmsSync
+		? settings.connect('changed::style-blur-my-shell-sync', updateBlurSensitivity)
+		: 0;
+	blurRow.connect('destroy', () => {
+		if (syncChangedId)
+			settings.disconnect(syncChangedId);
+	});
+	group.add(blurRow);
 
 	group.add(createSpinRow(
 		settings,
