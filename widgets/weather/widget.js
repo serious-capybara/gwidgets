@@ -79,7 +79,7 @@ export const weatherService = {
 		const next = service.weather;
 		const unchanged = next && this.weather && JSON.stringify(next) === JSON.stringify(this.weather);
 		this.weather = next;
-		this.locationName = service.locationName;
+		this.locationName = next?.location ?? service.locationName;
 		if (!unchanged) {
 			this.notify();
 		};
@@ -100,8 +100,8 @@ export const weatherService = {
 		if (this.gweather.setActive(true)) {
 			this.weather = null;
 		};
-		this.locationName = this.gweather.locationName;
 		this.gweather.refresh(force);
+		this.locationName = this.gweather.locationName;
 	},
 
 	notify() {
@@ -313,6 +313,7 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 		track_hover: true,
 		x_align: Clutter.ActorAlign.END,
 		y_align: Clutter.ActorAlign.CENTER,
+		accessible_name: 'Refresh weather',
 		child: new St.Icon({
 			icon_name: 'view-refresh-symbolic',
 			style: `color: ${theme.muted}; icon-size: ${refreshIconSize}px;`,
@@ -375,11 +376,7 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 			duration: 700,
 			mode: Clutter.AnimationMode.EASE_OUT_QUAD,
 		});
-		if (weatherService.openMeteo.hasLocation()) {
-			weatherService.openMeteo.refresh(true);
-		} else {
-			weatherService.refresh(true);
-		};
+		weatherService.refresh(true);
 	}, refreshButton);
 	const main = sideBySide ? new St.BoxLayout({x_expand: true, y_expand: true}) : body;
 	const left = sideBySide

@@ -106,6 +106,18 @@ function notFoundWeather(name) {
 	};
 };
 
+function unavailableWeather(name) {
+	return {
+		temp: '--',
+		summary: 'Weather unavailable',
+		location: name,
+		icon: 'weather-severe-alert',
+		feelsLike: null,
+		forecast: [],
+		hint: 'Check connection and click refresh to retry',
+	};
+};
+
 export class OpenMeteoService {
 	constructor(onUpdate) {
 		this._onUpdate = onUpdate;
@@ -295,6 +307,10 @@ export class OpenMeteoService {
 			if (error.message !== this._lastError) {
 				this._lastError = error.message;
 				warn('weather-open-meteo', `Could not fetch weather: ${error.message}`);
+			};
+			if (!this._weather) {
+				this._weather = unavailableWeather(this.locationName || this._query);
+				this._onUpdate();
 			};
 		};
 	};
