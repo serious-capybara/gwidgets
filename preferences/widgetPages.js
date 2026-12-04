@@ -1,0 +1,393 @@
+import Adw from 'gi://Adw';
+import Gtk from 'gi://Gtk';
+import {createPhotosPreferencesGroup} from '../widgets/photos/preferences.js';
+import {
+	createEntryRow,
+	createLinkRow,
+	createSpinRow,
+	createSwitchRow,
+	showToast,
+} from './helpers.js';
+
+const HOUR_FORMATS = ['12', '24'];
+const DEFAULT_STOCK_SYMBOLS = ['^GSPC', '^IXIC', 'AAPL'];
+const MAX_STOCK_SYMBOLS = 8;
+
+const PROJECT_URL = 'https://extensions.gnome.org/extension/10607/widgets/';
+const SOURCE_URL = 'https://github.com/TheRealSourcer/widgets';
+const ISSUES_URL = `${SOURCE_URL}/issues`;
+const OPEN_METEO_URL = 'https://open-meteo.com/';
+
+export function createPhotosPage({settings, window, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('Photos Widget'),
+		icon_name: 'image-x-generic-symbolic',
+	});
+	page.add(createPhotosPreferencesGroup(settings, window, _));
+	return page;
+}
+
+export function createScreenTimePage({settings, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('Screen Time Widget'),
+		icon_name: 'preferences-system-time-symbolic',
+	});
+
+	const group = new Adw.PreferencesGroup({
+		title: _('Screen Time'),
+		description: _('Configure local application usage history retention.'),
+	});
+
+	group.add(createSpinRow(
+		settings,
+		'screentime-retention-days',
+		_('History retention (days)'),
+		_('Number of days of local per-application history to keep'),
+		{lower: 1, upper: 3650, step: 1, page: 30}
+	));
+
+	page.add(group);
+	return page;
+}
+
+export function createMusicPage({settings, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('Music Widget'),
+		icon_name: 'audio-x-generic-symbolic',
+	});
+
+	const playbackGroup = new Adw.PreferencesGroup({
+		title: _('Playback Sources'),
+		description: _('Control which media players appear in the Music widget.'),
+	});
+
+	playbackGroup.add(createSwitchRow(
+		settings,
+		'music-ignore-browsers',
+		_('Ignore web browsers'),
+		_('Prevent browser media sessions from taking over the Music widget')
+	));
+	playbackGroup.add(createSwitchRow(
+		settings,
+		'hide-system-media-controls',
+		_('Hide GNOME media controls'),
+		_('Hide the built-in media cards in the notification list while active')
+	));
+	page.add(playbackGroup);
+
+	const appearanceGroup = new Adw.PreferencesGroup({
+		title: _('Backdrop'),
+	});
+	appearanceGroup.add(createSwitchRow(
+		settings,
+		'music-blurred-background',
+		_('Tint Music with album artwork'),
+		_('Use enlarged, dimmed artwork behind high-contrast playback controls')
+	));
+	page.add(appearanceGroup);
+
+	return page;
+}
+
+export function createWeatherPage({settings, window, toastOverlay, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('Weather Widget'),
+		icon_name: 'weather-few-clouds-symbolic',
+	});
+
+	const group = new Adw.PreferencesGroup({
+		title: _('Weather Location'),
+		description: _('Set a custom city or leave empty to follow the GNOME Weather app.'),
+	});
+
+	const locationRow = createEntryRow(settings, 'weather-location', _('City name'), {
+		tooltip: _('City for Open-Meteo, for example New York or Tokyo'),
+		onSaved: value => showToast(toastOverlay, value ? _('Weather location updated') : _('Using GNOME Weather location')),
+	});
+	group.add(locationRow);
+
+	const clearRow = new Adw.ActionRow({
+		title: _('Use GNOME Weather location'),
+		subtitle: _('Clear custom city and sync with the GNOME Weather app if installed'),
+		activatable: true,
+	});
+	clearRow.add_prefix(new Gtk.Image({icon_name: 'edit-clear-symbolic'}));
+	clearRow.set_sensitive(Boolean(settings.get_string('weather-location').trim()));
+	clearRow.connect('activated', () => {
+		settings.set_string('weather-location', '');
+		showToast(toastOverlay, _('Using GNOME Weather location'));
+	});
+	const locationSignalId = settings.connect('changed::weather-location', () => {
+		clearRow.set_sensitive(Boolean(settings.get_string('weather-location').trim()));
+	});
+	clearRow.connect('destroy', () => settings.disconnect(locationSignalId));
+	group.add(clearRow);
+	page.add(group);
+
+	const providerGroup = new Adw.PreferencesGroup({
+		title: _('Forecast Provider'),
+	});
+	providerGroup.add(createLinkRow(
+		window,
+		_('Open-Meteo'),
+		_('Weather and geocoding data powered by Open-Meteo.com'),
+		'weather-clear-symbolic',
+		OPEN_METEO_URL
+	));
+	page.add(providerGroup);
+
+	return page;
+}
+
+export function createDigitalClockPage({settings, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('Digital Clock Widget'),
+		icon_name: 'alarm-symbolic',
+	});
+
+	const group = new Adw.PreferencesGroup({
+		title: _('Time Display'),
+		description: _('Customize how time is formatted in the Digital Clock widget.'),
+	});
+
+	const formatRow = new Adw.ComboRow({
+		title: _('Clock format'),
+		subtitle: _('Choose a 12-hour or 24-hour clock'),
+		model: Gtk.StringList.new([_('12-hour'), _('24-hour')]),
+	});
+	let syncingFormat = false;
+	formatRow.set_selected(Math.max(0, HOUR_FORMATS.indexOf(settings.get_string('digitalclock-hour-format'))));
+	group.add(formatRow);
+
+	group.add(createSwitchRow(
+		settings,
+		'digitalclock-show-seconds',
+		_('Show seconds'),
+		_('Display seconds when supported by the selected clock size')
+	));
+
+	const amPmRow = createSwitchRow(
+		settings,
+		'digitalclock-show-ampm',
+		_('Show AM/PM'),
+		_('Display the period indicator in 12-hour mode')
+	);
+	amPmRow.set_sensitive(formatRow.get_selected() === 0);
+	group.add(amPmRow);
+
+	formatRow.connect('notify::selected', () => {
+		const selected = formatRow.get_selected();
+		amPmRow.set_sensitive(selected === 0);
+		if (!syncingFormat) {
+			settings.set_string('digitalclock-hour-format', HOUR_FORMATS[selected] ?? '24');
+		};
+	});
+
+	const formatSignalId = settings.connect('changed::digitalclock-hour-format', () => {
+		const targetIndex = Math.max(0, HOUR_FORMATS.indexOf(settings.get_string('digitalclock-hour-format')));
+		if (formatRow.get_selected() !== targetIndex) {
+			syncingFormat = true;
+			formatRow.set_selected(targetIndex);
+			syncingFormat = false;
+		};
+		amPmRow.set_sensitive(targetIndex === 0);
+	});
+	formatRow.connect('destroy', () => settings.disconnect(formatSignalId));
+
+	page.add(group);
+	return page;
+}
+
+export function createGitHubPage({settings, toastOverlay, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('GitHub Widget'),
+		icon_name: 'system-users-symbolic',
+	});
+
+	const group = new Adw.PreferencesGroup({
+		title: _('Profile and Theme'),
+		description: _('Configure the public GitHub profile displayed by GitHub Activity widgets.'),
+	});
+
+	group.add(createEntryRow(settings, 'github-username', _('GitHub username'), {
+		tooltip: _('Public GitHub handle (without @)'),
+		normalize: value => value.trim().replace(/^@/, ''),
+		onSaved: value => showToast(toastOverlay, value ? _('GitHub username updated') : _('GitHub username cleared')),
+	}));
+
+	group.add(createSwitchRow(
+		settings,
+		'github-use-green',
+		_('Use GitHub green colors'),
+		_('Use GitHub’s contribution colors instead of the system accent color')
+	));
+
+	page.add(group);
+	return page;
+}
+
+export function createStocksPage({settings, toastOverlay, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('Stocks Widget'),
+		icon_name: 'utilities-system-monitor-symbolic',
+	});
+
+	const group = new Adw.PreferencesGroup({
+		title: _('Watchlist'),
+		description: _('Add up to 8 market ticker symbols (for example ^GSPC, AAPL, MSFT).'),
+	});
+
+	const addRow = new Adw.EntryRow({
+		title: _('Add ticker symbol'),
+		show_apply_button: true,
+	});
+	addRow.connect('apply', () => {
+		const raw = addRow.get_text().trim().toUpperCase();
+		if (!raw) {
+			return;
+		};
+		const incoming = raw.split(',').map(s => s.trim()).filter(Boolean);
+		const current = settings.get_strv('stocks-symbols').map(s => s.trim().toUpperCase()).filter(Boolean);
+		const merged = [...new Set([...current, ...incoming])].slice(0, MAX_STOCK_SYMBOLS);
+		settings.set_strv('stocks-symbols', merged);
+		addRow.set_text('');
+		showToast(toastOverlay, _('Watchlist updated'));
+	});
+	group.add(addRow);
+
+	let dynamicRows = [];
+	const rebuildSymbolRows = () => {
+		for (const row of dynamicRows) {
+			group.remove(row);
+		};
+		dynamicRows = [];
+
+		const symbols = settings.get_strv('stocks-symbols').filter(Boolean);
+		symbols.forEach((symbol, index) => {
+			const row = new Adw.ActionRow({
+				title: symbol,
+				use_markup: false,
+			});
+			row.add_prefix(new Gtk.Image({icon_name: 'utilities-system-monitor-symbolic'}));
+
+			const removeButton = new Gtk.Button({
+				icon_name: 'user-trash-symbolic',
+				valign: Gtk.Align.CENTER,
+				tooltip_text: _('Remove symbol'),
+				css_classes: ['flat'],
+			});
+			removeButton.connect('clicked', () => {
+				const next = settings.get_strv('stocks-symbols').filter((_, i) => i !== index);
+				settings.set_strv('stocks-symbols', next);
+			});
+			row.add_suffix(removeButton);
+			group.add(row);
+			dynamicRows.push(row);
+		});
+
+		const resetRow = new Adw.ActionRow({
+			title: _('Reset default symbols'),
+			subtitle: DEFAULT_STOCK_SYMBOLS.join(', '),
+			use_markup: false,
+			activatable: true,
+		});
+		resetRow.add_prefix(new Gtk.Image({icon_name: 'view-refresh-symbolic'}));
+		resetRow.connect('activated', () => {
+			settings.set_strv('stocks-symbols', [...DEFAULT_STOCK_SYMBOLS]);
+			showToast(toastOverlay, _('Default stock symbols restored'));
+		});
+		group.add(resetRow);
+		dynamicRows.push(resetRow);
+	};
+
+	rebuildSymbolRows();
+	const signalId = settings.connect('changed::stocks-symbols', rebuildSymbolRows);
+	page.connect('destroy', () => settings.disconnect(signalId));
+
+	page.add(group);
+	return page;
+}
+
+export function createAppearancePage({settings, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('Appearance'),
+		icon_name: 'applications-graphics-symbolic',
+	});
+
+	const group = new Adw.PreferencesGroup({
+		title: _('Widget Surfaces'),
+		description: _('Customize widget transparency, blur, and corner roundness.'),
+	});
+
+	group.add(createSwitchRow(
+		settings,
+		'style-background-blur',
+		_('Translucent blurred widgets'),
+		_('Make widget surfaces semi-transparent and blur the wallpaper behind them')
+	));
+
+	group.add(createSpinRow(
+		settings,
+		'style-border-radius',
+		_('Widget corner radius (px)'),
+		_('Roundness of widget corners in pixels'),
+		{lower: 12, upper: 40, step: 1, page: 4}
+	));
+
+	page.add(group);
+	return page;
+}
+
+export function createAboutPage({window, metadata, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('About'),
+		icon_name: 'dialog-information-symbolic',
+	});
+
+	const infoGroup = new Adw.PreferencesGroup({
+		title: _('Desktop Widgets'),
+		description: _('Widgets for GNOME Shell'),
+	});
+
+	const versionName = metadata?.['version-name'] ?? (metadata?.version ? String(metadata.version) : null);
+	if (versionName) {
+		const versionRow = new Adw.ActionRow({
+			title: _('Version'),
+			subtitle: versionName,
+		});
+		versionRow.add_prefix(new Gtk.Image({icon_name: 'dialog-information-symbolic'}));
+		infoGroup.add(versionRow);
+	};
+
+	infoGroup.add(createLinkRow(
+		window,
+		_('Project page'),
+		_('View the extension on extensions.gnome.org'),
+		'web-browser-symbolic',
+		PROJECT_URL
+	));
+	infoGroup.add(createLinkRow(
+		window,
+		_('Source code'),
+		_('View and contribute on GitHub'),
+		'folder-publicshare-symbolic',
+		SOURCE_URL
+	));
+	infoGroup.add(createLinkRow(
+		window,
+		_('Report a problem'),
+		_('Open the GitHub issue tracker'),
+		'dialog-warning-symbolic',
+		ISSUES_URL
+	));
+	infoGroup.add(createLinkRow(
+		window,
+		_('Weather data'),
+		_('Powered by Open-Meteo.com'),
+		'weather-clear-symbolic',
+		OPEN_METEO_URL
+	));
+
+	page.add(infoGroup);
+	return page;
+}
