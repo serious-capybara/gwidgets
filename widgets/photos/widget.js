@@ -19,7 +19,7 @@ const CROSSFADE_DURATION_MS = 320;
 
 const PhotoFrame = GObject.registerClass(
 	class PhotoFrame extends St.Widget {
-		_init(widgetId, radius, settings) {
+		_init(widgetId, radius, settings, isPreview = false) {
 			super._init({
 				style_class: 'widget-photo',
 				layout_manager: new Clutter.BinLayout(),
@@ -44,8 +44,14 @@ const PhotoFrame = GObject.registerClass(
 			this._emptyBox = this._createEmptyState();
 			this.add_child(this._emptyBox);
 
-			this._controller = new SlideshowController(widgetId, settings, ({file}) => this._setFile(file));
+			this._controller = null;
 			this.connectObject('destroy', () => this._onDestroy(), this);
+			if (isPreview) {
+				this._emptyBox.visible = true;
+				return;
+			};
+
+			this._controller = new SlideshowController(widgetId, settings, ({file}) => this._setFile(file));
 			this._controller.start();
 		};
 
@@ -156,8 +162,8 @@ export function style(theme) {
 	return surfaceStyle(theme, {background: null, border: false});
 }
 
-export function render({body, widget, theme, settings}) {
-	const frame = new PhotoFrame(widget?.id, theme.radius, settings);
+export function render({body, widget, theme, settings, isPreview = false}) {
+	const frame = new PhotoFrame(widget?.id, theme.radius, settings, isPreview);
 
 	body.add_style_class_name('widget-photos-body');
 	body.set_clip_to_allocation(true);

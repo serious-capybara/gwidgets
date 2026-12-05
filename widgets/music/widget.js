@@ -26,14 +26,19 @@ export function cleanup() {
 	resetSessionBus();
 };
 
-export function render({body, createLabel, theme, sizeForWidget, widget, settings, editMode, refresh}) {
-	watchSettings(body, settings, ['music-ignore-browsers'], refresh);
+export function render({body, createLabel, theme, sizeForWidget, widget, settings, editMode, refresh, isPreview = false}) {
+	if (!isPreview) {
+		watchSettings(body, settings, ['music-ignore-browsers'], refresh);
+	};
 	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [394, 190];
 	const card = createCard(theme, createLabel, widgetWidth, widgetHeight,
-		settings.get_boolean('music-blurred-background'));
+		isPreview ? false : settings.get_boolean('music-blurred-background'));
+	body.add_child(card.container);
+	if (isPreview) {
+		return;
+	};
 	const controller = new Controller(card, sessionBus(), settings, editMode);
 
-	body.add_child(card.container);
 	card.container.connectObject('destroy', () => controller.destroy(), card.container);
 	controller.start();
 };

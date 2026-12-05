@@ -23,8 +23,10 @@ export class ExtensionController {
 	enable() {
 		this._layout.enable();
 		this._resources.enable(this._layout.widgets.map(widget => widget.type));
-		this._theme.enable(() => this._renderer.rebuild(),
-			accent => this._gallery.setAccentColor(accent));
+		this._theme.enable(() => {
+			this._renderer.rebuild();
+			this._gallery.invalidate();
+		}, accent => this._gallery.setAccentColor(accent));
 		this._renderer.enable();
 		this._gallery.enable();
 		this._workspaceIntegration.enable(this._renderer.layer);
@@ -65,17 +67,20 @@ export class ExtensionController {
 	addWidget(type, size = null, dropPoint = null) {
 		if (this._layout.add(type, size, dropPoint)) {
 			this._renderer.rebuild();
+			this._gallery.invalidate();
 		};
 	};
 
 	removeWidget(id) {
 		this._layout.remove(id);
 		this._renderer.rebuild();
+		this._gallery.invalidate();
 	};
 
 	resetWidgets() {
 		this._layout.reset();
 		this._renderer.rebuild();
+		this._gallery.invalidate();
 	};
 
 	openPreferences() {

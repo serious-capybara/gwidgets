@@ -122,22 +122,26 @@ const SIZE_CONFIGS = {
 
 const DEFAULT_CONFIG = SIZE_CONFIGS.medium;
 
-export function render({body, actor, theme, sizeForWidget, widget, settings, refresh}) {
-	watchSettings(body, settings, ['screentime-retention-days'], refresh);
+export function render({body, actor, theme, sizeForWidget, widget, settings, refresh, isPreview = false}) {
+	if (!isPreview) {
+		watchSettings(body, settings, ['screentime-retention-days'], refresh);
+	};
 	const size = widget?.size && SIZE_CONFIGS[widget.size] ? widget.size : defaultSize;
 	const config = SIZE_CONFIGS[size] ?? DEFAULT_CONFIG;
 
 	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [394, 190];
 
-	if (settings?.get_int) {
-		try {
-			screenTimeEngine.setRetentionDays(settings.get_int('screentime-retention-days'));
-		} catch (error) {
-			console.debug(`Using default Screen Time retention: ${error}`);
+	if (!isPreview) {
+		if (settings?.get_int) {
+			try {
+				screenTimeEngine.setRetentionDays(settings.get_int('screentime-retention-days'));
+			} catch (error) {
+				console.debug(`Using default Screen Time retention: ${error}`);
+				screenTimeEngine.setRetentionDays();
+			};
+		} else {
 			screenTimeEngine.setRetentionDays();
 		};
-	} else {
-		screenTimeEngine.setRetentionDays();
 	};
 	const textColor = theme?.text ?? '#ffffff';
 	const bgColor = theme?.background ?? '#242424';
@@ -364,17 +368,21 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 	});
 	rightPanel.add_child(appRowsBox);
 
-	state.releaseEngine = screenTimeEngine.acquire();
-	state.selectedDate = screenTimeEngine.getTodayDate();
+	if (!isPreview) {
+		state.releaseEngine = screenTimeEngine.acquire();
+		state.selectedDate = screenTimeEngine.getTodayDate();
 
-	const onEngineTick = () => {
-		if (state.selectedDate === screenTimeEngine.getTodayDate()) {
-			refreshData();
+		const onEngineTick = () => {
+			if (state.selectedDate === screenTimeEngine.getTodayDate()) {
+				refreshData();
+			};
 		};
-	};
 
-	state.engineListener = onEngineTick;
-	screenTimeEngine.addListener(onEngineTick);
+		state.engineListener = onEngineTick;
+		screenTimeEngine.addListener(onEngineTick);
+	} else {
+		state.selectedDate = screenTimeEngine.getTodayDate();
+	};
 
 	const cleanup = () => {
 		if (state.disposed) return;
@@ -398,6 +406,18 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 
 	function refreshData() {
 		if (state.disposed || !body.get_parent()) return;
+		if (isPreview) {
+			state.snapshot = screenTimeEngine._context
+				? screenTimeEngine.getTodaySnapshot()
+				: {
+					date: state.selectedDate,
+					totalSeconds: 5400,
+					hours: [0, 0, 0, 0, 0, 0, 0, 0, 0, 1200, 2400, 1800, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+					apps: [],
+				};
+			renderDynamic();
+			return;
+		};
 		if (state.selectedDate === screenTimeEngine.getTodayDate()) {
 			state.snapshot = screenTimeEngine.getTodaySnapshot();
 			renderDynamic();

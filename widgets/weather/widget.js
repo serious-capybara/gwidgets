@@ -269,8 +269,33 @@ function temperatureActor(body, widget, text, createLabel, color, layout) {
 	return row;
 };
 
+const PREVIEW_WEATHER = {
+	temp: '22°',
+	summary: 'Mostly Clear',
+	location: 'Weather',
+	icon: 'weather-clear-symbolic',
+	feelsLike: 'Feels like 22°',
+	hint: null,
+	forecast: [
+		{label: 'Today', icon: 'weather-clear-symbolic', temp: '22°'},
+		{label: 'Tomorrow', icon: 'weather-few-clouds-symbolic', temp: '24°'},
+		{label: 'Sun', icon: 'weather-showers-scattered-symbolic', temp: '20°'},
+		{label: 'Mon', icon: 'weather-clear-symbolic', temp: '23°'},
+		{label: 'Tue', icon: 'weather-few-clouds-symbolic', temp: '21°'},
+	],
+};
+
 export function render(context) {
-	const {body} = context;
+	const {body, isPreview = false} = context;
+
+	if (isPreview) {
+		renderWeather({
+			...context,
+			weather: weatherService.weather ?? PREVIEW_WEATHER,
+			weatherLocation: weatherService.locationName ?? PREVIEW_WEATHER.location,
+		});
+		return;
+	};
 
 	const unsubscribe = weatherService.subscribe((weather, weatherLocation) => {
 		body.destroy_all_children();

@@ -41,9 +41,12 @@ export class WidgetGallery {
 		this._accentColor = options.accentColor ?? '#77767b';
 
 		this._cards = [];
+		this._rows = [];
 		this._isOpen = false;
 		this._resetArmed = false;
 		this._launcherEnabled = true;
+		this._gridDirty = true;
+		this._gridBuildIdleId = 0;
 		this._openResourcesIdleId = 0;
 
 		try {
@@ -54,9 +57,6 @@ export class WidgetGallery {
 				hideLauncher: () => this._launcher.hide(),
 				onDrop: (type, size, x, y) => safeCall(() => this._onDrop(type, size, x, y)),
 				onFinish: () => {
-					if (!this._isOpen) {
-						this._clearCards();
-					};
 					if (this._launcherEnabled) {
 						this._launcher.show();
 					};
@@ -170,6 +170,7 @@ export class WidgetGallery {
 		this._header.insert_child_at_index(this._searchEntry, 1);
 		this._searchEntry.clutter_text.connectObject('text-changed', () => {
 			this._disarmReset();
+			this._gridDirty = true;
 			this._rebuildGrid();
 		}, this._searchEntry);
 		this._searchEntry.clutter_text.connectObject('activate', () => {
@@ -269,11 +270,28 @@ export class WidgetGallery {
 			terms.every(term => record.searchText.includes(term)));
 	};
 
+	_cancelGridBuild() {
+		if (this._gridBuildIdleId) {
+			GLib.Source.remove(this._gridBuildIdleId);
+			this._gridBuildIdleId = 0;
+			this._gridDirty = true;
+		};
+	};
+
+	invalidate() {
+		this._gridDirty = true;
+		if (this._isOpen) {
+			this._rebuildGrid();
+		};
+	};
+
 	_rebuildGrid() {
 		if (!this._grid || !this._isOpen) return;
 
+		this._cancelGridBuild();
 		this._drag.finish();
 		this._clearCards();
+		this._gridDirty = false;
 
 		const records = this._matchingRecords();
 		if (records.length === 0) {
@@ -299,6 +317,7 @@ export class WidgetGallery {
 		};
 
 		const columns = this._columnCount || 1;
+		const pendingCards = [];
 		for (const key of CATEGORY_KEYS) {
 			const sectionRecords = records.filter(record => record.sectionKey === key);
 			if (sectionRecords.length === 0) {
@@ -330,33 +349,63 @@ export class WidgetGallery {
 			});
 
 			section.add_child(sectionGrid);
-			const sectionStart = this._cards.length;
+			const sectionCards = [];
 			sectionRecords.forEach((record, index) => {
-				const card = createCard(record, {
+				pendingCards.push({record, index, columns, layout, sectionCards});
+			});
+		};
+
+		const appendBatch = () => {
+			if (!this._grid || !this._isOpen) {
+				this._gridBuildIdleId = 0;
+				return GLib.SOURCE_REMOVE;
+			};
+
+			const batchLimit = 3;
+			for (let count = 0; count < batchLimit && pendingCards.length > 0; count++) {
+				const item = pendingCards.shift();
+				const card = createCard(item.record, {
 					previewHeight: this._previewHeight,
 					accentColor: this._accentColor,
-					canAdd: Boolean(safeCall(() => this._canAdd(record.type), true)),
+					canAdd: Boolean(safeCall(() => this._canAdd(item.record.type), true)),
 					createPreview: this._createPreview,
 					drag: this._drag,
-					onAdd: (item, size) => this._addWidget(item, size),
+					onAdd: (entry, size) => this._addWidget(entry, size),
 					onKeyPress: (button, event) => this._onCardKeyPress(button, event),
 				});
 				this._cards.push(card._focusButton);
-				layout.attach(card, index % columns, Math.floor(index / columns), 1, 1);
-			});
-			for (let index = sectionStart; index < this._cards.length; index += columns) {
-				this._rows.push(this._cards.slice(index, Math.min(index + columns, this._cards.length)));
+				item.sectionCards.push(card._focusButton);
+				item.layout.attach(card, item.index % item.columns, Math.floor(item.index / item.columns), 1, 1);
+
+				if (item.sectionCards.length % item.columns === 0 ||
+					pendingCards[0]?.layout !== item.layout) {
+					const start = Math.floor((item.sectionCards.length - 1) / item.columns) * item.columns;
+					this._rows.push(item.sectionCards.slice(start, item.sectionCards.length));
+				};
 			};
+
+			if (pendingCards.length > 0) {
+				return GLib.SOURCE_CONTINUE;
+			};
+
+			this._gridBuildIdleId = 0;
+			return GLib.SOURCE_REMOVE;
+		};
+
+		if (pendingCards.length > 0) {
+			this._gridBuildIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, appendBatch);
 		};
 	};
 
 	_addWidget(record, size) {
 		this._disarmReset();
+		this._gridDirty = true;
 		safeCall(() => this._onAdd(record.type, size));
 		this._rebuildGrid();
 	};
 
 	_clearCards() {
+		this._cancelGridBuild();
 		this._cards = [];
 		this._rows = [];
 		this._grid?.destroy_all_children();
@@ -452,6 +501,7 @@ export class WidgetGallery {
 		if (columns !== this._columnCount || previewHeight !== this._previewHeight) {
 			this._columnCount = columns;
 			this._previewHeight = previewHeight;
+			this._gridDirty = true;
 			this._rebuildGrid();
 		};
 
@@ -463,6 +513,7 @@ export class WidgetGallery {
 
 	setCatalog(catalog) {
 		this._catalog = normalizedCatalog(catalog);
+		this._gridDirty = true;
 		this._rebuildGrid();
 	};
 
@@ -471,6 +522,7 @@ export class WidgetGallery {
 
 		this._accentColor = accentColor;
 		this._updateEditButton();
+		this._gridDirty = true;
 		this._rebuildGrid();
 	};
 
@@ -500,7 +552,6 @@ export class WidgetGallery {
 		this._disarmReset();
 		this._updateEditButton();
 		this._isOpen = true;
-		this._rebuildGrid();
 		this._overlay.visible = true;
 		this._overlay.get_parent()?.set_child_above_sibling(this._overlay, null);
 		this._drawer.opacity = 255;
@@ -511,21 +562,22 @@ export class WidgetGallery {
 			duration: ANIMATION_TIME,
 			mode: Clutter.AnimationMode.EASE_OUT_QUAD,
 		}, () => this._searchEntry.grab_key_focus());
+		if (this._gridDirty || this._cards.length === 0) {
+			this._rebuildGrid();
+		};
 	};
 
 	close(immediate = false) {
 		if (!this._isOpen) return;
 
 		this._isOpen = false;
+		this._cancelGridBuild();
 		this._disarmReset();
 
 		this._animation.cancel();
 		const finish = () => {
 			if (!this._isOpen) {
 				this._overlay.hide();
-				if (!this._drag.pending) {
-					this._clearCards();
-				};
 				this._drawer.translation_y = this._drawerRestY;
 				if (this._launcherEnabled) {
 					this._launcher?.show();
@@ -561,6 +613,7 @@ export class WidgetGallery {
 	};
 
 	destroy() {
+		this._cancelGridBuild();
 		if (this._openResourcesIdleId) {
 			GLib.Source.remove(this._openResourcesIdleId);
 			this._openResourcesIdleId = 0;

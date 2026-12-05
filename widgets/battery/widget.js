@@ -441,7 +441,7 @@ function createSlot(device, theme, createLabel, small = false) {
 	return slot;
 };
 
-export function render({body, widget, createLabel, theme}) {
+export function render({body, widget, createLabel, theme, isPreview = false}) {
 	const small = widget.size === 'small';
 	const tray = new St.BoxLayout({
 		...boxOrientation(small),
@@ -470,6 +470,13 @@ export function render({body, widget, createLabel, theme}) {
 		};
 	};
 	body.add_child(tray);
+	if (isPreview) {
+		const devices = batteryService.devices.length > 0
+			? batteryService.devices
+			: [{kind: DEVICE_TYPE.COMPUTER, powerSupply: true, percentage: 85}];
+		populate(devices);
+		return;
+	};
 	const unsubscribe = batteryService.subscribe(populate);
 	tray.connectObject('destroy', unsubscribe, tray);
 };

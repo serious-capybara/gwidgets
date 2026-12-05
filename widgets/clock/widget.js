@@ -44,7 +44,7 @@ function colorFromHex(hex, fallback) {
 
 const AnalogClockFace = GObject.registerClass(
 	class AnalogClockFace extends St.DrawingArea {
-		_init(theme) {
+		_init(theme, isPreview = false) {
 			super._init({
 				x_expand: true,
 				y_expand: true,
@@ -54,16 +54,19 @@ const AnalogClockFace = GObject.registerClass(
 
 			this._dark = theme?.dark ?? false;
 			this._accent = colorFromHex(theme?.accent, [0.86, 0.1, 0.12]);
+			this._repaintTimeoutId = 0;
 
-			this._repaintTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
-				if (!this.get_parent()) {
-					this._repaintTimeoutId = 0;
-					return GLib.SOURCE_REMOVE;
-				};
+			if (!isPreview) {
+				this._repaintTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+					if (!this.get_parent()) {
+						this._repaintTimeoutId = 0;
+						return GLib.SOURCE_REMOVE;
+					};
 
-				this.queue_repaint();
-				return GLib.SOURCE_CONTINUE;
-			});
+					this.queue_repaint();
+					return GLib.SOURCE_CONTINUE;
+				});
+			};
 
 			this.connectObject('destroy', this._onDestroy.bind(this), this);
 		};
@@ -149,8 +152,8 @@ export function style(theme) {
 	return surfaceStyle(theme);
 };
 
-export function render({body, theme}) {
-	const clock = new AnalogClockFace(theme);
+export function render({body, theme, isPreview = false}) {
+	const clock = new AnalogClockFace(theme, isPreview);
 
 	clock.set_x_expand(true);
 	clock.set_y_expand(true);

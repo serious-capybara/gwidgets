@@ -135,6 +135,7 @@ export const screenTimeEngine = {
 	_tickId: 0,
 
 	_saveThrottleId: 0,
+	_cleanupIdleId: 0,
 	_listeners: new Set(),
 	_retentionDays: DEFAULT_RETENTION_DAYS,
 
@@ -145,7 +146,14 @@ export const screenTimeEngine = {
 			: DEFAULT_RETENTION_DAYS;
 		if (value === this._retentionDays) return;
 		this._retentionDays = value;
-		cleanupOldFiles(value);
+		if (this._cleanupIdleId) {
+			GLib.Source.remove(this._cleanupIdleId);
+		};
+		this._cleanupIdleId = GLib.idle_add(GLib.PRIORITY_LOW, () => {
+			this._cleanupIdleId = 0;
+			cleanupOldFiles(this._retentionDays);
+			return GLib.SOURCE_REMOVE;
+		});
 	},
 
 	acquire() {
@@ -399,6 +407,10 @@ export const screenTimeEngine = {
 	},
 
 	cleanup() {
+		if (this._cleanupIdleId) {
+			GLib.Source.remove(this._cleanupIdleId);
+			this._cleanupIdleId = 0;
+		};
 		if (this._refCount > 0) {
 			this._stop();
 		};

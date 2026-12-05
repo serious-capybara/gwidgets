@@ -48,7 +48,7 @@ function resolveDesktopAppInfo(appKey) {
 	return DesktopAppInfo.new(appKey);
 };
 
-function defaultApps() {
+function defaultApps(skipFullScan = false) {
 	const defaults = [];
 	const seen = new Set();
 	for (const candidate of DEFAULT_APP_CANDIDATES) {
@@ -59,7 +59,7 @@ function defaultApps() {
 		};
 	};
 
-	if (defaults.length < DEFAULT_APP_CANDIDATES.length) {
+	if (!skipFullScan && defaults.length < DEFAULT_APP_CANDIDATES.length) {
 		try {
 			const installed = Gio.AppInfo.get_all()
 				.filter(info => info.should_show() && info.get_id())
@@ -168,7 +168,7 @@ export function style(theme) {
 	return surfaceStyle(theme);
 };
 
-export function render({ body, widget, theme, sizeForWidget }) {
+export function render({ body, widget, theme, sizeForWidget, isPreview = false }) {
 	const textColor = theme.text;
 	const tileBaseBg = cssColorToRgba(textColor, TILE_BASE_ALPHA);
 	const tileHoverBg = cssColorToRgba(textColor, TILE_HOVER_ALPHA);
@@ -180,7 +180,7 @@ export function render({ body, widget, theme, sizeForWidget }) {
 	const dataFileName = `applauncher-${safeStorageId(widget?.id)}.json`;
 	const dataFilePath = GLib.build_filenamev([dataDirectory, dataFileName]);
 
-	let apps = defaultApps();
+	let apps = defaultApps(isPreview);
 
 	const container = new St.BoxLayout({
 		...VERTICAL,
@@ -403,21 +403,23 @@ export function render({ body, widget, theme, sizeForWidget }) {
 	};
 
 	let fileMonitor = null;
-	try {
-		fileMonitor = Gio.File.new_for_path(dataDirectory).monitor_directory(Gio.FileMonitorFlags.NONE, null);
-		fileMonitor.connectObject('changed', (_monitor, file, otherFile, eventType) => {
-			if (!grid || (file?.get_basename() !== dataFileName && otherFile?.get_basename() !== dataFileName)) return;
-			if (eventType === Gio.FileMonitorEvent.CHANGED
-                || eventType === Gio.FileMonitorEvent.CHANGES_DONE_HINT
-                || eventType === Gio.FileMonitorEvent.CREATED
-                || eventType === Gio.FileMonitorEvent.DELETED
-                || eventType === Gio.FileMonitorEvent.RENAMED
-                || eventType === Gio.FileMonitorEvent.MOVED) {
-				reload();
-			};
-		}, container);
-	} catch (error) {
-		console.debug(`Failed to watch App Launcher data directory: ${error}`);
+	if (!isPreview) {
+		try {
+			fileMonitor = Gio.File.new_for_path(dataDirectory).monitor_directory(Gio.FileMonitorFlags.NONE, null);
+			fileMonitor.connectObject('changed', (_monitor, file, otherFile, eventType) => {
+				if (!grid || (file?.get_basename() !== dataFileName && otherFile?.get_basename() !== dataFileName)) return;
+				if (eventType === Gio.FileMonitorEvent.CHANGED
+					|| eventType === Gio.FileMonitorEvent.CHANGES_DONE_HINT
+					|| eventType === Gio.FileMonitorEvent.CREATED
+					|| eventType === Gio.FileMonitorEvent.DELETED
+					|| eventType === Gio.FileMonitorEvent.RENAMED
+					|| eventType === Gio.FileMonitorEvent.MOVED) {
+					reload();
+				};
+			}, container);
+		} catch (error) {
+			console.debug(`Failed to watch App Launcher data directory: ${error}`);
+		};
 	};
 
 	container.connectObject('destroy', () => {
@@ -444,5 +446,7 @@ export function render({ body, widget, theme, sizeForWidget }) {
 	}, container);
 
 	buildGrid();
-	reload();
+	if (!isPreview) {
+		reload();
+	};
 };

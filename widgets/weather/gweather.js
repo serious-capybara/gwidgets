@@ -20,11 +20,24 @@ const FLATPAK_KEYFILE_PATH = GLib.build_filenamev([
 ]);
 
 let GWeather = null;
+let gweatherPromise = null;
 
-try {
-	GWeather = (await import('gi://GWeather')).default;
-} catch (error) {
-	warn('weather-gweather-missing', `GWeather is unavailable: ${error.message}`);
+async function ensureGWeather() {
+	if (GWeather) {
+		return GWeather;
+	};
+	if (!gweatherPromise) {
+		gweatherPromise = import('gi://GWeather')
+			.then(mod => {
+				GWeather = mod.default;
+				return GWeather;
+			})
+			.catch(error => {
+				warn('weather-gweather-missing', `GWeather is unavailable: ${error.message}`);
+				return null;
+			});
+	};
+	return gweatherPromise;
 };
 
 function findSchema(schemaId) {
@@ -444,7 +457,12 @@ export class GWeatherService {
 		return true;
 	};
 
-	refresh(force = false) {
+	async refresh(force = false) {
+		if (!this._active) {
+			return;
+		};
+
+		await ensureGWeather();
 		if (!this._active) {
 			return;
 		};

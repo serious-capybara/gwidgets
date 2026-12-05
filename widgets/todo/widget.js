@@ -59,7 +59,7 @@ export function style(theme) {
 	return surfaceStyle(theme);
 };
 
-export function render({ body, widget, theme, sizeForWidget }) {
+export function render({ body, widget, theme, sizeForWidget, isPreview = false }) {
 	const accentHex = theme.accent || '#3584e4';
 	const accentRgb = parseCssColor(accentHex);
 	const accentBytes = `${Math.round(accentRgb.r * 255)},${Math.round(accentRgb.g * 255)},${Math.round(accentRgb.b * 255)}`;
@@ -337,6 +337,11 @@ export function render({ body, widget, theme, sizeForWidget }) {
 			global.stage.set_key_focus(null);
 		};
 	}, mainBox);
+
+	if (isPreview) {
+		renderTasks();
+		return;
+	};
 
 	loadJsonFromFileAsync(todosFilePath, (savedData, loadError) => {
 		if (savedData && Array.isArray(savedData.tasks)) {

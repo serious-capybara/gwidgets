@@ -79,8 +79,11 @@ const DigitalClockFace = GObject.registerClass(
 			this._vertical = options?.vertical ?? false;
 			this._sizeKey = options?.sizeKey ?? 'small';
 			this._dark = this._theme.dark ?? false;
+			this._repaintTimeoutId = 0;
 
-			this._scheduleRepaint();
+			if (!options?.isPreview) {
+				this._scheduleRepaint();
+			};
 			this.connectObject('destroy', this._onDestroy.bind(this), this);
 			this.connectObject('notify::width', this._onSizeChange.bind(this), this);
 			this.connectObject('notify::height', this._onSizeChange.bind(this), this);
@@ -267,9 +270,11 @@ function setting(settings, getter, key, fallback) {
 	};
 };
 
-export function render({body, theme, settings, widget, refresh}) {
-	watchSettings(body, settings,
-		['digitalclock-hour-format', 'digitalclock-show-seconds', 'digitalclock-show-ampm'], refresh);
+export function render({body, theme, settings, widget, refresh, isPreview = false}) {
+	if (!isPreview) {
+		watchSettings(body, settings,
+			['digitalclock-hour-format', 'digitalclock-show-seconds', 'digitalclock-show-ampm'], refresh);
+	};
 	const sizeKey = String(widget?.size ?? defaultSize);
 	const use24h = setting(settings, 'get_string', 'digitalclock-hour-format', '24') !== '12';
 	const showSeconds = setting(settings, 'get_boolean', 'digitalclock-show-seconds', false) &&
@@ -283,6 +288,7 @@ export function render({body, theme, settings, widget, refresh}) {
 		radius: theme?.radius ?? CORNER_RADIUS,
 		vertical: false,
 		sizeKey,
+		isPreview,
 	});
 
 	body.add_child(face);

@@ -241,7 +241,7 @@ export function style(theme) {
 	return surfaceStyle(theme);
 };
 
-export function render({body, widget, theme, sizeForWidget, compact = false}) {
+export function render({body, widget, theme, sizeForWidget, compact = false, isPreview = false}) {
 	const size = supportedSizes.includes(widget?.size) ? widget.size : defaultSize;
 	const layout = layoutFor(size);
 	const [, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [454, 220];
@@ -621,7 +621,15 @@ export function render({body, widget, theme, sizeForWidget, compact = false}) {
 			} else if (result.successfulCalendars === 0) {
 				showMessage(_('Couldn’t load events'), _('Open GNOME Calendar and check your calendar accounts.'));
 			} else if (state.events.size === 0) {
-				showMessage(_('Loading events…'));
+				if (isPreview) {
+		showMessage(_('No upcoming events'), _('Nothing scheduled in the next 7 days.'));
+		content.connectObject('destroy', () => {
+			content = null;
+		}, content);
+		return;
+	};
+
+	showMessage(_('Loading events…'));
 				scheduleEmptyState(generation);
 			} else {
 				publishGeneratedEvents(generation);
@@ -640,6 +648,14 @@ export function render({body, widget, theme, sizeForWidget, compact = false}) {
 				};
 			};
 		};
+	};
+
+	if (isPreview) {
+		showMessage(_('No upcoming events'), _('Nothing scheduled in the next 7 days.'));
+		content.connectObject('destroy', () => {
+			content = null;
+		}, content);
+		return;
 	};
 
 	showMessage(_('Loading events…'));

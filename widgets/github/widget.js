@@ -99,8 +99,10 @@ export function style(theme) {
 	return surfaceStyle(theme);
 };
 
-export function render({ body, widget, theme, sizeForWidget, settings, refresh }) {
-	watchSettings(body, settings, ['github-username', 'github-use-green'], refresh);
+export function render({ body, widget, theme, sizeForWidget, settings, refresh, isPreview = false }) {
+	if (!isPreview) {
+		watchSettings(body, settings, ['github-username', 'github-use-green'], refresh);
+	};
 	const textColor = theme.text;
 	const accentHex = theme.accent || '#3584e4';
 	const textRgba = (a) => cssColorToRgba(textColor, a);
@@ -180,7 +182,7 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh }
 		requestGeneration: 0,
 		cancellable: new Gio.Cancellable(),
 	};
-	let session = new Soup.Session();
+	let session = isPreview ? null : new Soup.Session();
 	let latestByDate = new Map();
 	let lastSyncTime = null;
 	let currentStreak = 0;
@@ -841,14 +843,16 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh }
     state.timerId = 0
   };
 
-	state.timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, REFRESH_INTERVAL, () => {
-		if (state.cancellable.is_cancelled() || mainBox.get_parent() !== body) {
-			state.timerId = null;
-			return GLib.SOURCE_REMOVE;
-		};
-		fetchContributions();
-		return GLib.SOURCE_CONTINUE;
-	});
+	if (!isPreview) {
+		state.timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, REFRESH_INTERVAL, () => {
+			if (state.cancellable.is_cancelled() || mainBox.get_parent() !== body) {
+				state.timerId = null;
+				return GLib.SOURCE_REMOVE;
+			};
+			fetchContributions();
+			return GLib.SOURCE_CONTINUE;
+		});
+	};
 
 	mainBox.connectObject('destroy', () => {
 		if (state.cancellable.is_cancelled()) return;
@@ -862,7 +866,7 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh }
 		avatarWidget.disconnectObject(mainBox);
 		usernameEntry.clutter_text.disconnectObject(mainBox);
 		state.cancellable.cancel();
-		session.abort();
+		session?.abort();
 		session = null;
 		latestByDate.clear();
 		matrixGeometry.cells = [];
@@ -899,6 +903,11 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh }
 
 	renderMatrix();
 	updateHeader();
+
+	if (isPreview) {
+		setStatus(isMini ? _('Preview') : _('GitHub Activity'));
+		return;
+	};
 
 	loadJsonFromFileAsync(dataFilePath, (savedData, loadError) => {
 		if (state.cancellable.is_cancelled() || mainBox.get_parent() !== body) return;

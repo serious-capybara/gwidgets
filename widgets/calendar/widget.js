@@ -132,8 +132,10 @@ export function style(theme) {
 };
 
 export function render(context) {
-	const {body, refresh} = context;
-	watchCalendarDay(body, refresh);
+	const {body, refresh, isPreview = false} = context;
+	if (!isPreview) {
+		watchCalendarDay(body, refresh);
+	};
 	renderCalendar(context);
 };
 

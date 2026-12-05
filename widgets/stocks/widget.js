@@ -230,8 +230,10 @@ export function style(theme) {
 	return surfaceStyle(theme);
 };
 
-export function render({body, createLabel, settings, sizeForWidget, theme, widget, refresh}) {
-	watchSettings(body, settings, ['stocks-symbols'], refresh);
+export function render({body, createLabel, settings, sizeForWidget, theme, widget, refresh, isPreview = false}) {
+	if (!isPreview) {
+		watchSettings(body, settings, ['stocks-symbols'], refresh);
+	};
 	const symbols = configuredSymbols(settings);
 	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [394, 190];
 	const layout = layoutForDimensions(widgetWidth, widgetHeight, symbols.length);
@@ -248,10 +250,12 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 		quotes: new Map(),
 		timerId: 0,
 	};
-	let session = new Soup.Session({
-		timeout: 20,
-		user_agent: 'GNOME-Shell-Stocks-Widget/1.0',
-	});
+	let session = isPreview
+		? null
+		: new Soup.Session({
+			timeout: 20,
+			user_agent: 'GNOME-Shell-Stocks-Widget/1.0',
+		});
 	const rows = new Map();
 	const content = new St.BoxLayout({
 		...VERTICAL,
@@ -469,11 +473,32 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 			state.timerId = 0;
 		};
 		state.cancellable.cancel();
-		session.abort();
+		session?.abort();
 		session = null;
 		rows.clear();
 		state.quotes.clear();
 	}, content);
+
+	if (isPreview) {
+		const sampleQuotes = [
+			{price: 5984.2, changePercent: 0.64, currency: 'USD', name: 'S&P 500'},
+			{price: 19430.5, changePercent: 0.92, currency: 'USD', name: 'NASDAQ'},
+			{price: 234.15, changePercent: -0.35, currency: 'USD', name: 'Apple Inc.'},
+		];
+		symbols.forEach((symbol, index) => {
+			const sample = sampleQuotes[index % sampleQuotes.length];
+			state.quotes.set(symbol, {
+				symbol,
+				name: sample.name,
+				price: sample.price,
+				changePercent: sample.changePercent,
+				currency: sample.currency,
+			});
+		});
+		updateRows();
+		setStatus('Market preview');
+		return;
+	};
 
 	loadJsonFromFileAsync(cachePath, cached => {
 		if (!active()) return;

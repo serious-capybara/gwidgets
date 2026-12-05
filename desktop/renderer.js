@@ -321,6 +321,7 @@ export class DesktopRenderer {
 			sizeForWidget,
 			settings: this._layoutSettings,
 			editMode,
+			isPreview: !interactive,
 			refresh: () => {
 				const parent = body?.get_parent();
 				if (!parent) return;

@@ -60,6 +60,10 @@ export class DesktopGallery {
 		};
 	};
 
+	invalidate() {
+		this._gallery?.invalidate();
+	};
+
 	_syncLauncher() {
 		this._gallery.setLauncherEnabled(this._settings.get_boolean('edge-launcher-enabled'));
 	};
