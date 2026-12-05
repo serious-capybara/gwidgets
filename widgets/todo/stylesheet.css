@@ -1,6 +1,6 @@
 .widget-todo-title {
 	font-weight: 700;
-	opacity: 0.55;
+	opacity: 0.78;
 }
 
 .widget-todo-counter-row {
@@ -9,7 +9,18 @@
 }
 
 .widget-todo-count {
+	font-weight: 600;
+}
+
+.widget-todo-subtitle {
 	font-weight: 500;
+	opacity: 0.62;
+}
+
+.widget-todo-count-badge {
+	border-radius: 999px;
+	padding: 2px 8px;
+	font-weight: 700;
 }
 
 .widget-action-button.widget-todo-add-button,
@@ -17,6 +28,9 @@
 .widget-action-button.widget-todo-add-button:focus,
 .widget-action-button.widget-todo-add-button:active {
 	border-radius: 9999px;
+	padding: 0;
+	min-width: 0;
+	min-height: 0;
 }
 
 .widget-action-button.widget-todo-checkbox,
@@ -49,9 +63,32 @@
 .widget-action-button.widget-todo-delete-button,
 .widget-action-button.widget-todo-delete-button:hover,
 .widget-action-button.widget-todo-delete-button:focus,
+.widget-action-button.widget-todo-delete-button:active,
+.widget-action-button.widget-todo-confirm-button,
+.widget-action-button.widget-todo-confirm-button:hover,
+.widget-action-button.widget-todo-confirm-button:focus,
+.widget-action-button.widget-todo-confirm-button:active {
+	border-radius: 9999px;
+	padding: 0;
+	min-width: 0;
+	min-height: 0;
+}
+
+.widget-action-button.widget-todo-delete-button,
+.widget-action-button.widget-todo-delete-button:hover,
+.widget-action-button.widget-todo-delete-button:focus,
 .widget-action-button.widget-todo-delete-button:active {
 	opacity: 0.65;
-	border-radius: 999px;
-	padding: 0;
 	background-color: transparent;
+}
+
+.widget-todo-entry,
+.widget-todo-entry:hover,
+.widget-todo-entry:focus {
+	background-color: transparent;
+	border: 0;
+	box-shadow: none;
+	padding: 2px 0;
+	margin: 0;
+	min-height: 0;
 }
