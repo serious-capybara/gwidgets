@@ -76,7 +76,7 @@ export function rectForWidget(widget) {
 	};
 };
 
-function rectsOverlap(a, b) {
+export function rectsOverlap(a, b) {
 	return a.x < b.x + b.width + WIDGET_GAP &&
 		a.x + a.width + WIDGET_GAP > b.x &&
 		a.y < b.y + b.height + WIDGET_GAP &&
@@ -282,7 +282,7 @@ export class DesktopLayout {
 
 	resolve(anchor = null, animate = false, save = false, onChanged = () => {}) {
 		const orderedWidgets = anchor
-			? [anchor, ...this.widgets.filter(widget => widget !== anchor)]
+			? [...this.widgets.filter(widget => widget !== anchor), anchor]
 			: [...this.widgets];
 		const settled = [];
 		let changed = false;

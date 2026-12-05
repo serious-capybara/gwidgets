@@ -2,7 +2,7 @@ import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {WIDGET_GAP} from './catalog.js';
-import {clamp, snap, firstDesktopGridRow, sizeForWidget, rectForWidget} from './layout.js';
+import {clamp, snap, firstDesktopGridRow, sizeForWidget, rectForWidget, rectsOverlap} from './layout.js';
 import {raiseActor} from './surface.js';
 import {ease} from '../utils/animation.js';
 
@@ -108,6 +108,20 @@ export class DesktopEditor {
 		this.syncControls(view.widget);
 	};
 
+	_hasOverlap(widget) {
+		const rect = rectForWidget(widget);
+		return this._layout.widgets.some(other =>
+			other !== widget && rectsOverlap(rect, rectForWidget(other)));
+	};
+
+	_updateBorderColor(view, overlapping = false) {
+		if (!view?.editBorder) return;
+
+		const theme = this._theme.current();
+		const color = overlapping ? '#e01b24' : theme.accent;
+		view.editBorder.set_style(`border-color: ${color}; border-radius: ${theme.radius}px;`);
+	};
+
 	makeDraggable(view) {
 		const {actor, widget} = view;
 		let drag = null;
@@ -115,9 +129,15 @@ export class DesktopEditor {
 		const finishDrag = () => {
 			if (!drag) return;
 
+			const {actorX, actorY} = drag;
 			drag = null;
+			this._updateBorderColor(view, false);
 			this._layout.clampWidget(widget);
 			this._renderer.resolveLayout(widget, true, false);
+			if (this._hasOverlap(widget)) {
+				widget.x = actorX;
+				widget.y = actorY;
+			};
 			this._renderer.animateWidget(widget, true);
 			this.cancelDrag();
 			this._layout.save();
@@ -134,8 +154,8 @@ export class DesktopEditor {
 			widget.x = clamp(snap(drag.actorX + stageX - drag.stageX), WIDGET_GAP, Math.max(WIDGET_GAP, monitor.width - width - WIDGET_GAP));
 			widget.y = clamp(snap(drag.actorY + stageY - drag.stageY), minY, Math.max(minY, monitor.height - height - WIDGET_GAP));
 			actor.set_position(widget.x, widget.y);
+			this._updateBorderColor(view, this._hasOverlap(widget));
 			this.syncControls(widget);
-			this._renderer.resolveLayout(widget, false, false);
 		};
 
 		actor.connectObject('captured-event', (_source, event) => {
