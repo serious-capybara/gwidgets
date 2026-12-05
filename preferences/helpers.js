@@ -3,7 +3,7 @@ import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
-import {DEFAULT_ZOOM, normalizeRatio, normalizeZoom} from '../utils/widgetSize.js';
+import {DEFAULT_ZOOM, normalizeFonts, normalizeRatio, normalizeZoom} from '../utils/widgetSize.js';
 
 const LAYOUT_KEY = 'layout-json';
 const DEFAULT_PLACED_WIDGETS = [
@@ -134,6 +134,7 @@ export function getPlacedWidgets(settings) {
 				type: String(widget.type),
 				size: normalizeRatio(widget.size, '1:1'),
 				zoom: normalizeZoom(widget.zoom, DEFAULT_ZOOM),
+				fonts: normalizeFonts(widget.fonts),
 			}));
 	} catch {
 		return DEFAULT_PLACED_WIDGETS.map(widget => ({...widget}));

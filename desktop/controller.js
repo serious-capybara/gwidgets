@@ -19,7 +19,8 @@ export class ExtensionController {
 		this._renderer = new DesktopRenderer(settings, this._layout, this._theme,
 			this._workspaceIntegration, id => this.removeWidget(id),
 			type => this._resources?.ensureStylesheet(type),
-			(id, zoom) => this.resizeWidget(id, zoom));
+			(id, zoom) => this.resizeWidget(id, zoom),
+			(id, fonts) => this.updateWidgetFonts(id, fonts));
 		this._gallery = new DesktopGallery(settings, this._theme, this._renderer,
 			this._workspaceIntegration, this, () => this._resources?.ensureAllStylesheets());
 	};
@@ -112,6 +113,13 @@ export class ExtensionController {
 
 	resizeWidget(id, zoom) {
 		const widget = this._layout.resizeWidget(id, zoom);
+		if (widget) {
+			this._renderer.recreateWidget(widget);
+		};
+	};
+
+	updateWidgetFonts(id, fonts) {
+		const widget = this._layout.setWidgetFonts(id, fonts);
 		if (widget) {
 			this._renderer.recreateWidget(widget);
 		};

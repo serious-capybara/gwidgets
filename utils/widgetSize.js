@@ -26,6 +26,12 @@ export const DEFAULT_FONT_TITLE = 12;
 export const DEFAULT_FONT_SUBTITLE = 11;
 export const DEFAULT_FONT_BODY = 10;
 
+export const FONT_RANGES = {
+	title: {min: 8, max: 40, default: DEFAULT_FONT_TITLE},
+	subtitle: {min: 8, max: 36, default: DEFAULT_FONT_SUBTITLE},
+	body: {min: 7, max: 32, default: DEFAULT_FONT_BODY},
+};
+
 export function normalizeRatio(value, fallback = '1:1') {
 	const raw = String(value ?? '').trim().toLowerCase();
 	if (Object.hasOwn(RATIO_VALUES, raw))
@@ -52,22 +58,32 @@ export function vhPercentForZoom(zoom) {
 	return Math.round(vhFractionForZoom(zoom) * 1000) / 10;
 }
 
+export function normalizeFonts(fonts) {
+	const src = fonts && typeof fonts === 'object' ? fonts : {};
+	const clampFont = (value, {min, max, default: fallback}) => {
+		const num = Number(value);
+		return Number.isFinite(num) ? Math.max(min, Math.min(max, Math.round(num))) : fallback;
+	};
+	return {
+		title: clampFont(src.title, FONT_RANGES.title),
+		subtitle: clampFont(src.subtitle, FONT_RANGES.subtitle),
+		body: clampFont(src.body, FONT_RANGES.body),
+	};
+}
+
 export function widgetTypography(width, height, theme = null) {
 	const w = Math.max(64, Number(width) || 162);
 	const h = Math.max(64, Number(height) || 162);
 	const refHeight = Math.min(h, w * 1.35);
 	const scale = Math.max(0.75, Math.min(1.65, Math.pow(Math.max(96, refHeight) / 162, 0.45)));
-	const fonts = theme?.fonts ?? {};
-	const baseTitle = Number.isFinite(fonts.title) ? fonts.title : DEFAULT_FONT_TITLE;
-	const baseSubtitle = Number.isFinite(fonts.subtitle) ? fonts.subtitle : DEFAULT_FONT_SUBTITLE;
-	const baseBody = Number.isFinite(fonts.body) ? fonts.body : DEFAULT_FONT_BODY;
-	const baseCaption = Math.max(7, Math.round(baseBody * 0.9));
+	const fonts = normalizeFonts(theme?.fonts);
+	const baseCaption = Math.max(7, Math.round(fonts.body * 0.9));
 
 	return {
 		scale,
-		title: Math.round(baseTitle * scale),
-		subheading: Math.round(baseSubtitle * scale),
-		body: Math.round(baseBody * scale),
+		title: Math.round(fonts.title * scale),
+		subheading: Math.round(fonts.subtitle * scale),
+		body: Math.round(fonts.body * scale),
 		caption: Math.round(baseCaption * scale),
 	};
 }

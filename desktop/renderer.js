@@ -9,7 +9,7 @@ import {ease} from '../utils/animation.js';
 import {VERTICAL} from '../compatibility.js';
 import {warn} from '../logger.js';
 import {WIDGETS} from './catalog.js';
-import {DEFAULT_ZOOM, effectiveBorderRadius, normalizeRatio, previewDimensions} from '../utils/widgetSize.js';
+import {DEFAULT_ZOOM, effectiveBorderRadius, normalizeFonts, normalizeRatio, previewDimensions} from '../utils/widgetSize.js';
 import {sizeForWidget} from './layout.js';
 import {createBlurredSurface, raiseActor} from './surface.js';
 import {DesktopEditor} from './editor.js';
@@ -27,7 +27,7 @@ function densityStyleClass(type, width, height) {
 };
 
 export class DesktopRenderer {
-	constructor(settings, layout, theme, workspaceIntegration, onRemove, ensureStylesheet = null, onResize = null) {
+	constructor(settings, layout, theme, workspaceIntegration, onRemove, ensureStylesheet = null, onResize = null, onFontChange = null) {
 		this._layoutSettings = settings;
 		this._layout = layout;
 		this._theme = theme;
@@ -39,7 +39,7 @@ export class DesktopRenderer {
 		this._rebuildIdleId = 0;
 		this._previewQueue = [];
 		this._previewIdleId = 0;
-		this._editor = new DesktopEditor(this, layout, theme, onRemove, onResize);
+		this._editor = new DesktopEditor(this, layout, theme, onRemove, onResize, onFontChange);
 		this._appLauncher = new DesktopAppLauncher(this);
 	};
 
@@ -304,7 +304,7 @@ export class DesktopRenderer {
 		const [width, height] = sizeForWidget(widget);
 		const baseTheme = this._theme.current();
 		const radius = effectiveBorderRadius(baseTheme.radius, width, height);
-		const theme = {...baseTheme, radius};
+		const theme = {...baseTheme, radius, fonts: normalizeFonts(widget.fonts ?? baseTheme.fonts)};
 		const surface = WIDGETS.get(widget.type)?.surface;
 		const blurredSurface = theme.blur && surface?.blur !== false;
 		const densityClass = densityStyleClass(widget.type, width, height);

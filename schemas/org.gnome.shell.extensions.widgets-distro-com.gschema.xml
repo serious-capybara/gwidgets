@@ -28,24 +28,6 @@
 			<summary>Screen edge margin</summary>
 			<description>Minimum margin kept between placed widgets and the edges of the screen in pixels.</description>
 		</key>
-		<key name="font-title-size" type="i">
-			<range min="8" max="40" />
-			<default>12</default>
-			<summary>Widget title font size</summary>
-			<description>Base title font size in pixels at 40% zoom; larger zoom levels scale proportionally.</description>
-		</key>
-		<key name="font-subtitle-size" type="i">
-			<range min="8" max="36" />
-			<default>11</default>
-			<summary>Widget subtitle font size</summary>
-			<description>Base subtitle font size in pixels at 40% zoom; larger zoom levels scale proportionally.</description>
-		</key>
-		<key name="font-body-size" type="i">
-			<range min="7" max="32" />
-			<default>10</default>
-			<summary>Widget body font size</summary>
-			<description>Base body font size in pixels at 40% zoom; larger zoom levels scale proportionally.</description>
-		</key>
 		<key name="digitalclock-hour-format" type="s">
 			<choices>
 				<choice value="12" />

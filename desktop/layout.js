@@ -11,6 +11,7 @@ import {
 } from './catalog.js';
 import {
 	computeWidgetDimensions,
+	normalizeFonts,
 	normalizeRatio,
 	normalizeZoom,
 } from '../utils/widgetSize.js';
@@ -107,6 +108,7 @@ export function cloneDefaultWidgets(widgetGap = WIDGET_GAP, edgeMargin = WIDGET_
 			type: widget.type,
 			size: normalizeRatio(widget.size, '1:1'),
 			zoom: DEFAULT_ZOOM,
+			fonts: normalizeFonts(null),
 			width,
 			height,
 			x: positions?.[widget.type]?.x ?? edgeMargin,
@@ -235,6 +237,7 @@ export class DesktopLayout {
 					type: String(widget.type),
 					size,
 					zoom,
+					fonts: normalizeFonts(widget.fonts),
 					width,
 					height,
 					x: Number.isFinite(widget.x) ? widget.x : margin,
@@ -284,6 +287,7 @@ export class DesktopLayout {
 			type,
 			size,
 			zoom,
+			fonts: normalizeFonts(null),
 			width,
 			height,
 			x: snapCoordinate(margin + (index % 4) * 240, margin, Math.max(margin, bounds.monitorWidth - width - margin)),
@@ -345,6 +349,15 @@ export class DesktopLayout {
 			widget.y = open.y;
 		};
 		this.clampWidget(widget);
+		this.save();
+		return widget;
+	};
+
+	setWidgetFonts(widgetId, nextFonts) {
+		const widget = this.widgets.find(w => w.id === widgetId);
+		if (!widget) return null;
+
+		widget.fonts = normalizeFonts({...widget.fonts, ...nextFonts});
 		this.save();
 		return widget;
 	};

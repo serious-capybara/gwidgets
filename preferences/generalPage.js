@@ -2,18 +2,10 @@ import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
-import {createShortcutRow, createSpinRow, createSwitchRow, showToast} from './helpers.js';
+import {createShortcutRow, createSwitchRow, showToast} from './helpers.js';
 
 const GALLERY_SHORTCUT_KEY = 'toggle-gallery';
 const LAUNCHER_ENABLED_KEY = 'edge-launcher-enabled';
-const WIDGET_GAP_KEY = 'layout-widget-gap';
-const EDGE_MARGIN_KEY = 'layout-edge-margin';
-const FONT_TITLE_KEY = 'font-title-size';
-const FONT_SUBTITLE_KEY = 'font-subtitle-size';
-const FONT_BODY_KEY = 'font-body-size';
-const DEFAULT_FONT_TITLE = 12;
-const DEFAULT_FONT_SUBTITLE = 11;
-const DEFAULT_FONT_BODY = 10;
 const LAYOUT_KEY = 'layout-json';
 
 function createJsonFileFilter(_) {
@@ -86,82 +78,6 @@ export function createGeneralPage({settings, window, toastOverlay, _}) {
 		_('Display the widget gallery button in the GNOME top panel')
 	));
 	page.add(widgetsGroup);
-
-	const spacingGroup = new Adw.PreferencesGroup({
-		title: _('Spacing and Margins'),
-		description: _('Adjust spacing between placed widgets and margins from screen edges.'),
-	});
-	if (!settings.settings_schema || settings.settings_schema.has_key(WIDGET_GAP_KEY)) {
-		spacingGroup.add(createSpinRow(
-			settings,
-			WIDGET_GAP_KEY,
-			_('Gap between widgets (px)'),
-			_('Minimum space kept between placed widgets on the desktop'),
-			{lower: 0, upper: 80, step: 2, page: 10}
-		));
-	};
-	if (!settings.settings_schema || settings.settings_schema.has_key(EDGE_MARGIN_KEY)) {
-		spacingGroup.add(createSpinRow(
-			settings,
-			EDGE_MARGIN_KEY,
-			_('Screen edge margin (px)'),
-			_('Minimum gap kept between placed widgets and the edges of the screen'),
-			{lower: 0, upper: 120, step: 2, page: 10}
-		));
-	};
-	page.add(spacingGroup);
-
-	const typographyGroup = new Adw.PreferencesGroup({
-		title: _('Typography'),
-		description: _('Base font sizes at 40% zoom. Other zoom levels scale proportionally.'),
-	});
-	const resetFontsButton = new Gtk.Button({
-		icon_name: 'edit-undo-symbolic',
-		tooltip_text: _('Reset default font sizes (12 / 11 / 10 px)'),
-		valign: Gtk.Align.CENTER,
-		css_classes: ['flat'],
-	});
-	resetFontsButton.connect('clicked', () => {
-		if (!settings.settings_schema || settings.settings_schema.has_key(FONT_TITLE_KEY)) {
-			settings.set_int(FONT_TITLE_KEY, DEFAULT_FONT_TITLE);
-		};
-		if (!settings.settings_schema || settings.settings_schema.has_key(FONT_SUBTITLE_KEY)) {
-			settings.set_int(FONT_SUBTITLE_KEY, DEFAULT_FONT_SUBTITLE);
-		};
-		if (!settings.settings_schema || settings.settings_schema.has_key(FONT_BODY_KEY)) {
-			settings.set_int(FONT_BODY_KEY, DEFAULT_FONT_BODY);
-		};
-		showToast(toastOverlay, _('Default font sizes restored'));
-	});
-	typographyGroup.set_header_suffix(resetFontsButton);
-	if (!settings.settings_schema || settings.settings_schema.has_key(FONT_TITLE_KEY)) {
-		typographyGroup.add(createSpinRow(
-			settings,
-			FONT_TITLE_KEY,
-			_('Title font size (px)'),
-			_('Base widget title size at 40% zoom'),
-			{lower: 8, upper: 40, step: 1, page: 4}
-		));
-	};
-	if (!settings.settings_schema || settings.settings_schema.has_key(FONT_SUBTITLE_KEY)) {
-		typographyGroup.add(createSpinRow(
-			settings,
-			FONT_SUBTITLE_KEY,
-			_('Subtitle font size (px)'),
-			_('Base widget subheading size at 40% zoom'),
-			{lower: 8, upper: 36, step: 1, page: 4}
-		));
-	};
-	if (!settings.settings_schema || settings.settings_schema.has_key(FONT_BODY_KEY)) {
-		typographyGroup.add(createSpinRow(
-			settings,
-			FONT_BODY_KEY,
-			_('Body font size (px)'),
-			_('Base widget body text size at 40% zoom'),
-			{lower: 7, upper: 32, step: 1, page: 4}
-		));
-	};
-	page.add(typographyGroup);
 
 	const layoutGroup = new Adw.PreferencesGroup({
 		title: _('Layout'),

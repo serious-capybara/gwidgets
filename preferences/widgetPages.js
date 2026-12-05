@@ -17,6 +17,8 @@ import {
 const HOUR_FORMATS = ['12', '24'];
 const DEFAULT_STOCK_SYMBOLS = ['^GSPC', '^IXIC', 'AAPL'];
 const MAX_STOCK_SYMBOLS = 8;
+const WIDGET_GAP_KEY = 'layout-widget-gap';
+const EDGE_MARGIN_KEY = 'layout-edge-margin';
 
 const PROJECT_URL = 'https://extensions.gnome.org/extension/10607/widgets/';
 const SOURCE_URL = 'https://github.com/TheRealSourcer/widgets';
@@ -526,6 +528,30 @@ export function createAppearancePage({settings, _}) {
 	));
 
 	page.add(group);
+
+	const spacingGroup = new Adw.PreferencesGroup({
+		title: _('Spacing and Margins'),
+		description: _('Adjust spacing between placed widgets and margins from screen edges.'),
+	});
+	if (!settings.settings_schema || settings.settings_schema.has_key(WIDGET_GAP_KEY)) {
+		spacingGroup.add(createSpinRow(
+			settings,
+			WIDGET_GAP_KEY,
+			_('Gap between widgets (px)'),
+			_('Minimum space kept between placed widgets on the desktop'),
+			{lower: 0, upper: 80, step: 2, page: 10}
+		));
+	};
+	if (!settings.settings_schema || settings.settings_schema.has_key(EDGE_MARGIN_KEY)) {
+		spacingGroup.add(createSpinRow(
+			settings,
+			EDGE_MARGIN_KEY,
+			_('Screen edge margin (px)'),
+			_('Minimum gap kept between placed widgets and the edges of the screen'),
+			{lower: 0, upper: 120, step: 2, page: 10}
+		));
+	};
+	page.add(spacingGroup);
 	return page;
 }
 

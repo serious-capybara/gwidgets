@@ -15,12 +15,13 @@ const REMOVE_BUTTON_INSET = 12;
 const DRAG_THRESHOLD = 6;
 
 export class DesktopEditor {
-	constructor(renderer, layout, theme, onRemove, onResize = null) {
+	constructor(renderer, layout, theme, onRemove, onResize = null, onFontChange = null) {
 		this._renderer = renderer;
 		this._layout = layout;
 		this._theme = theme;
 		this._onRemove = onRemove;
 		this._onResize = onResize;
+		this._onFontChange = onFontChange;
 		this._controls = new Set();
 		this._selectedWidgetId = null;
 		this._zoomControl = null;
@@ -39,6 +40,7 @@ export class DesktopEditor {
 		this._theme = null;
 		this._onRemove = null;
 		this._onResize = null;
+		this._onFontChange = null;
 	};
 
 	clearViews(preserveSelection = false) {
@@ -174,6 +176,7 @@ export class DesktopEditor {
 				getAccentColor: () => this._theme?.current()?.accent ?? '#3584e4',
 				onPreview: (id, zoom) => this._previewWidgetZoom(id, zoom),
 				onCommit: (id, zoom) => this._commitWidgetZoom(id, zoom),
+				onCommitFonts: (id, fonts) => this._commitWidgetFonts(id, fonts),
 			});
 		};
 
@@ -214,6 +217,11 @@ export class DesktopEditor {
 	_commitWidgetZoom(widgetId, nextZoom) {
 		this._selectedWidgetId = widgetId;
 		this._onResize?.(widgetId, nextZoom);
+	};
+
+	_commitWidgetFonts(widgetId, nextFonts) {
+		this._selectedWidgetId = widgetId;
+		this._onFontChange?.(widgetId, nextFonts);
 	};
 
 	_actorContainsStagePoint(actor, stageX, stageY) {

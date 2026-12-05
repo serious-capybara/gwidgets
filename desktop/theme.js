@@ -41,13 +41,6 @@ function darkStyleEnabled(interfaceSettings, layoutSettings) {
 	return interfaceSettings.get_string('color-scheme') === 'prefer-dark';
 };
 
-function readFontSetting(settings, key, fallback) {
-	if (!settings?.settings_schema?.has_key(key)) {
-		return fallback;
-	};
-	return settings.get_int(key);
-};
-
 export class DesktopTheme {
 	constructor(settings) {
 		this._layoutSettings = settings;
@@ -75,11 +68,6 @@ export class DesktopTheme {
 			'changed::style-theme-mode', scheduleChange,
 			'changed::style-blur-my-shell-sync', scheduleChange,
 			this);
-		for (const fontKey of ['font-title-size', 'font-subtitle-size', 'font-body-size']) {
-			if (this._layoutSettings.settings_schema?.has_key(fontKey)) {
-				this._layoutSettings.connectObject(`changed::${fontKey}`, scheduleChange, this);
-			};
-		};
 		this._bmsBridge.enable(() => {
 			if (this._isBmsSyncEnabled())
 				scheduleChange();
@@ -162,9 +150,9 @@ export class DesktopTheme {
 			muted: dark ? '#c0bfbc' : '#5e5c64',
 			radius: this._layoutSettings.get_int('style-border-radius'),
 			fonts: {
-				title: readFontSetting(this._layoutSettings, 'font-title-size', DEFAULT_FONT_TITLE),
-				subtitle: readFontSetting(this._layoutSettings, 'font-subtitle-size', DEFAULT_FONT_SUBTITLE),
-				body: readFontSetting(this._layoutSettings, 'font-body-size', DEFAULT_FONT_BODY),
+				title: DEFAULT_FONT_TITLE,
+				subtitle: DEFAULT_FONT_SUBTITLE,
+				body: DEFAULT_FONT_BODY,
 			},
 		};
 	};
