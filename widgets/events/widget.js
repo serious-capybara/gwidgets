@@ -227,9 +227,9 @@ function formatEventTime(event) {
 		event.end.toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'}));
 };
 
-function layoutFor(width, height) {
+function layoutFor(width, height, theme = null) {
 	const minSide = Math.min(width, height);
-	const typo = widgetTypography(width, height);
+	const typo = widgetTypography(width, height, theme);
 	const tiny = minSide < 115;
 	const compactHeader = width < 185 || height < 140;
 	const headerFont = typo.title;
@@ -240,11 +240,11 @@ function layoutFor(width, height) {
 	const compactFont = typo.body;
 	const messagePrimaryFont = typo.subheading;
 	const messageSecondaryFont = typo.body;
-	const messageIconSize = Math.max(20, Math.min(48, Math.round(typo.title * 1.15)));
+	const messageIconSize = Math.max(14, Math.min(48, Math.round(typo.title * 1.45)));
 	const rowPadding = Math.max(3, Math.min(10, Math.round(height * 0.02)));
 	const rowHeight = eventSize + (tiny ? 4 : metaSize + 6) + rowPadding * 2;
 	const headerReserve = headerFont + (compactHeader ? 16 : dayFont + 22);
-	const maxEvents = Math.max(1, Math.floor((height - headerReserve) / Math.max(24, rowHeight)));
+	const maxEvents = Math.max(1, Math.floor((height - headerReserve) / Math.max(16, rowHeight)));
 	return {
 		tiny,
 		maxEvents,
@@ -268,7 +268,7 @@ export function style(theme) {
 
 export function render({body, widget, theme, sizeForWidget, compact = false, isPreview = false}) {
 	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [288, 216];
-	const layout = layoutFor(widgetWidth, widgetHeight);
+	const layout = layoutFor(widgetWidth, widgetHeight, theme);
 	const isMini = compact || widgetWidth < 115 || widgetHeight < 125;
 	const textColor = theme?.text ?? '#ffffff';
 	const mutedColor = theme?.muted ?? 'rgba(255,255,255,0.62)';

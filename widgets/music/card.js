@@ -117,7 +117,7 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	const compact = !tiny && height <= 155;
 	const vertical = !tiny && !compact && (height > width * 1.12 || Math.abs(width - height) < Math.min(width, height) * 0.22);
 	const roomy = Math.min(width, height) >= 300;
-	const typo = widgetTypography(width, height);
+	const typo = widgetTypography(width, height, theme);
 	const pad = tiny ? 7 : compact ? 10 : Math.round(11 * typo.scale);
 	const gap = tiny ? 4 : compact ? 8 : Math.round(9 * typo.scale);
 	const availableWidth = Math.max(40, width - pad * 2);
@@ -401,7 +401,7 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	};
 
 	const lyricFont = typo.body;
-	const backSize = clamp(Math.round(26 * typo.scale), 22, 40);
+	const backSize = clamp(Math.round(24 * typo.scale), 20, 40);
 	const footerFont = typo.caption;
 	const lyricsGap = compact ? 4 : 6;
 	const footerHeight = footerFont + 6;

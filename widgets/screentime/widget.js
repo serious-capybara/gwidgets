@@ -473,7 +473,7 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 		appRowsBox.destroy_all_children();
 
 		const s = state.geometry.scale || 1;
-		const typo = state.geometry.typo ?? widgetTypography(widgetWidth, widgetHeight);
+		const typo = state.geometry.typo ?? widgetTypography(widgetWidth, widgetHeight, theme);
 		const px = (v) => Math.max(1, Math.round(v * s));
 		const iconSize = Math.max(16, Math.min(38, Math.round(22 * typo.scale)));
 		const durationFont = typo.body;
@@ -546,7 +546,7 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 			currentWidth / (config.vertical ? 260 : REF_WIDTH),
 			currentHeight / (config.vertical ? 260 : REF_HEIGHT))));
 		if (!isFinite(s) || s <= 0) return;
-		const typo = widgetTypography(currentWidth, currentHeight);
+		const typo = widgetTypography(currentWidth, currentHeight, theme);
 		state.geometry.scale = s;
 		state.geometry.typo = typo;
 
@@ -575,9 +575,9 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 			+ `padding: ${padTop}px ${sidePadding}px;`;
 
 		headerBox.style = `margin-bottom: ${Math.max(4, Math.min(20, Math.round(12 * s)))}px; padding-right: ${Math.round(5 * s)}px;`;
-		const totalFont = Math.max(typo.title, Math.round(26 * typo.scale));
+		const totalFont = Math.max(typo.title, Math.round(typo.title * 1.45));
 		const dateFont = typo.subheading;
-		const axisFont = Math.max(11, Math.min(18, Math.round(12 * typo.scale)));
+		const axisFont = typo.caption;
 		totalTimeLabel.style = `color: ${textColor}; font-size: ${totalFont}px;`;
 		dateLabel.style = `color: ${textColor}; font-size: ${dateFont}px;`;
 

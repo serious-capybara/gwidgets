@@ -234,7 +234,7 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 		grid.destroy_all_children();
 
 		if (apps.length === 0) {
-			const emptyFont = widgetTypography(width, height).body;
+			const emptyFont = widgetTypography(width, height, theme).body;
 			const emptyLabel = new St.Label({
 				text: _('No apps configured'),
 				x_align: Clutter.ActorAlign.CENTER,

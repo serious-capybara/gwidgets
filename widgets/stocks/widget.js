@@ -200,18 +200,18 @@ function createSparkline(width, height, color) {
 	return drawingArea;
 };
 
-function layoutForDimensions(width, height, symbolCount) {
+function layoutForDimensions(width, height, symbolCount, theme = null) {
 	const tiny = width < 115 || height < 125;
 	const pad = tiny ? 14 : width < 190 ? 20 : 28;
 	const contentWidth = Math.max(56, width - pad);
 	const contentHeight = Math.max(54, height - pad);
-	const typo = widgetTypography(width, height);
-	const headerHeight = clamp(Math.round(typo.title * 1.25), 24, 52);
-	const statusHeight = tiny ? 0 : clamp(Math.round(typo.caption * 1.25), 14, 28);
+	const typo = widgetTypography(width, height, theme);
+	const headerHeight = clamp(Math.round(typo.title * 1.35), 16, 52);
+	const statusHeight = tiny ? 0 : clamp(Math.round(typo.caption * 1.25), 11, 28);
 	const availableRowsHeight = Math.max(24, contentHeight - headerHeight - statusHeight - (tiny ? 4 : 8));
-	const targetRowHeight = clamp(Math.round(42 * typo.scale), 38, 66);
+	const targetRowHeight = clamp(Math.round(Math.max(24, typo.subheading + typo.caption + 10)), 24, 66);
 	const visibleRows = clamp(Math.floor(availableRowsHeight / targetRowHeight), 1, symbolCount);
-	const rowHeight = Math.max(26, Math.floor(availableRowsHeight / visibleRows));
+	const rowHeight = Math.max(20, Math.floor(availableRowsHeight / visibleRows));
 	const showSparkline = contentWidth >= 145;
 	const compact = contentWidth < 220;
 	const sparkWidth = showSparkline ? clamp(Math.round(contentWidth * (compact ? 0.22 : 0.27)), 28, 150) : 0;
@@ -243,7 +243,7 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 	};
 	const symbols = configuredSymbols(settings);
 	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [394, 190];
-	const layout = layoutForDimensions(widgetWidth, widgetHeight, symbols.length);
+	const layout = layoutForDimensions(widgetWidth, widgetHeight, symbols.length, theme);
 	const risingColor = '#33d17a';
 	const fallingColor = '#f66151';
 	const flatColor = theme.muted;

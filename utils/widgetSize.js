@@ -22,6 +22,9 @@ export const MAX_ZOOM = 100;
 export const DEFAULT_ZOOM = 45;
 export const ZOOM_STEP = 5;
 export const MIN_WIDGET_DIMENSION = 64;
+export const DEFAULT_FONT_TITLE = 12;
+export const DEFAULT_FONT_SUBTITLE = 11;
+export const DEFAULT_FONT_BODY = 10;
 
 export function normalizeRatio(value, fallback = '1:1') {
 	const raw = String(value ?? '').trim().toLowerCase();
@@ -49,17 +52,23 @@ export function vhPercentForZoom(zoom) {
 	return Math.round(vhFractionForZoom(zoom) * 1000) / 10;
 }
 
-export function widgetTypography(width, height) {
+export function widgetTypography(width, height, theme = null) {
 	const w = Math.max(64, Number(width) || 162);
 	const h = Math.max(64, Number(height) || 162);
 	const refHeight = Math.min(h, w * 1.35);
 	const scale = Math.max(0.75, Math.min(1.65, Math.pow(Math.max(96, refHeight) / 162, 0.45)));
+	const fonts = theme?.fonts ?? {};
+	const baseTitle = Number.isFinite(fonts.title) ? fonts.title : DEFAULT_FONT_TITLE;
+	const baseSubtitle = Number.isFinite(fonts.subtitle) ? fonts.subtitle : DEFAULT_FONT_SUBTITLE;
+	const baseBody = Number.isFinite(fonts.body) ? fonts.body : DEFAULT_FONT_BODY;
+	const baseCaption = Math.max(7, Math.round(baseBody * 0.9));
+
 	return {
 		scale,
-		title: Math.round(24 * scale),
-		subheading: Math.round(20 * scale),
-		body: Math.round(18 * scale),
-		caption: Math.round(14 * scale),
+		title: Math.round(baseTitle * scale),
+		subheading: Math.round(baseSubtitle * scale),
+		body: Math.round(baseBody * scale),
+		caption: Math.round(baseCaption * scale),
 	};
 }
 

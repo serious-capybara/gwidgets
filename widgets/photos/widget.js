@@ -20,7 +20,7 @@ const CROSSFADE_DURATION_MS = 320;
 
 const PhotoFrame = GObject.registerClass(
 	class PhotoFrame extends St.Widget {
-		_init(widgetId, radius, settings, isPreview = false, minSide = 216) {
+		_init(widgetId, radius, settings, isPreview = false, minSide = 216, theme = null) {
 			super._init({
 				style_class: 'widget-photo',
 				layout_manager: new Clutter.BinLayout(),
@@ -33,6 +33,7 @@ const PhotoFrame = GObject.registerClass(
 			});
 
 			this._radius = radius;
+			this._theme = theme;
 			this._currentPath = null;
 			this._currentUri = null;
 			this._hasLoadedOnce = false;
@@ -69,7 +70,7 @@ const PhotoFrame = GObject.registerClass(
 
 		_createEmptyState(minSide = 216) {
 			const compact = minSide < 120;
-			const typo = widgetTypography(minSide, minSide);
+			const typo = widgetTypography(minSide, minSide, this._theme);
 			const titleSize = compact ? typo.subheading : typo.title;
 			const subtitleSize = typo.body;
 			const box = new St.BoxLayout({
@@ -176,7 +177,7 @@ export function style(theme) {
 
 export function render({body, widget, theme, settings, sizeForWidget, isPreview = false}) {
 	const [width, height] = sizeForWidget ? sizeForWidget(widget) : [288, 216];
-	const frame = new PhotoFrame(widget?.id, theme.radius, settings, isPreview, Math.min(width, height));
+	const frame = new PhotoFrame(widget?.id, theme.radius, settings, isPreview, Math.min(width, height), theme);
 
 	body.add_style_class_name('widget-photos-body');
 	body.set_clip_to_allocation(true);

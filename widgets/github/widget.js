@@ -130,12 +130,12 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 	const isWide = refW / Math.max(1, refH) >= 1.85;
 
 	const minSide = Math.min(refW, refH);
-	const typo = widgetTypography(refW, refH);
+	const typo = widgetTypography(refW, refH, theme);
 	const ghClamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 	const layout = isTiny
 		? {
 			avatar: ghClamp(Math.round(minSide * 0.17), 16, 22),
-			username: Math.min(typo.title, 18),
+			username: Math.min(typo.title, 14),
 			badge: typo.caption,
 			label: typo.caption,
 			entryWidth: ghClamp(Math.round(contentW * 0.62), 56, 90),
@@ -592,8 +592,8 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 			{ icon: 'starred-symbolic', label: _('Longest streak'), value: `${longestStreak}d` },
 		];
 
-		const statFont = layout.statFont || 18;
-		const statValueFont = layout.statValueFont || 20;
+		const statFont = layout.statFont || typo.body;
+		const statValueFont = layout.statValueFont || typo.subheading;
 		const statIconSize = Math.max(13, Math.round(statFont * 0.9));
 		for (const stat of statsData) {
 			const row = new St.BoxLayout({

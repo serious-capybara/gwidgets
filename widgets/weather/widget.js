@@ -153,7 +153,7 @@ function numericTemperature(text) {
 		: null;
 };
 
-function weatherLayout(width, height) {
+function weatherLayout(width, height, theme = null) {
 	const tiny = width < 115 || height < 125;
 	const padEstimate = tiny ? 14 : width < 185 || height < 185 ? 20 : 30;
 	const contentWidth = Math.max(56, width - padEstimate);
@@ -164,10 +164,10 @@ function weatherLayout(width, height) {
 	const tall = aspect < 0.78;
 	const large = contentWidth >= 320 && contentHeight >= 300;
 	const shortSide = Math.min(contentWidth, contentHeight);
-	const typo = widgetTypography(width, height);
+	const typo = widgetTypography(width, height, theme);
 	const tempFont = clamp(Math.round(Math.min(
 		contentWidth * (wide ? 0.22 : 0.34),
-		contentHeight * (tall ? 0.25 : wide ? 0.34 : 0.31))), tiny ? 24 : 36, large ? 128 : 88);
+		contentHeight * (tall ? 0.25 : wide ? 0.34 : 0.31))), tiny ? 20 : 28, large ? 128 : 88);
 
 	return {
 		tiny,
@@ -181,7 +181,7 @@ function weatherLayout(width, height) {
 		summaryFont: typo.subheading,
 		feelsFont: typo.body,
 		captionFont: typo.caption,
-		iconSize: clamp(Math.round(typo.title * (wide ? 1.0 : 1.15)), 20, large ? 56 : 42),
+		iconSize: clamp(Math.round(Math.max(20, typo.title * (wide ? 1.5 : 1.75))), 18, large ? 54 : 40),
 		sectionGap: clamp(Math.round(shortSide / 65), 2, large ? 7 : 4),
 	};
 };
@@ -242,6 +242,8 @@ function temperatureActor(body, widget, text, createLabel, color, layout) {
 	const previousLabel = createLabel(previous.text, 'widget-weather-temp widget-weather-temp-previous', labelStyle);
 	const travel = Math.max(16, Math.round(layout.tempFont * 0.38));
 	let alive = true;
+	let previousDestroyed = false;
+	let currentDestroyed = false;
 
 	previousLabel.x_expand = false;
 	previousLabel.x_align = Clutter.ActorAlign.START;
@@ -250,10 +252,12 @@ function temperatureActor(body, widget, text, createLabel, color, layout) {
 	currentLabel.translation_y = -travel;
 	currentLabel.opacity = 0;
 
+	previousLabel.connectObject('destroy', () => { previousDestroyed = true; }, previousLabel);
+	currentLabel.connectObject('destroy', () => { currentDestroyed = true; }, currentLabel);
 	stage.connectObject('destroy', () => {
 		alive = false;
-		previousLabel.remove_all_transitions();
-		currentLabel.remove_all_transitions();
+		if (!previousDestroyed) previousLabel.remove_all_transitions();
+		if (!currentDestroyed) currentLabel.remove_all_transitions();
 	}, stage);
 
 	ease(previousLabel, {
@@ -262,7 +266,7 @@ function temperatureActor(body, widget, text, createLabel, color, layout) {
 		duration: TEMPERATURE_ANIMATION_MS,
 		mode: Clutter.AnimationMode.EASE_OUT_QUAD,
 		onComplete: () => {
-			if (alive) {
+			if (alive && !previousDestroyed) {
 				previousLabel.destroy();
 			};
 		},
@@ -324,7 +328,7 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 		hint: sourceActive ? null : 'Set a city in Widgets preferences to use Open-Meteo',
 	};
 	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [216, 216];
-	const layout = weatherLayout(widgetWidth, widgetHeight);
+	const layout = weatherLayout(widgetWidth, widgetHeight, theme);
 	const forecast = renderedWeather.forecast ?? [];
 	const showForecast = forecast.length > 0 && !layout.tiny &&
 		((widgetWidth >= 300 && widgetHeight >= 175) || (widgetHeight >= 245 && widgetWidth >= 195));
@@ -449,7 +453,7 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 		const days = sideBySide ? 3 : widgetWidth >= 280 ? 5 : 3;
 		const forecastDayFont = layout.captionFont;
 		const forecastTempFont = layout.feelsFont;
-		const forecastIconSize = clamp(Math.round(layout.iconSize * 0.8), 18, layout.large ? 40 : 32);
+		const forecastIconSize = clamp(Math.round(layout.iconSize * 0.8), 16, layout.large ? 38 : 28);
 		const forecastRow = new St.BoxLayout({
 			style_class: sideBySide ? 'widget-weather-forecast widget-weather-forecast-panel' : 'widget-weather-forecast',
 			style: sideBySide
@@ -496,6 +500,6 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 		body.add_child(createLabel(
 			'Weather data by Open-Meteo.com',
 			'widget-weather-attribution',
-			`color: ${theme.muted}; font-size: ${Math.max(11, layout.captionFont - 2)}px;`));
+			`color: ${theme.muted}; font-size: ${Math.max(8, layout.captionFont - 1)}px;`));
 	};
 };

@@ -446,7 +446,7 @@ function createSlot(device, theme, createLabel, metrics) {
 	return slot;
 };
 
-function batteryGridMetrics(width, height) {
+function batteryGridMetrics(width, height, theme = null) {
 	const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 	const pad = width < 145 || height < 135 ? 16 : 30;
 	const availW = Math.max(48, width - pad);
@@ -463,11 +463,11 @@ function batteryGridMetrics(width, height) {
 		rows = 2;
 	};
 
-	const typo = widgetTypography(width, height);
+	const typo = widgetTypography(width, height, theme);
 	const gap = cols === 1 && rows === 2 ? 4 : 6;
 	const cellW = (availW - gap * (cols - 1)) / cols;
 	const cellH = (availH - gap * (rows - 1)) / rows;
-	const percentFont = Math.min(typo.body, Math.max(14, Math.round(cellH * 0.28)));
+	const percentFont = clamp(typo.body, 8, Math.max(10, Math.round(cellH * 0.30)));
 	const percentRoom = Math.max(percentFont + 4, Math.round(cellH * 0.24));
 	const gaugeSize = clamp(Math.floor(Math.min(cellW * 0.82, cellH - percentRoom)), 24, 210);
 	const iconSize = Math.max(12, Math.round(gaugeSize * 0.36));
@@ -485,7 +485,7 @@ function batteryGridMetrics(width, height) {
 
 export function render({body, widget, createLabel, theme, sizeForWidget, isPreview = false}) {
 	const [width, height] = sizeForWidget ? sizeForWidget(widget) : [480, 216];
-	const metrics = batteryGridMetrics(width, height);
+	const metrics = batteryGridMetrics(width, height, theme);
 	const singleRow = metrics.rows === 1;
 	const tray = new St.BoxLayout({
 		...boxOrientation(!singleRow),

@@ -1,7 +1,13 @@
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import {hasSetting} from '../compatibility.js';
 import {surfaceStyle} from '../utils/widget.js';
-import {effectiveBorderRadius} from '../utils/widgetSize.js';
+import {
+	DEFAULT_FONT_BODY,
+	DEFAULT_FONT_SUBTITLE,
+	DEFAULT_FONT_TITLE,
+	effectiveBorderRadius,
+} from '../utils/widgetSize.js';
 import {BlurMyShellBridge} from './blurMyShell.js';
 import {WIDGETS} from './catalog.js';
 
@@ -35,36 +41,68 @@ function darkStyleEnabled(interfaceSettings, layoutSettings) {
 	return interfaceSettings.get_string('color-scheme') === 'prefer-dark';
 };
 
+function readFontSetting(settings, key, fallback) {
+	if (!settings?.settings_schema?.has_key(key)) {
+		return fallback;
+	};
+	return settings.get_int(key);
+};
+
 export class DesktopTheme {
 	constructor(settings) {
 		this._layoutSettings = settings;
 		this._interfaceSettings = null;
 		this._bmsBridge = new BlurMyShellBridge();
+		this._changeTimerId = 0;
+		this._onChanged = null;
 	};
 
 	enable(onChanged, onAccentChanged) {
+		this._onChanged = onChanged;
+		const scheduleChange = () => this._scheduleChanged();
 		this._interfaceSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
-		this._interfaceSettings.connectObject('changed::color-scheme', onChanged, this);
+		this._interfaceSettings.connectObject('changed::color-scheme', scheduleChange, this);
 
 		if (hasSetting(this._interfaceSettings, 'accent-color')) {
 			this._interfaceSettings.connectObject('changed::accent-color', () => {
-				onChanged();
+				scheduleChange();
 				onAccentChanged(this.accent);
 			}, this);
 		};
 		this._layoutSettings.connectObject(
-			'changed::style-border-radius', onChanged,
-			'changed::style-background-blur', onChanged,
-			'changed::style-theme-mode', onChanged,
-			'changed::style-blur-my-shell-sync', onChanged,
+			'changed::style-border-radius', scheduleChange,
+			'changed::style-background-blur', scheduleChange,
+			'changed::style-theme-mode', scheduleChange,
+			'changed::style-blur-my-shell-sync', scheduleChange,
 			this);
+		for (const fontKey of ['font-title-size', 'font-subtitle-size', 'font-body-size']) {
+			if (this._layoutSettings.settings_schema?.has_key(fontKey)) {
+				this._layoutSettings.connectObject(`changed::${fontKey}`, scheduleChange, this);
+			};
+		};
 		this._bmsBridge.enable(() => {
 			if (this._isBmsSyncEnabled())
-				onChanged();
+				scheduleChange();
+		});
+	};
+
+	_scheduleChanged() {
+		if (this._changeTimerId) {
+			return;
+		};
+		this._changeTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 60, () => {
+			this._changeTimerId = 0;
+			this._onChanged?.();
+			return GLib.SOURCE_REMOVE;
 		});
 	};
 
 	destroy() {
+		if (this._changeTimerId) {
+			GLib.Source.remove(this._changeTimerId);
+			this._changeTimerId = 0;
+		};
+		this._onChanged = null;
 		this._bmsBridge.destroy();
 		this._interfaceSettings?.disconnectObject(this);
 		this._layoutSettings.disconnectObject(this);
@@ -123,6 +161,11 @@ export class DesktopTheme {
 			text: dark ? '#ffffff' : '#241f31',
 			muted: dark ? '#c0bfbc' : '#5e5c64',
 			radius: this._layoutSettings.get_int('style-border-radius'),
+			fonts: {
+				title: readFontSetting(this._layoutSettings, 'font-title-size', DEFAULT_FONT_TITLE),
+				subtitle: readFontSetting(this._layoutSettings, 'font-subtitle-size', DEFAULT_FONT_SUBTITLE),
+				body: readFontSetting(this._layoutSettings, 'font-body-size', DEFAULT_FONT_BODY),
+			},
 		};
 	};
 

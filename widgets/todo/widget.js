@@ -35,10 +35,10 @@ function textOnAccentColor(hex) {
 	return lum > 0.55 ? 'rgba(30,30,30,0.92)' : 'rgba(255,255,255,0.95)';
 }
 
-function layoutMetrics(_sizeKey, width, height) {
+function layoutMetrics(_sizeKey, width, height, theme = null) {
 	const aspect = width / Math.max(1, height);
 	const bodyPad = Math.min(width, height) < 130 ? 12 : Math.min(width, height) < 185 ? 16 : 26;
-	const typo = widgetTypography(width, height);
+	const typo = widgetTypography(width, height, theme);
 	const px = v => Math.max(1, Math.round(v * typo.scale));
 
 	if (width >= 320 && aspect >= 1.55) {
@@ -47,19 +47,19 @@ function layoutMetrics(_sizeKey, width, height) {
 			bodyPadding: bodyPad,
 			leftColWidth: px(96),
 			titleFont: typo.title,
-			countFont: Math.round(typo.title * 1.4),
-			addBtnSize: px(34),
-			addIconSize: px(17),
+			countFont: Math.max(typo.subheading, Math.round(typo.title * 1.4)),
+			addBtnSize: Math.max(px(30), typo.title + 10),
+			addIconSize: Math.max(px(15), Math.round(typo.title * 0.85)),
 			rowRadius: px(11),
-			rowPadV: px(7),
+			rowPadV: px(6),
 			rowPadH: px(11),
 			rowGap: px(7),
 			textFont: typo.body,
-			checkSize: px(18),
-			checkIconSize: px(12),
-			delSize: px(22),
-			delIconSize: px(14),
-			confirmSize: px(26),
+			checkSize: Math.max(px(15), typo.body + 4),
+			checkIconSize: Math.max(px(10), typo.body - 1),
+			delSize: Math.max(px(20), typo.body + 8),
+			delIconSize: Math.max(px(12), typo.body + 1),
+			confirmSize: Math.max(px(24), typo.body + 10),
 		};
 	}
 
@@ -69,18 +69,18 @@ function layoutMetrics(_sizeKey, width, height) {
 		leftColWidth: 0,
 		titleFont: typo.title,
 		countFont: typo.subheading,
-		addBtnSize: px(28),
-		addIconSize: px(15),
+		addBtnSize: Math.max(px(26), typo.title + 8),
+		addIconSize: Math.max(px(14), Math.round(typo.title * 0.8)),
 		rowRadius: px(10),
-		rowPadV: px(6),
+		rowPadV: px(5),
 		rowPadH: px(10),
 		rowGap: px(6),
 		textFont: typo.body,
-		checkSize: px(17),
-		checkIconSize: px(11),
-		delSize: px(21),
-		delIconSize: px(13),
-		confirmSize: px(24),
+		checkSize: Math.max(px(15), typo.body + 4),
+		checkIconSize: Math.max(px(10), typo.body - 1),
+		delSize: Math.max(px(19), typo.body + 7),
+		delIconSize: Math.max(px(12), typo.body + 1),
+		confirmSize: Math.max(px(22), typo.body + 8),
 	};
 }
 
@@ -102,7 +102,7 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 
 	const sizeKey = widget?.size ?? 'medium';
 	const [refW, refH] = sizeForWidget ? sizeForWidget(widget) : [288, 216];
-	const m = layoutMetrics(sizeKey, refW, refH);
+	const m = layoutMetrics(sizeKey, refW, refH, theme);
 	const bodyPadding = m.bodyPadding ?? 30;
 	const listWidth = m.mode === 'medium'
 		? Math.max(80, refW - bodyPadding - m.leftColWidth - 12)
