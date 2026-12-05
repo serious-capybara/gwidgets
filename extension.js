@@ -27,7 +27,7 @@ export default class DesktopWidgetsExtension extends Extension {
 	_installGalleryKeybinding(settings) {
 		try {
 			Main.wm.addKeybinding(
-				'toggle-gallery', settings, Meta.KeyBindingFlags.NONE,
+				'toggle-gallery', settings, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
 				Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
 				() => this._controller.toggleGallery());
 			this._galleryKeybindingInstalled = true;

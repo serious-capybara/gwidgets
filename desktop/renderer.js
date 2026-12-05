@@ -26,6 +26,8 @@ export class DesktopRenderer {
 		this._views = new Map();
 		this._editMode = false;
 		this._rebuildIdleId = 0;
+		this._previewQueue = [];
+		this._previewIdleId = 0;
 		this._editor = new DesktopEditor(this, layout, theme, onRemove);
 		this._appLauncher = new DesktopAppLauncher(this);
 	};
@@ -42,6 +44,7 @@ export class DesktopRenderer {
 	};
 
 	destroy() {
+		this._clearPreviewQueue();
 		if (this._rebuildIdleId) {
 			GLib.Source.remove(this._rebuildIdleId);
 			this._rebuildIdleId = 0;
@@ -132,6 +135,29 @@ export class DesktopRenderer {
 		this._workspaceIntegration.queueSync();
 	};
 
+	_clearPreviewQueue() {
+		this._previewQueue = [];
+		if (this._previewIdleId) {
+			GLib.Source.remove(this._previewIdleId);
+			this._previewIdleId = 0;
+		};
+	};
+
+	_enqueuePreviewRender(task) {
+		this._previewQueue.push(task);
+		if (this._previewIdleId)
+			return;
+		this._previewIdleId = GLib.idle_add(GLib.PRIORITY_LOW, () => {
+			while (this._previewQueue.length > 0) {
+				const next = this._previewQueue.shift();
+				if (next())
+					return GLib.SOURCE_CONTINUE;
+			};
+			this._previewIdleId = 0;
+			return GLib.SOURCE_REMOVE;
+		});
+	};
+
 	createPreview(type, size, availableWidth, availableHeight) {
 		const [width, height] = WIDGET_SIZES[size] ?? WIDGET_SIZES.small;
 		const theme = {...this._theme.current(), blur: false};
@@ -144,19 +170,29 @@ export class DesktopRenderer {
 			clip_to_allocation: true,
 		});
 		try {
-			clipRounded(surface, theme.radius);
 			const body = new St.Bin({
 				style_class: 'widget-body', x_expand: true, y_expand: true});
 			surface.add_child(body);
+			let queued = false;
 			let rendered = false;
+			let destroyed = false;
+			surface.connectObject('destroy', () => {
+				destroyed = true;
+			}, surface);
 			surface.connectObject('notify::mapped', () => {
-				if (rendered || !surface.mapped) return;
-				rendered = true;
-				try {
-					this._renderWidget(widget, body, theme, true, false);
-				} catch (error) {
-					warn(`preview-${type}`, error.message);
-				};
+				if (queued || rendered || destroyed || !surface.mapped) return;
+				queued = true;
+				this._enqueuePreviewRender(() => {
+					if (rendered || destroyed || !surface.mapped)
+						return false;
+					rendered = true;
+					try {
+						this._renderWidget(widget, body, theme, true, false);
+					} catch (error) {
+						warn(`preview-${type}`, error.message);
+					};
+					return true;
+				});
 			}, surface);
 			const previewInset = 8;
 			const [largeWidth, largeHeight] = WIDGET_SIZES.large;

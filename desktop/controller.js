@@ -47,7 +47,6 @@ export class ExtensionController {
 	};
 
 	toggleGallery() {
-		this._resources?.ensureAllStylesheets();
 		this._gallery.toggle();
 	};
 

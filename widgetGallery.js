@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 import {VERTICAL, setScrollViewChild} from './compatibility.js';
 import {accentButtonStyle, setButtonStyle} from './utils/buttonStyle.js';
@@ -43,6 +44,7 @@ export class WidgetGallery {
 		this._isOpen = false;
 		this._resetArmed = false;
 		this._launcherEnabled = true;
+		this._openResourcesIdleId = 0;
 
 		try {
 			this._buildOverlay();
@@ -486,7 +488,13 @@ export class WidgetGallery {
 	open() {
 		if (!this._overlay || this._isOpen) return;
 
-		safeCall(this._onOpen);
+		if (!this._openResourcesIdleId) {
+			this._openResourcesIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+				this._openResourcesIdleId = 0;
+				safeCall(this._onOpen);
+				return GLib.SOURCE_REMOVE;
+			});
+		};
 		this._animation.cancel();
 		this._syncGeometry();
 		this._disarmReset();
@@ -553,6 +561,10 @@ export class WidgetGallery {
 	};
 
 	destroy() {
+		if (this._openResourcesIdleId) {
+			GLib.Source.remove(this._openResourcesIdleId);
+			this._openResourcesIdleId = 0;
+		};
 		this._animation?.destroy();
 		this._animation = null;
 		this._isOpen = false;
