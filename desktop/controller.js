@@ -1,3 +1,4 @@
+import GLib from 'gi://GLib';
 import {WorkspaceIntegration} from '../workspaceIntegration.js';
 
 import {DesktopLayout} from './layout.js';
@@ -10,6 +11,7 @@ export class ExtensionController {
 	constructor(settings, directory, openPreferences) {
 		this._settings = settings;
 		this._openPreferences = openPreferences;
+		this._spacingTimerId = 0;
 		this._layout = new DesktopLayout(settings);
 		this._theme = new DesktopTheme(settings);
 		this._resources = new WidgetResources(settings, directory);
@@ -40,10 +42,16 @@ export class ExtensionController {
 			this._gallery.invalidate();
 		}, this);
 		const onSpacingChanged = () => {
-			if (this._layout.isSaving)
+			if (this._layout.isSaving || this._spacingTimerId)
 				return;
-			this._layout.resolve(null, false, true);
-			this._renderer.rebuild();
+			this._spacingTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 60, () => {
+				this._spacingTimerId = 0;
+				if (!this._layout || this._layout.isSaving)
+					return GLib.SOURCE_REMOVE;
+				this._layout.applySpacing();
+				this._renderer.rebuild();
+				return GLib.SOURCE_REMOVE;
+			});
 		};
 		if (this._settings.settings_schema?.has_key('layout-widget-gap')) {
 			this._settings.connectObject('changed::layout-widget-gap', onSpacingChanged, this);
@@ -54,6 +62,10 @@ export class ExtensionController {
 	};
 
 	destroy() {
+		if (this._spacingTimerId) {
+			GLib.Source.remove(this._spacingTimerId);
+			this._spacingTimerId = 0;
+		};
 		this._settings?.disconnectObject(this);
 		this._settings = null;
 		this._workspaceIntegration.destroy();

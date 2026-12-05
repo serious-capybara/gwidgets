@@ -3,11 +3,8 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {
 	clamp,
-	firstDesktopGridRow,
 	rectForWidget,
 	rectsOverlap,
-	sizeForWidget,
-	snapCoordinate,
 } from './layout.js';
 import {raiseActor} from './surface.js';
 import {ease} from '../utils/animation.js';
@@ -333,15 +330,13 @@ export class DesktopEditor {
 				this._zoomControl?.hide();
 			};
 
-			const margin = this._layout.edgeMargin;
-			const [width, height] = sizeForWidget(widget, margin);
-			const monitor = Main.layoutManager.primaryMonitor;
-			const minY = firstDesktopGridRow(margin);
-			const maxX = Math.max(margin, monitor.width - width - margin);
-			const maxY = Math.max(minY, monitor.height - height - margin);
+			const snapped = this._layout.snapDragPosition(
+				widget,
+				drag.actorX + stageX - drag.stageX,
+				drag.actorY + stageY - drag.stageY);
 
-			widget.x = snapCoordinate(drag.actorX + stageX - drag.stageX, margin, maxX);
-			widget.y = snapCoordinate(drag.actorY + stageY - drag.stageY, minY, maxY);
+			widget.x = snapped.x;
+			widget.y = snapped.y;
 			actor.set_position(widget.x, widget.y);
 			this._updateBorderColor(view, this._hasOverlap(widget));
 			this.syncControls(widget);
