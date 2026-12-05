@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL, setScrollViewChild} from '../../compatibility.js';
 import {setButtonStyle} from '../../utils/buttonStyle.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -13,8 +14,8 @@ import {parseCssColor, cssColorToRgba} from '../../utils/colors.js';
 export const type = 'todo';
 export const label = 'Task';
 export const stylesheet = 'widgets/todo/stylesheet.css';
-export const defaultSize = 'medium';
-export const supportedSizes = ['small', 'medium', 'large'];
+export const defaultSize = '4:3';
+export const supportedSizes = SUPPORTED_RATIOS;
 
 const DEFAULT_TASKS = [
 	{text: 'Make tea', done: false},
@@ -34,31 +35,60 @@ function textOnAccentColor(hex) {
 	return lum > 0.55 ? 'rgba(30,30,30,0.92)' : 'rgba(255,255,255,0.95)';
 }
 
-function layoutMetrics(sizeKey, width, height) {
-	if (sizeKey === 'small' || (width < 300 && height < 300)) {
+function layoutMetrics(_sizeKey, width, height) {
+	const aspect = width / Math.max(1, height);
+	const bodyPad = Math.min(width, height) < 130 ? 12 : Math.min(width, height) < 185 ? 20 : 30;
+	if (width >= 320 && aspect >= 1.55) {
+		const scale = Math.max(0.72, Math.min(width / 460, height / 220));
+		const px = v => Math.max(1, Math.round(v * scale));
 		return {
-			mode: 'small',
-			leftColWidth: 0,
-			titleFont: 15,
-			countFont: 12,
-			addBtnSize: 28,
-			addIconSize: 15,
-			rowRadius: 11,
-			rowPadV: 7,
-			rowPadH: 10,
-			rowGap: 6,
-			textFont: 12,
-			checkSize: 15,
-			checkIconSize: 10,
-			delSize: 22,
-			delIconSize: 13,
-			confirmSize: 24,
+			mode: 'medium',
+			bodyPadding: bodyPad,
+			leftColWidth: px(106),
+			titleFont: px(19),
+			countFont: px(34),
+			addBtnSize: px(36),
+			addIconSize: px(18),
+			rowRadius: px(12),
+			rowPadV: px(9),
+			rowPadH: px(12),
+			rowGap: px(8),
+			textFont: px(14),
+			checkSize: px(18),
+			checkIconSize: px(12),
+			delSize: px(24),
+			delIconSize: px(14),
+			confirmSize: px(26),
 		};
 	}
 
-	if (sizeKey === 'large' || sizeKey === 'huge' || height >= 320) {
+	if (width < 165 || height < 165) {
+		const s = Math.max(0.6, Math.min(width, height) / 160);
+		return {
+			mode: 'small',
+			bodyPadding: bodyPad,
+			leftColWidth: 0,
+			titleFont: Math.max(11, Math.round(14 * s)),
+			countFont: Math.max(9, Math.round(11 * s)),
+			addBtnSize: Math.max(20, Math.round(26 * s)),
+			addIconSize: Math.max(11, Math.round(14 * s)),
+			rowRadius: Math.max(7, Math.round(10 * s)),
+			rowPadV: Math.max(4, Math.round(6 * s)),
+			rowPadH: Math.max(6, Math.round(9 * s)),
+			rowGap: Math.max(4, Math.round(6 * s)),
+			textFont: Math.max(10, Math.round(12 * s)),
+			checkSize: Math.max(12, Math.round(15 * s)),
+			checkIconSize: Math.max(8, Math.round(10 * s)),
+			delSize: Math.max(16, Math.round(20 * s)),
+			delIconSize: Math.max(10, Math.round(12 * s)),
+			confirmSize: Math.max(18, Math.round(22 * s)),
+		};
+	}
+
+	if (height >= 290 && width >= 260) {
 		return {
 			mode: 'large',
+			bodyPadding: bodyPad,
 			leftColWidth: 0,
 			titleFont: 22,
 			countFont: 13,
@@ -77,25 +107,24 @@ function layoutMetrics(sizeKey, width, height) {
 		};
 	}
 
-	const scale = Math.max(0.75, Math.min(width / 460, height / 220));
-	const px = v => Math.max(1, Math.round(v * scale));
 	return {
-		mode: 'medium',
-		leftColWidth: px(106),
-		titleFont: px(19),
-		countFont: px(34),
-		addBtnSize: px(36),
-		addIconSize: px(18),
-		rowRadius: px(12),
-		rowPadV: px(9),
-		rowPadH: px(12),
-		rowGap: px(8),
-		textFont: px(14),
-		checkSize: px(18),
-		checkIconSize: px(12),
-		delSize: px(24),
-		delIconSize: px(14),
-		confirmSize: px(26),
+		mode: 'small',
+		bodyPadding: bodyPad,
+		leftColWidth: 0,
+		titleFont: 16,
+		countFont: 12,
+		addBtnSize: 30,
+		addIconSize: 16,
+		rowRadius: 11,
+		rowPadV: 8,
+		rowPadH: 11,
+		rowGap: 7,
+		textFont: 13,
+		checkSize: 16,
+		checkIconSize: 11,
+		delSize: 22,
+		delIconSize: 13,
+		confirmSize: 24,
 	};
 }
 
@@ -116,12 +145,12 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 	const entryBorder = `border: 1.5px solid rgba(${accentBytes}, 0.72);`;
 
 	const sizeKey = widget?.size ?? 'medium';
-	const [refW, refH] = sizeForWidget ? sizeForWidget(widget) : [460, 220];
+	const [refW, refH] = sizeForWidget ? sizeForWidget(widget) : [288, 216];
 	const m = layoutMetrics(sizeKey, refW, refH);
-	const bodyPadding = 30;
+	const bodyPadding = m.bodyPadding ?? 30;
 	const listWidth = m.mode === 'medium'
-		? Math.max(100, refW - bodyPadding - m.leftColWidth - 12)
-		: Math.max(100, refW - bodyPadding);
+		? Math.max(80, refW - bodyPadding - m.leftColWidth - 12)
+		: Math.max(48, refW - bodyPadding);
 
 	const todosFilePath = GLib.build_filenamev([
 		getDataDir('todos'),

@@ -1,6 +1,7 @@
 import Gio from 'gi://Gio';
 import {hasSetting} from '../compatibility.js';
 import {surfaceStyle} from '../utils/widget.js';
+import {effectiveBorderRadius} from '../utils/widgetSize.js';
 import {BlurMyShellBridge} from './blurMyShell.js';
 import {WIDGETS} from './catalog.js';
 
@@ -126,6 +127,9 @@ export class DesktopTheme {
 	};
 
 	styleForWidget(widget, theme = this.current()) {
-		return WIDGETS.get(widget.type)?.style?.(theme) ?? surfaceStyle(theme);
+		const effectiveTheme = widget?.width && widget?.height
+			? {...theme, radius: effectiveBorderRadius(theme.radius, widget.width, widget.height)}
+			: theme;
+		return WIDGETS.get(widget.type)?.style?.(effectiveTheme) ?? surfaceStyle(effectiveTheme);
 	};
 };

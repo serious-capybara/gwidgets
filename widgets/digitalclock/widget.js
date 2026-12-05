@@ -4,14 +4,15 @@ import GObject from 'gi://GObject';
 import PangoCairo from 'gi://PangoCairo';
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 export const type = 'digitalclock';
 export const label = 'Digital Clock';
 export const stylesheet = 'widgets/digitalclock/stylesheet.css';
 export const appIds = ['org.gnome.clocks.desktop'];
-export const defaultSize = 'small';
-export const supportedSizes = ['small', 'medium', 'large'];
+export const defaultSize = '4:3';
+export const supportedSizes = SUPPORTED_RATIOS;
 
 const CORNER_RADIUS = 16;
 
@@ -147,12 +148,13 @@ const DigitalClockFace = GObject.registerClass(
 				? `${parts.hours}:${parts.minutes}:${parts.seconds}`
 				: `${parts.hours}:${parts.minutes}`;
 			const digits = main.length;
+			const aspect = height > 0 ? width / height : 1;
 			const units = digits * 0.62 + (parts.suffix ? parts.suffix.length * 0.62 : 0);
-			const heightRatio = this._sizeKey === 'medium' ? 0.50 : 0.38;
+			const heightRatio = aspect >= 1.6 ? 0.56 : aspect >= 1.2 ? 0.48 : 0.40;
 			const fontSize = clamp(
 				Math.floor(Math.min(availWidth / Math.max(1, units), availHeight * heightRatio)),
-				12,
-				160);
+				8,
+				220);
 			const suffixSize = Math.max(8, fontSize);
 			let markup = `<span font_family="Sans" font_weight="bold" size="${(fontSize * 72 / dpi).toFixed(1)}pt">${escapeMarkup(main)}</span>`;
 
@@ -186,8 +188,8 @@ const DigitalClockFace = GObject.registerClass(
 			const maxChars = Math.max(...rowTexts.map(text => text.length), 1);
 			const fontSize = clamp(
 				Math.floor(Math.min(availWidth / (maxChars * 0.62), availHeight / rowTexts.length * 0.8)),
-				12,
-				160);
+				8,
+				220);
 			const rowHeight = availHeight / rowTexts.length;
 			const size = (fontSize * 72 / dpi).toFixed(1);
 
@@ -270,15 +272,17 @@ function setting(settings, getter, key, fallback) {
 	};
 };
 
-export function render({body, theme, settings, widget, refresh, isPreview = false}) {
+export function render({body, theme, settings, widget, sizeForWidget, refresh, isPreview = false}) {
 	if (!isPreview) {
 		watchSettings(body, settings,
 			['digitalclock-hour-format', 'digitalclock-show-seconds', 'digitalclock-show-ampm'], refresh);
 	};
 	const sizeKey = String(widget?.size ?? defaultSize);
+	const [width, height] = sizeForWidget ? sizeForWidget(widget) : [288, 216];
+	const vertical = height > width * 1.15;
 	const use24h = setting(settings, 'get_string', 'digitalclock-hour-format', '24') !== '12';
 	const showSeconds = setting(settings, 'get_boolean', 'digitalclock-show-seconds', false) &&
-		['medium', 'large', 'wide', 'huge'].includes(sizeKey);
+		(Math.max(width, height) >= 145 || vertical);
 	const showAmPm = setting(settings, 'get_boolean', 'digitalclock-show-ampm', true);
 	const face = new DigitalClockFace({
 		theme,
@@ -286,7 +290,7 @@ export function render({body, theme, settings, widget, refresh, isPreview = fals
 		showSeconds,
 		showAmPm,
 		radius: theme?.radius ?? CORNER_RADIUS,
-		vertical: false,
+		vertical,
 		sizeKey,
 		isPreview,
 	});

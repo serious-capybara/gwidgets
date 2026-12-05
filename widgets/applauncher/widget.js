@@ -1,5 +1,6 @@
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
@@ -12,8 +13,8 @@ import {cssColorToRgba} from '../../utils/colors.js';
 export const type = 'applauncher';
 export const label = 'App Launcher';
 export const stylesheet = 'widgets/applauncher/stylesheet.css';
-export const defaultSize = 'medium';
-export const supportedSizes = ['small', 'medium', 'large'];
+export const defaultSize = '4:3';
+export const supportedSizes = SUPPORTED_RATIOS;
 
 const MAX_APPS = 16;
 const DEFAULT_APP_ICON = 'application-x-executable-symbolic';
@@ -23,11 +24,11 @@ const GRID_GAP = 8;
 const TILE_BASE_ALPHA = 0.07;
 const TILE_HOVER_ALPHA = 0.13;
 const TILE_PADDING_RATIO = 0.07;
-const TILE_PADDING_MIN = 3;
+const TILE_PADDING_MIN = 2;
 const TILE_PADDING_MAX = 12;
 
 const ICON_SIZE_RATIO = 0.85;
-const MIN_ICON_SIZE = 12;
+const MIN_ICON_SIZE = 10;
 const MAX_ICON_SIZE = 200;
 
 const DEFAULT_APP_CANDIDATES = [
@@ -96,9 +97,10 @@ function validatedApps(data) {
 };
 
 function gridContentSize(widgetWidth, widgetHeight) {
+	const margin = Math.min(widgetWidth, widgetHeight) < 150 ? 6 : OUTER_MARGIN;
 	return {
-		width: Math.max(1, widgetWidth - (OUTER_MARGIN * 2)),
-		height: Math.max(1, widgetHeight - (OUTER_MARGIN * 2)),
+		width: Math.max(1, widgetWidth - (margin * 2)),
+		height: Math.max(1, widgetHeight - (margin * 2)),
 	};
 };
 
@@ -130,19 +132,16 @@ function computeGridLayout(appCount, widgetWidth, widgetHeight) {
 	return { cols: best.cols, rows: best.rows };
 };
 
-function maxAppsFor(sizeKey) {
-	switch (sizeKey) {
-		case 'small':
-			return 4;
-		case 'medium':
-			return 8;
-		case 'large':
-			return 12;
-		case 'huge':
-			return 16;
-		default:
-			return 12;
-	};
+function maxAppsFor(_sizeKey, width, height) {
+	const minSide = Math.min(width, height);
+	const area = width * height;
+	if (minSide < 145)
+		return 4;
+	if (area < 75000)
+		return 8;
+	if (area < 140000)
+		return 12;
+	return 16;
 };
 
 function computeIconMetrics(cols, rows, widgetWidth, widgetHeight) {
@@ -248,7 +247,7 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 			return;
 		};
 
-		const maxApps = maxAppsFor(sizeKey);
+		const maxApps = maxAppsFor(sizeKey, width, height);
 		const displayApps = apps.slice(0, Math.min(maxApps, MAX_APPS));
 		const { cols, rows } = computeGridLayout(displayApps.length, width, height);
 

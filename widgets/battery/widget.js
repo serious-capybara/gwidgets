@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {VERTICAL, boxOrientation} from '../../compatibility.js';
 
 import { warn } from '../../logger.js';
@@ -11,8 +12,8 @@ import { warn } from '../../logger.js';
 export const type = 'battery';
 export const label = 'Battery';
 export const stylesheet = 'widgets/battery/stylesheet.css';
-export const defaultSize = 'medium';
-export const supportedSizes = ['small', 'medium', 'large'];
+export const defaultSize = '20:9';
+export const supportedSizes = SUPPORTED_RATIOS;
 
 const SLOT_COUNT = 4;
 
@@ -408,17 +409,17 @@ export function style(theme) {
 	return surfaceStyle(theme);
 };
 
-function createSlot(device, theme, createLabel, small = false) {
+function createSlot(device, theme, createLabel, metrics) {
 	const slot = new St.BoxLayout({
 		...VERTICAL,
-		style_class: small ? 'widget-battery-slot widget-battery-slot-small' : 'widget-battery-slot',
-		x_expand: !small,
+		style_class: metrics.compact ? 'widget-battery-slot widget-battery-slot-small' : 'widget-battery-slot',
+		x_expand: !metrics.compact,
 		x_align: Clutter.ActorAlign.CENTER,
 	});
 	const gauge = new St.Widget({style_class: 'widget-battery-gauge'});
 	const ring = new BatteryRing(device, theme);
-	const gaugeSize = small ? 60 : 84;
-	const iconSize = small ? 20 : 30;
+	const gaugeSize = metrics.gaugeSize;
+	const iconSize = metrics.iconSize;
 	const icon = new St.Icon({
 		icon_name: iconForDevice(device),
 		style_class: 'widget-battery-icon',
@@ -428,12 +429,16 @@ function createSlot(device, theme, createLabel, small = false) {
 	gauge.set_size(gaugeSize, gaugeSize);
 	ring.set_size(gaugeSize, gaugeSize);
 	icon.set_size(iconSize, iconSize);
-	icon.set_position((gaugeSize - iconSize) / 2, (gaugeSize - iconSize) / 2);
+	icon.set_position(Math.round((gaugeSize - iconSize) / 2), Math.round((gaugeSize - iconSize) / 2));
 	gauge.add_child(ring);
 	gauge.add_child(icon);
 	slot.add_child(gauge);
 
-	const label = createLabel(device ? `${device.percentage}%` : '', 'widget-battery-percent', `color: ${device ? theme.text : theme.muted};`);
+	const label = createLabel(
+		device ? `${device.percentage}%` : '',
+		'widget-battery-percent',
+		`color: ${device ? theme.text : theme.muted}; font-size: ${metrics.percentFont}px;`
+	);
 
 	label.x_expand = false;
 	label.x_align = Clutter.ActorAlign.CENTER;
@@ -441,32 +446,76 @@ function createSlot(device, theme, createLabel, small = false) {
 	return slot;
 };
 
-export function render({body, widget, createLabel, theme, isPreview = false}) {
-	const small = widget.size === 'small';
+function batteryGridMetrics(width, height) {
+	const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+	const pad = width < 145 || height < 135 ? 16 : 30;
+	const availW = Math.max(48, width - pad);
+	const availH = Math.max(48, height - pad);
+	const aspect = availW / availH;
+
+	let cols = 2;
+	let rows = 2;
+	if (aspect >= 1.55) {
+		cols = availW >= 200 ? 4 : 2;
+		rows = 1;
+	} else if (availW < 105 && availH >= 120) {
+		cols = 1;
+		rows = 2;
+	};
+
+	const gap = cols === 1 && rows === 2 ? 4 : 6;
+	const cellW = (availW - gap * (cols - 1)) / cols;
+	const cellH = (availH - gap * (rows - 1)) / rows;
+	const percentRoom = Math.max(14, Math.round(cellH * 0.24));
+	const gaugeSize = clamp(Math.floor(Math.min(cellW * 0.82, cellH - percentRoom)), 24, 124);
+	const iconSize = Math.max(12, Math.round(gaugeSize * 0.36));
+	const percentFont = clamp(Math.round(gaugeSize * 0.21), 9, 17);
+
+	return {
+		cols,
+		rows,
+		compact: rows > 1 || cols <= 2,
+		gaugeSize,
+		iconSize,
+		percentFont,
+		gap,
+	};
+};
+
+export function render({body, widget, createLabel, theme, sizeForWidget, isPreview = false}) {
+	const [width, height] = sizeForWidget ? sizeForWidget(widget) : [480, 216];
+	const metrics = batteryGridMetrics(width, height);
+	const singleRow = metrics.rows === 1;
 	const tray = new St.BoxLayout({
-		...boxOrientation(small),
-		style_class: small ? 'widget-battery-tray widget-battery-tray-small' : 'widget-battery-tray',
+		...boxOrientation(!singleRow),
+		style_class: singleRow ? 'widget-battery-tray' : 'widget-battery-tray widget-battery-tray-small',
 		x_expand: true,
 		y_expand: true,
-		...(small ? {x_align: Clutter.ActorAlign.CENTER} : {}),
+		...(singleRow ? {} : {x_align: Clutter.ActorAlign.CENTER}),
 		y_align: Clutter.ActorAlign.CENTER,
+		style: `spacing: ${metrics.gap}px;`,
 	});
 
 	const populate = allDevices => {
-		const devices = allDevices.slice(0, SLOT_COUNT);
+		const maxSlots = metrics.cols * metrics.rows;
+		const devices = allDevices.slice(0, maxSlots);
 		tray.destroy_all_children();
-		if (small) {
-			for (let rowIndex = 0; rowIndex < 2; rowIndex++) {
-				const row = new St.BoxLayout({style_class: 'widget-battery-row', x_align: Clutter.ActorAlign.CENTER});
-				for (let column = 0; column < 2; column++) {
-					const index = rowIndex * 2 + column;
-					row.add_child(createSlot(devices[index] ?? null, theme, createLabel, true));
+		if (singleRow) {
+			for (let index = 0; index < maxSlots; index++)
+				tray.add_child(createSlot(devices[index] ?? null, theme, createLabel, metrics));
+		} else {
+			for (let rowIndex = 0; rowIndex < metrics.rows; rowIndex++) {
+				const row = new St.BoxLayout({
+					style_class: 'widget-battery-row',
+					x_align: Clutter.ActorAlign.CENTER,
+					style: `spacing: ${metrics.gap}px;`,
+				});
+				for (let column = 0; column < metrics.cols; column++) {
+					const index = rowIndex * metrics.cols + column;
+					row.add_child(createSlot(devices[index] ?? null, theme, createLabel, metrics));
 				};
 				tray.add_child(row);
 			};
-		} else {
-			for (let index = 0; index < SLOT_COUNT; index++)
-				tray.add_child(createSlot(devices[index] ?? null, theme, createLabel));
 		};
 	};
 	body.add_child(tray);

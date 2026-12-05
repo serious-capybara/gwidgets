@@ -94,7 +94,7 @@ export function createBmsSyncRow({settings, _}) {
 
 	const updateSubtitle = () => {
 		if (!windowListBms) {
-			row.set_subtitle(_('Blur My Shell is not installed. Enable once installed to mirror its Window List blur & pipeline.'));
+			row.set_subtitle(_('Blur My Shell is not installed. Enable once installed to mirror its Window List blur and pipeline.'));
 			return;
 		}
 		const blurOn = hasBmsKey(windowListBms, 'blur') && windowListBms.get_boolean('blur');

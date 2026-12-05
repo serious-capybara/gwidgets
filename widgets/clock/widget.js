@@ -3,15 +3,15 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 
 export const type = 'clock';
 export const label = 'Analog Clock';
 export const stylesheet = 'widgets/clock/stylesheet.css';
-export const defaultSize = 'small';
-export const supportedSizes = ['small', 'medium', 'large'];
+export const defaultSize = '1:1';
+export const supportedSizes = SUPPORTED_RATIOS;
 
-const CLOCK_RADIUS = 26;
-const TICK_INSET = 16;
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 function roundedRectangle(cr, x, y, width, height, radius) {
 	const r = Math.min(radius, width / 2, height / 2);
@@ -89,9 +89,14 @@ const AnalogClockFace = GObject.registerClass(
 
 			const now = new Date();
 			const size = Math.min(width, height);
+			const s = size / 220;
+			const inset = clamp(Math.round(size * 0.075), 4, 24);
+			const clockRadius = clamp(Math.round(size * 0.13), 8, 38);
 			const centerX = width / 2;
 			const centerY = height / 2;
-			const halfEdge = Math.max(1, size / 2 - TICK_INSET);
+			const halfW = Math.max(8, width / 2 - inset);
+			const halfH = Math.max(8, height / 2 - inset);
+			const handScale = Math.min(halfW, halfH);
 			const hour = now.getHours() % 12;
 			const minute = now.getMinutes();
 			const second = now.getSeconds();
@@ -99,7 +104,7 @@ const AnalogClockFace = GObject.registerClass(
 			const hands = this._dark ? [1, 1, 1] : [0.12, 0.11, 0.16];
 			const centerDot = this._dark ? [0, 0, 0, 0.95] : [1, 1, 1, 0.95];
 
-			roundedRectangle(cr, 0, 0, width, height, CLOCK_RADIUS);
+			roundedRectangle(cr, 0, 0, width, height, clockRadius);
 			cr.clip();
 			cr.setLineCap(1);
 
@@ -108,9 +113,12 @@ const AnalogClockFace = GObject.registerClass(
 				const dx = Math.cos(angle);
 				const dy = Math.sin(angle);
 				const major = tick % 5 === 0;
-				const tickLength = major ? 16 : 8;
-				const edgeDistance = halfEdge / Math.max(Math.abs(dx), Math.abs(dy));
-				const lineWidth = major ? 2.2 : 1.0;
+				const tickLength = clamp((major ? 14 : 7) * s, major ? 4 : 2, major ? 28 : 14);
+				const edgeDistance = Math.min(
+					halfW / Math.max(1e-4, Math.abs(dx)),
+					halfH / Math.max(1e-4, Math.abs(dy))
+				);
+				const lineWidth = major ? Math.max(1.2, 2.2 * s) : Math.max(0.7, 1.0 * s);
 				const outer = edgeDistance + lineWidth;
 				const inner = outer - tickLength;
 
@@ -121,10 +129,10 @@ const AnalogClockFace = GObject.registerClass(
 				cr.stroke();
 			};
 
-			const drawHand = (angle, length, width, red, green, blue, alpha = 1) => {
+			const drawHand = (angle, length, handWidth, red, green, blue, alpha = 1) => {
 				cr.moveTo(centerX, centerY);
 				cr.lineTo(centerX + Math.cos(angle) * length, centerY + Math.sin(angle) * length);
-				cr.setLineWidth(width);
+				cr.setLineWidth(handWidth);
 				cr.setSourceRGBA(red, green, blue, alpha);
 				cr.stroke();
 			};
@@ -133,14 +141,14 @@ const AnalogClockFace = GObject.registerClass(
 			const minuteAngle = ((minute + second / 60) / 60) * Math.PI * 2 - Math.PI / 2;
 			const secondAngle = (second / 60) * Math.PI * 2 - Math.PI / 2;
 
-			drawHand(hourAngle, halfEdge * 0.48, 6.2, ...hands);
-			drawHand(minuteAngle, halfEdge * 0.70, 4.0, ...hands);
-			drawHand(secondAngle, halfEdge * 0.74, 1.8, ...this._accent, 0.92);
+			drawHand(hourAngle, handScale * 0.48, Math.max(1.8, 6.2 * s), ...hands);
+			drawHand(minuteAngle, handScale * 0.70, Math.max(1.3, 4.0 * s), ...hands);
+			drawHand(secondAngle, handScale * 0.74, Math.max(0.9, 1.8 * s), ...this._accent, 0.92);
 
-			cr.arc(centerX, centerY, 5.2, 0, Math.PI * 2);
+			cr.arc(centerX, centerY, Math.max(2.4, 5.2 * s), 0, Math.PI * 2);
 			cr.setSourceRGBA(...this._accent, 1);
 			cr.fill();
-			cr.arc(centerX, centerY, 2.2, 0, Math.PI * 2);
+			cr.arc(centerX, centerY, Math.max(1.1, 2.2 * s), 0, Math.PI * 2);
 			cr.setSourceRGBA(...centerDot);
 			cr.fill();
 			cr.$dispose();

@@ -3,6 +3,7 @@ import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {VERTICAL, boxOrientation} from '../../compatibility.js';
 import * as EventsWidget from '../events/widget.js';
 
@@ -10,8 +11,8 @@ export const type = 'calendar';
 export const label = 'Calendar';
 export const stylesheet = 'widgets/calendar/stylesheet.css';
 export const appIds = ['org.gnome.Calendar.desktop'];
-export const defaultSize = 'small';
-export const supportedSizes = ['small', 'medium', 'large'];
+export const defaultSize = '1:1';
+export const supportedSizes = SUPPORTED_RATIOS;
 
 
 function clamp(value, minimum, maximum) {
@@ -104,8 +105,9 @@ function calendarCell(text, labelStyle, cellStyle, createLabel, width, height, h
 };
 
 function layoutForDimensions(width, height, weekCount, showMonth = true) {
-	const contentWidth = Math.max(126, width - 30);
-	const contentHeight = Math.max(112, height - 24);
+	const pad = width < 180 || height < 180 ? 20 : 30;
+	const contentWidth = Math.max(96, width - pad);
+	const contentHeight = Math.max(90, height - Math.max(18, pad - 6));
 	const aspect = contentWidth / contentHeight;
 	const compact = contentWidth < 170 || contentHeight < 140;
 	const large = contentWidth >= 330 && contentHeight >= 330;
@@ -114,15 +116,15 @@ function layoutForDimensions(width, height, weekCount, showMonth = true) {
 	const gap = clamp(Math.round(Math.min(contentWidth / 95, contentHeight / 85)), 1, large ? 5 : 3);
 	const monthFont = clamp(Math.round(Math.min(
 		contentWidth / (compact ? 9.5 : 8.5),
-		contentHeight / (tall ? 15 : aspect > 1.45 ? 9.5 : 11))), 16, large ? 30 : 24);
+		contentHeight / (tall ? 15 : aspect > 1.45 ? 9.5 : 11))), 12, large ? 32 : 24);
 	const monthHeight = showMonth ? Math.round(monthFont * 1.28) : 0;
-	const gridHeight = Math.max(rowCount * 14, contentHeight - monthHeight - gap);
-	const cellWidth = clamp(Math.floor((contentWidth - gap * 6) / 7), 17, 58);
-	const cellHeight = clamp(Math.floor((gridHeight - gap * (rowCount - 1)) / rowCount), 14, tall ? 56 : 52);
+	const gridHeight = Math.max(rowCount * 11, contentHeight - monthHeight - gap);
+	const cellWidth = clamp(Math.floor((contentWidth - gap * 6) / 7), 12, 68);
+	const cellHeight = clamp(Math.floor((gridHeight - gap * (rowCount - 1)) / rowCount), 11, tall ? 62 : 56);
 	const glyphSize = Math.min(cellWidth, cellHeight);
-	const dayFont = clamp(Math.floor(glyphSize * (compact ? 0.58 : 0.61)), 10, large ? 20 : 17);
-	const weekdayFont = clamp(dayFont - 1, 9, large ? 17 : 15);
-	const highlightSize = clamp(Math.round(glyphSize * 0.94), 14, large ? 38 : 32);
+	const dayFont = clamp(Math.floor(glyphSize * (compact ? 0.58 : 0.61)), 8, large ? 22 : 17);
+	const weekdayFont = clamp(dayFont - 1, 7, large ? 18 : 15);
+	const highlightSize = clamp(Math.round(glyphSize * 0.94), 10, large ? 42 : 34);
 
 	return {cellWidth, cellHeight, dayFont, weekdayFont, monthFont, gap, highlightSize};
 };
@@ -159,24 +161,48 @@ function watchCalendarDay(body, refresh) {
 	}, body);
 };
 
-function renderCalendar({body, createLabel, theme, sizeForWidget, widget}) {
+function renderCalendar({body, createLabel, theme, sizeForWidget, widget, isPreview = false}) {
 	const now = new Date();
 	const year = now.getFullYear();
 	const month = now.getMonth();
 	const today = now.getDate();
+	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [216, 216];
+
+	if (widgetWidth < 145 || widgetHeight < 135) {
+		const card = new St.BoxLayout({
+			...VERTICAL,
+			x_expand: true,
+			y_expand: true,
+			x_align: Clutter.ActorAlign.CENTER,
+			y_align: Clutter.ActorAlign.CENTER,
+			style: 'spacing: 2px;',
+		});
+		const monthText = now.toLocaleDateString(undefined, {month: 'short', weekday: 'short'}).toUpperCase();
+		const mLabel = createLabel(monthText, 'widget-calendar-feature-weekday',
+			`color: ${theme.accent}; font-size: ${clamp(Math.round(Math.min(widgetWidth, widgetHeight) * 0.13), 9, 14)}px;`);
+		mLabel.x_align = Clutter.ActorAlign.CENTER;
+		const dLabel = createLabel(String(today), 'widget-calendar-feature-date',
+			`color: ${theme.text}; font-size: ${clamp(Math.round(Math.min(widgetWidth, widgetHeight) * 0.44), 28, 56)}px; font-weight: 800;`);
+		dLabel.x_align = Clutter.ActorAlign.CENTER;
+		card.add_child(mLabel);
+		card.add_child(dLabel);
+		body.add_child(card);
+		return;
+	};
+
 	const days = new Date(year, month + 1, 0).getDate();
 	const {firstDay, weekend} = localeCalendarInfo();
 	const start = (new Date(year, month, 1).getDay() - firstDay + 7) % 7;
 	const weekCount = Math.ceil((start + days) / 7);
-	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [220, 220];
-	const split = widgetWidth >= 400 && widgetHeight >= 200;
-	const mediumSplit = split && widget.size === 'medium';
+	const aspect = widgetWidth / Math.max(1, widgetHeight);
+	const split = widgetWidth >= 340 && widgetHeight >= 150 && aspect >= 1.45;
+	const mediumSplit = split && widgetHeight >= 175 && widgetWidth >= 420;
 	const columnGap = 12;
 	const contentWidth = widgetWidth - (mediumSplit ? 32 : 30);
 	const sidebarWidth = split
 		? mediumSplit
 			? Math.floor((contentWidth - columnGap) / 2)
-			: clamp(Math.round(contentWidth * 0.31), 120, 160)
+			: clamp(Math.round(contentWidth * 0.31), 100, 175)
 		: 0;
 	const gridWidth = split ? contentWidth - sidebarWidth - columnGap : contentWidth;
 	const layout = layoutForDimensions(split ? gridWidth + 30 : widgetWidth,
@@ -245,6 +271,7 @@ function renderCalendar({body, createLabel, theme, sizeForWidget, widget}) {
 				theme,
 				sizeForWidget: () => [sidebarWidth, 80],
 				compact: true,
+				isPreview,
 			});
 		} else {
 			dateColumn.add_child(monthLabel);

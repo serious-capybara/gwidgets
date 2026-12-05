@@ -16,6 +16,16 @@
 	padding: 15px;
 }
 
+.widget.widget-density-compact,
+.widget-body.widget-density-compact {
+	padding: 10px;
+}
+
+.widget.widget-density-tiny,
+.widget-body.widget-density-tiny {
+	padding: 6px;
+}
+
 StWidget.widget.widget-blurred-surface {
 	background-color: transparent;
 	border: 0;

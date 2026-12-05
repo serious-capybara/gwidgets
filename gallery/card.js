@@ -80,7 +80,7 @@ export function createCard(record, options) {
 		titleRow.add_child(new St.Widget({x_expand: true}));
 
 		card.add_child(new St.Label({
-			text: _('Size'),
+			text: _('Ratio'),
 			x_align: Clutter.ActorAlign.CENTER,
 			style_class: 'widget-gallery-size-label',
 		}));

@@ -11,9 +11,10 @@ export const CATEGORY_KEYS = [
 ];
 
 const SIZE_ORDER = [
-	'small',
-	'medium',
-	'large',
+	'1:1',
+	'4:3',
+	'3:4',
+	'20:9',
 ];
 
 export function categoryLabel(key) {
@@ -69,12 +70,7 @@ function sizeKey(sizeRecord) {
 };
 
 function sizeLabel(size) {
-	const labels = {
-		small: _('Small'),
-		medium: _('Wide'),
-		large: _('Large'),
-	};
-	return labels[size] ?? size;
+	return size;
 };
 
 function normalizedSizes(record) {
@@ -100,7 +96,7 @@ function normalizedSizes(record) {
 
 	const requestedDefault = sizeKey(record.defaultSize ?? record.size);
 	if (unique.size === 0) {
-		const fallback = requestedDefault || 'small';
+		const fallback = requestedDefault || '1:1';
 		unique.set(fallback, {size: fallback, label: sizeLabel(fallback)});
 	};
 

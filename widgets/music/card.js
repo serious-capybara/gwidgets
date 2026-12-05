@@ -110,31 +110,35 @@ function recolorIcon(target, color, alpha = 1) {
 
 export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurredBackground = true) {
 	const colors = mediaColors(theme);
-	const width = Math.max(120, widgetWidth);
-	const height = Math.max(96, widgetHeight);
-	const compact = height <= 145;
-	const vertical = !compact && (height > width * 1.18 || Math.abs(width - height) < Math.min(width, height) * 0.22);
+	const width = Math.max(64, widgetWidth);
+	const height = Math.max(64, widgetHeight);
+	const tiny = width < 145 || height < 130;
+	const compact = !tiny && height <= 155;
+	const vertical = !tiny && !compact && (height > width * 1.12 || Math.abs(width - height) < Math.min(width, height) * 0.22);
 	const roomy = Math.min(width, height) >= 300;
-	const pad = compact ? 12 : roomy ? 20 : 14;
-	const gap = compact ? 10 : roomy ? 18 : 12;
-	const availableWidth = Math.max(72, width - pad * 2);
-	const availableHeight = Math.max(72, height - pad * 2);
-	const cover = compact
-		? Math.max(52, Math.min(82, availableHeight))
-		: vertical
-			? Math.max(72, Math.min(roomy ? 184 : 108, availableWidth, availableHeight * (roomy ? 0.52 : 0.43)))
-			: Math.max(82, Math.min(150, availableHeight));
+	const pad = tiny ? 7 : compact ? 10 : roomy ? 20 : 14;
+	const gap = tiny ? 4 : compact ? 8 : roomy ? 18 : 12;
+	const availableWidth = Math.max(40, width - pad * 2);
+	const availableHeight = Math.max(40, height - pad * 2);
+	const cover = tiny
+		? (height > width * 1.1 ? Math.max(24, Math.min(36, Math.round(availableHeight * 0.34))) : 0)
+		: compact
+			? Math.max(44, Math.min(82, availableHeight))
+			: vertical
+				? Math.max(56, Math.min(roomy ? 200 : 108, availableWidth, availableHeight * (roomy ? 0.50 : 0.40)))
+				: Math.max(76, Math.min(180, availableHeight));
 	const coverWidth = vertical ? availableWidth : cover;
-	const contentWidth = vertical ? availableWidth : Math.max(80, availableWidth - cover - gap);
-	const contentHeight = vertical ? Math.max(50, availableHeight - cover - gap) : availableHeight;
-	const titleFont = compact ? 16 : roomy ? 22 : 18;
-	const artistFont = compact ? 12 : roomy ? 15 : 13;
+	const contentWidth = vertical || cover === 0 ? availableWidth : Math.max(48, availableWidth - cover - gap);
+	const contentHeight = vertical && cover > 0 ? Math.max(38, availableHeight - cover - gap) : availableHeight;
+	const titleFont = tiny ? 11 : compact ? 15 : roomy ? 22 : 17;
+	const artistFont = tiny ? 9 : compact ? 11 : roomy ? 15 : 13;
 	const timeFont = roomy ? 12 : 11;
 	const barHeight = roomy ? 6 : 5;
 	const thumbSize = roomy ? 13 : 11;
-	const controlSize = compact ? 29 : roomy ? 36 : 32;
-	const playSize = compact ? 34 : roomy ? 44 : 38;
-	const showTimeline = !compact && contentHeight >= 100 && contentWidth >= 150;
+	const controlSize = tiny ? 20 : compact ? 27 : roomy ? 36 : 30;
+	const playSize = tiny ? 24 : compact ? 32 : roomy ? 44 : 36;
+	const showSecondaryControls = width >= 175 && !tiny;
+	const showTimeline = !tiny && !compact && contentHeight >= 100 && contentWidth >= 145;
 	const card = {};
 	const radius = theme.radius ?? 26;
 	const backdropInset = 48;
@@ -178,7 +182,7 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	clipRounded(card.tint, radius, 1);
 
 	card.content = new St.BoxLayout({
-		...boxOrientation(vertical),
+		...boxOrientation(vertical || (tiny && height > width)),
 		x_expand: true,
 		y_expand: true,
 		x_align: vertical ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL,
@@ -189,7 +193,7 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	card.container.add_child(card.tint);
 	card.container.add_child(card.content);
 
-	const coverRadius = Math.max(10, Math.round(cover * 0.11));
+	const coverRadius = Math.max(6, Math.round(Math.max(1, cover) * 0.11));
 
 	card.coverBox = new St.Widget({
 		layout_manager: new Clutter.BinLayout(),
@@ -348,21 +352,29 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	});
 
 	card.btnLoop = createControlButton('media-playlist-repeat-symbolic', compact ? 16 : 18, controlSize, colors.foreground);
-	card.btnPrev = createControlButton('media-skip-backward-symbolic', compact ? 17 : 19, controlSize, colors.foreground);
-	card.btnPlay = createControlButton('media-playback-start-symbolic', roomy ? 24 : 21, playSize, colors.foreground);
+	card.btnPrev = createControlButton('media-skip-backward-symbolic', tiny ? 13 : compact ? 16 : 19, controlSize, colors.foreground);
+	card.btnPlay = createControlButton('media-playback-start-symbolic', tiny ? 15 : roomy ? 24 : 21, playSize, colors.foreground);
 	card.btnPlay.button.add_style_class_name('widget-music-button-primary');
-	card.btnNext = createControlButton('media-skip-forward-symbolic', compact ? 17 : 19, controlSize, colors.foreground);
+	card.btnNext = createControlButton('media-skip-forward-symbolic', tiny ? 13 : compact ? 16 : 19, controlSize, colors.foreground);
 	card.btnLyrics = createControlButton('folder-music-symbolic', compact ? 16 : 18, controlSize, colors.foreground);
 
 	const controlsStart = new St.Widget({x_expand: true, style_class: 'widget-music-controls-spacer'});
 	const controlsEnd = new St.Widget({x_expand: true, style_class: 'widget-music-controls-spacer'});
 
 	card.controls.add_child(controlsStart);
-	card.controls.add_child(card.btnLoop.button);
+	if (showSecondaryControls) {
+		card.controls.add_child(card.btnLoop.button);
+	} else {
+		card.btnLoop.button.hide();
+	};
 	card.controls.add_child(card.btnPrev.button);
 	card.controls.add_child(card.btnPlay.button);
 	card.controls.add_child(card.btnNext.button);
-	card.controls.add_child(card.btnLyrics.button);
+	if (showSecondaryControls) {
+		card.controls.add_child(card.btnLyrics.button);
+	} else {
+		card.btnLyrics.button.hide();
+	};
 	card.controls.add_child(controlsEnd);
 
 	card.times.add_child(card.timeElapsed);
@@ -372,7 +384,11 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	card.column.add_child(card.slider);
 	card.column.add_child(card.times);
 	card.column.add_child(card.controls);
-	card.content.add_child(card.coverBox);
+	if (cover > 0) {
+		card.content.add_child(card.coverBox);
+	} else {
+		card.coverBox.hide();
+	};
 	card.content.add_child(card.column);
 
 	if (!showTimeline) {

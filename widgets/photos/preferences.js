@@ -2,6 +2,8 @@ import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
+import {DEFAULT_ZOOM, normalizeRatio, normalizeZoom} from '../../utils/widgetSize.js';
+import {createWidgetLayoutRows} from '../../preferences/widgetSizeSection.js';
 
 const IMAGE_MIME_TYPES = [
 	'image/avif',
@@ -34,23 +36,24 @@ function getPrimaryDefaultCameraPath() {
 function getPlacedPhotoWidgets(settings) {
 	const raw = settings?.get_string(LAYOUT_KEY)?.trim();
 	if (!raw) {
-		return [{id: 'photos-default', type: 'photos', size: 'medium'}];
+		return [{id: 'photos-default', type: 'photos', size: '4:3', zoom: DEFAULT_ZOOM}];
 	};
 
 	try {
 		const parsed = JSON.parse(raw);
 		if (!Array.isArray(parsed?.widgets)) {
-			return [{id: 'photos-default', type: 'photos', size: 'medium'}];
+			return [{id: 'photos-default', type: 'photos', size: '4:3', zoom: DEFAULT_ZOOM}];
 		};
 		return parsed.widgets
 			.filter(widget => widget?.id && widget?.type === 'photos')
 			.map(widget => ({
 				id: String(widget.id),
 				type: 'photos',
-				size: String(widget.size ?? 'medium'),
+				size: normalizeRatio(widget.size, '4:3'),
+				zoom: normalizeZoom(widget.zoom, DEFAULT_ZOOM),
 			}));
 	} catch {
-		return [{id: 'photos-default', type: 'photos', size: 'medium'}];
+		return [{id: 'photos-default', type: 'photos', size: '4:3', zoom: DEFAULT_ZOOM}];
 	};
 }
 
@@ -290,7 +293,7 @@ function createPhotoFrameGroup({settings, window, widget, index, cancellable, is
 	const safeId = GLib.markup_escape_text(shortWidgetId(widget.id), -1);
 	const group = new Adw.PreferencesGroup({
 		title: _('Photo Frame %d').replace('%d', index + 1),
-		description: `${sizeLabel(widget.size, _)} · ID: ${safeId} · ${_('Independent slideshow and photos')}`,
+		description: `ID: ${safeId} · ${_('Independent slideshow, photos, ratio, and zoom')}`,
 	});
 
 	const config = getSlideshowConfigForWidget(settings, widget.id);
@@ -351,6 +354,9 @@ function createPhotoFrameGroup({settings, window, widget, index, cancellable, is
 
 	group.add(slideshowRow);
 	group.add(intervalRow);
+	for (const layoutRow of createWidgetLayoutRows(settings, widget, _)) {
+		group.add(layoutRow);
+	};
 
 	const actionsRow = new Adw.ActionRow({
 		title: _('Photo sources'),
@@ -495,18 +501,28 @@ export function populatePhotosPreferencesPage(page, settings, window, _) {
 	const isDestroyed = () => destroyed;
 
 	let frameGroups = [];
+	let lastPhotoSignature = '';
 
-	const rebuildFrameGroups = () => {
+	const rebuildFrameGroups = (force = false) => {
 		if (destroyed) {
 			return;
 		};
+
+		const photoWidgets = getPlacedPhotoWidgets(settings);
+		const signature = JSON.stringify(photoWidgets.map(w => ({
+			id: w.id,
+			entries: getEntriesForWidget(settings, w.id),
+		})));
+		if (!force && signature === lastPhotoSignature) {
+			return;
+		};
+		lastPhotoSignature = signature;
 
 		for (const group of frameGroups) {
 			page.remove(group);
 		};
 		frameGroups = [];
 
-		const photoWidgets = getPlacedPhotoWidgets(settings);
 		if (photoWidgets.length === 0) {
 			const emptyGroup = new Adw.PreferencesGroup({
 				title: _('Photos'),
@@ -538,14 +554,14 @@ export function populatePhotosPreferencesPage(page, settings, window, _) {
 		});
 	};
 
-	rebuildFrameGroups();
+	rebuildFrameGroups(true);
 
 	const signalIds = [
-		settings.connect(`changed::${LAYOUT_KEY}`, rebuildFrameGroups),
+		settings.connect(`changed::${LAYOUT_KEY}`, () => rebuildFrameGroups(false)),
 	];
 
 	if (!settings.settings_schema || settings.settings_schema.has_key(PHOTO_WIDGET_SOURCES_KEY)) {
-		signalIds.push(settings.connect(`changed::${PHOTO_WIDGET_SOURCES_KEY}`, rebuildFrameGroups));
+		signalIds.push(settings.connect(`changed::${PHOTO_WIDGET_SOURCES_KEY}`, () => rebuildFrameGroups(true)));
 	};
 
 	page.connect('destroy', () => {

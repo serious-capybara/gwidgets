@@ -8,6 +8,7 @@ import {WidgetResources} from './resources.js';
 
 export class ExtensionController {
 	constructor(settings, directory, openPreferences) {
+		this._settings = settings;
 		this._openPreferences = openPreferences;
 		this._layout = new DesktopLayout(settings);
 		this._theme = new DesktopTheme(settings);
@@ -30,9 +31,18 @@ export class ExtensionController {
 		this._renderer.enable();
 		this._gallery.enable();
 		this._workspaceIntegration.enable(this._renderer.layer);
+		this._settings.connectObject('changed::layout-json', () => {
+			if (this._layout.isSaving)
+				return;
+			this._layout.reload();
+			this._renderer.rebuild();
+			this._gallery.invalidate();
+		}, this);
 	};
 
 	destroy() {
+		this._settings?.disconnectObject(this);
+		this._settings = null;
 		this._workspaceIntegration.destroy();
 		this._gallery.destroy();
 		this._renderer.destroy();

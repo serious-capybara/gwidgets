@@ -13,11 +13,19 @@ import * as TodoWidget from '../widgets/todo/widget.js';
 import * as WeatherWidget from '../widgets/weather/widget.js';
 
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {
+	DEFAULT_ZOOM,
+	SUPPORTED_RATIOS,
+	normalizeRatio,
+	previewDimensions,
+} from '../utils/widgetSize.js';
 
 export const GRID_SIZE = 20;
 export const WIDGET_GAP = GRID_SIZE;
-export const SMALL_WIDGET_SIZE = 220;
-export const MEDIUM_WIDGET_WIDTH = SMALL_WIDGET_SIZE * 2 + WIDGET_GAP;
+export const SMALL_WIDGET_SIZE = 216;
+export const MEDIUM_WIDGET_WIDTH = 480;
+
+export {SUPPORTED_RATIOS, DEFAULT_ZOOM};
 
 export const WIDGET_MODULES = [
 	ClockWidget,
@@ -41,7 +49,8 @@ export const DEFAULT_WIDGETS = WIDGET_MODULES
 	.map(widgetModule => ({
 		id: `${widgetModule.type}-default`,
 		type: widgetModule.type,
-		size: widgetModule.defaultSize,
+		size: normalizeRatio(widgetModule.defaultSize, '1:1'),
+		zoom: DEFAULT_ZOOM,
 	}));
 export const WIDGET_APP_IDS = Object.fromEntries(WIDGET_MODULES
 	.filter(widgetModule => widgetModule.appIds)
@@ -51,19 +60,16 @@ export const MULTI_INSTANCE_WIDGETS = new Set(['photos', 'todo', 'applauncher'])
 export function allowsMultipleWidgets(type) {
 	return MULTI_INSTANCE_WIDGETS.has(type);
 };
-export const WIDGET_SIZES = {
-	small: [SMALL_WIDGET_SIZE, SMALL_WIDGET_SIZE],
-	medium: [MEDIUM_WIDGET_WIDTH, SMALL_WIDGET_SIZE],
-	large: [MEDIUM_WIDGET_WIDTH, MEDIUM_WIDGET_WIDTH],
-};
-const LEGACY_WIDGET_SIZES = {compact: 'small', tall: 'large', wide: 'medium', huge: 'large'};
+
+export const WIDGET_SIZES = Object.fromEntries(
+	SUPPORTED_RATIOS.map(ratio => [ratio, previewDimensions(ratio, SMALL_WIDGET_SIZE)])
+);
 
 export function supportedWidgetSize(size, widgetModule) {
-	const normalized = LEGACY_WIDGET_SIZES[size] ?? size;
-	return WIDGET_SIZES[normalized] && widgetModule.supportedSizes.includes(normalized)
-		? normalized
-		: widgetModule.defaultSize;
+	const defaultRatio = normalizeRatio(widgetModule?.defaultSize, '1:1');
+	return normalizeRatio(size, defaultRatio);
 };
+
 export function widgetCatalog() {
 	return [
 		{type: 'clock', label: _('Analog Clock'), category: _('Clocks'), description: _('An analog clock'),
@@ -94,7 +100,7 @@ export function widgetCatalog() {
 			keywords: ['shares', 'market', 'finance'], iconName: 'office-chart-line-symbolic'},
 	].map(record => ({
 		...record,
-		sizes: WIDGETS.get(record.type).supportedSizes,
-		defaultSize: WIDGETS.get(record.type).defaultSize,
+		sizes: [...SUPPORTED_RATIOS],
+		defaultSize: normalizeRatio(WIDGETS.get(record.type).defaultSize, '1:1'),
 	}));
 };

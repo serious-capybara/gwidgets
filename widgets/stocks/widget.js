@@ -5,6 +5,7 @@ import Pango from 'gi://Pango';
 import Soup from 'gi://Soup?version=3.0';
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 
 import {
@@ -18,8 +19,8 @@ import {parseCssColor} from '../../utils/colors.js';
 export const type = 'stocks';
 export const label = 'Stocks';
 export const stylesheet = 'widgets/stocks/stylesheet.css';
-export const defaultSize = 'medium';
-export const supportedSizes = ['small', 'medium', 'large'];
+export const defaultSize = '4:3';
+export const supportedSizes = SUPPORTED_RATIOS;
 
 const DEFAULT_SYMBOLS = ['^GSPC', '^IXIC', 'AAPL'];
 const REFRESH_SECONDS = 15 * 60;
@@ -200,29 +201,34 @@ function createSparkline(width, height, color) {
 };
 
 function layoutForDimensions(width, height, symbolCount) {
-	const contentWidth = Math.max(120, width - 32);
-	const contentHeight = Math.max(64, height - 32);
-	const headerHeight = clamp(Math.round(contentHeight * 0.14), 18, 28);
-	const statusHeight = clamp(Math.round(contentHeight * 0.09), 12, 18);
-	const availableRowsHeight = Math.max(32, contentHeight - headerHeight - statusHeight - 10);
-	const targetRowHeight = width < 250 ? 34 : 36;
+	const tiny = width < 145 || height < 130;
+	const pad = tiny ? 14 : width < 190 ? 22 : 32;
+	const contentWidth = Math.max(56, width - pad);
+	const contentHeight = Math.max(54, height - pad);
+	const headerHeight = clamp(Math.round(contentHeight * 0.14), 14, 28);
+	const statusHeight = tiny ? 0 : clamp(Math.round(contentHeight * 0.09), 11, 18);
+	const availableRowsHeight = Math.max(22, contentHeight - headerHeight - statusHeight - (tiny ? 4 : 10));
+	const targetRowHeight = width < 180 ? 24 : width < 250 ? 32 : 36;
 	const visibleRows = clamp(Math.floor(availableRowsHeight / targetRowHeight), 1, symbolCount);
-	const rowHeight = Math.max(32, Math.floor(availableRowsHeight / visibleRows));
-	const compact = contentWidth < 230;
-	const sparkWidth = clamp(Math.round(contentWidth * (compact ? 0.22 : 0.27)), 32, 112);
-	const sparkHeight = clamp(Math.round(rowHeight * 0.45), 14, 30);
+	const rowHeight = Math.max(20, Math.floor(availableRowsHeight / visibleRows));
+	const showSparkline = contentWidth >= 145;
+	const compact = contentWidth < 220;
+	const sparkWidth = showSparkline ? clamp(Math.round(contentWidth * (compact ? 0.22 : 0.27)), 28, 120) : 0;
+	const sparkHeight = clamp(Math.round(rowHeight * 0.45), 12, 30);
 
 	return {
 		visibleRows,
 		rowHeight,
+		showSparkline,
+		showStatus: !tiny,
 		sparkWidth,
 		sparkHeight,
-		titleFont: clamp(Math.round(headerHeight * 0.64), 12, 17),
-		statusFont: clamp(Math.round(statusHeight * 0.72), 9, 12),
-		symbolFont: clamp(Math.round(rowHeight * 0.28), 11, 16),
-		nameFont: clamp(Math.round(rowHeight * 0.22), 9, 12),
-		valueFont: clamp(Math.round(rowHeight * 0.28), 11, 17),
-		changeFont: clamp(Math.round(rowHeight * 0.21), 9, 12),
+		titleFont: clamp(Math.round(headerHeight * 0.64), 10, 17),
+		statusFont: clamp(Math.round(Math.max(9, statusHeight * 0.72)), 9, 12),
+		symbolFont: clamp(Math.round(rowHeight * 0.30), 9, 16),
+		nameFont: clamp(Math.round(rowHeight * 0.23), 8, 12),
+		valueFont: clamp(Math.round(rowHeight * 0.30), 9, 17),
+		changeFont: clamp(Math.round(rowHeight * 0.22), 8, 12),
 	};
 };
 
@@ -289,7 +295,9 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 	header.add_child(new St.Widget({x_expand: true}));
 	content.add_child(header);
 	content.add_child(list);
-	content.add_child(status);
+	if (layout.showStatus) {
+		content.add_child(status);
+	};
 	body.add_child(content);
 
 	for (const symbol of symbols.slice(0, layout.visibleRows)) {
@@ -339,7 +347,11 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 		valueBox.add_child(valueLabel);
 		valueBox.add_child(changeLabel);
 		row.add_child(identity);
-		row.add_child(sparkline);
+		if (layout.showSparkline) {
+			row.add_child(sparkline);
+		} else {
+			sparkline.hide();
+		};
 		row.add_child(valueBox);
 		list.add_child(row);
 		rows.set(symbol, {changeLabel, nameLabel, sparkline, symbolLabel, valueLabel});

@@ -6,6 +6,7 @@ import Pango from 'gi://Pango';
 import Soup from 'gi://Soup?version=3.0';
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 import {getDataDir, loadJsonFromFileAsync, saveJsonToFile} from '../../utils/storage.js';
@@ -14,8 +15,8 @@ import {parseCssColor, cssColorToRgba} from '../../utils/colors.js';
 export const type = 'github';
 export const label = 'GitHub Activity';
 export const stylesheet = 'widgets/github/stylesheet.css';
-export const defaultSize = 'medium';
-export const supportedSizes = ['small', 'medium', 'large'];
+export const defaultSize = '20:9';
+export const supportedSizes = SUPPORTED_RATIOS;
 
 const profileUrlFor = username => `https://github.com/${encodeURIComponent(username)}`;
 
@@ -119,33 +120,32 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 			cssColorToRgba(accentHex, 0.25),
 		];
 
-	const sizeKey = widget?.size ?? 'medium';
-	const isMini = sizeKey === 'small';
-	const isTall = sizeKey === 'tall';
-	const isLarge = sizeKey === 'large' || sizeKey === 'huge';
-	const isWide = sizeKey === 'wide';
+	const [refW, refH] = sizeForWidget ? sizeForWidget(widget) : [480, 216];
+	const pad = Math.min(refW, refH) < 140 ? 14 : WIDGET_PADDING * 2;
+	const contentW = Math.max(48, refW - pad - 2);
+	const contentH = Math.max(48, refH - pad - 2);
+	const isTiny = refW < 150 || refH < 135;
+	const isMini = isTiny || refW < 245;
+	const isLarge = refW >= 360 && refH >= 320;
+	const isWide = refW / Math.max(1, refH) >= 1.85;
 
-	const [refW, refH] = sizeForWidget ? sizeForWidget(widget) : [454, 220];
-	const contentW = Math.max(120, refW - WIDGET_PADDING * 2 - 2);
-	const contentH = Math.max(100, refH - WIDGET_PADDING * 2 - 2);
-
-	const layout = isMini
+	const layout = isTiny
 		? {
-			avatar: 24, username: 12, badge: 11, label: 11, entryWidth: 112,
-			footer: 0, month: 0, spacing: 5, gap: 2, daysW: 22,
-			footerFont: 0, dayRows: translateDayRows(DAY_LABEL_ROWS_MINI), maxWeeks: 16,
+			avatar: 18, username: 10, badge: 9, label: 9, entryWidth: 70,
+			footer: 0, month: 0, spacing: 3, gap: 1, daysW: 0,
+			footerFont: 0, dayRows: {}, maxWeeks: 14,
 		}
-		: isLarge
+		: isMini
 			? {
-				avatar: 34, username: 16, badge: 14, label: 12, entryWidth: 170,
-				footer: 14, month: 14, spacing: 8, gap: 3, daysW: 30,
-				footerFont: 13, dayRows: translateDayRows(DAY_LABEL_ROWS), maxWeeks: sizeKey === 'huge' ? 30 : 24,
+				avatar: 24, username: 12, badge: 11, label: 11, entryWidth: 112,
+				footer: 0, month: 0, spacing: 5, gap: 2, daysW: 22,
+				footerFont: 0, dayRows: translateDayRows(DAY_LABEL_ROWS_MINI), maxWeeks: 16,
 			}
-			: isTall
+			: isLarge
 				? {
-					avatar: 30, username: 14, badge: 12, label: 11, entryWidth: 130,
-					footer: 12, month: 12, spacing: 7, gap: 2, daysW: 26,
-					footerFont: 11, dayRows: translateDayRows(DAY_LABEL_ROWS), maxWeeks: 16,
+					avatar: 34, username: 16, badge: 14, label: 12, entryWidth: 170,
+					footer: 14, month: 14, spacing: 8, gap: 3, daysW: 30,
+					footerFont: 13, dayRows: translateDayRows(DAY_LABEL_ROWS), maxWeeks: 30,
 				}
 				: {
 					avatar: 28, username: 14, badge: 12, label: 11, entryWidth: 150,
@@ -156,19 +156,19 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 	const avatarSize = layout.avatar;
 	const cellGap = layout.gap;
 	const dayLabelsWidth = layout.daysW;
-	const showFooter = !isMini;
+	const showFooter = !isMini && refH >= 155;
 	const showStats = isLarge;
 	const monthBottomMargin = isMini ? 0 : 4;
 	const childCount = 2 + (showStats ? 1 : 0) + (showFooter ? 1 : 0);
 	const mainGaps = Math.max(0, childCount - 1) * layout.spacing;
 	const statsBudget = showStats ? 68 : 0;
-	const matrixBudget = contentH - layout.avatar - layout.month - layout.footer -
-        monthBottomMargin - mainGaps - statsBudget;
+	const matrixBudget = Math.max(28, contentH - layout.avatar - layout.month - layout.footer -
+        monthBottomMargin - mainGaps - statsBudget);
 	const cellMax = isLarge ? 20 : 16;
-	const cellSize = Math.max(4, Math.min(cellMax, Math.floor((matrixBudget - 6 * cellGap) / 7)));
-	const matrixBodyGap = isMini ? 6 : 0;
-	const availableGridWidth = contentW - dayLabelsWidth - matrixBodyGap;
-	const weeks = Math.max(6, Math.min(layout.maxWeeks,
+	const cellSize = Math.max(3, Math.min(cellMax, Math.floor((matrixBudget - 6 * cellGap) / 7)));
+	const matrixBodyGap = isTiny ? 0 : isMini ? 6 : 0;
+	const availableGridWidth = Math.max(28, contentW - dayLabelsWidth - matrixBodyGap);
+	const weeks = Math.max(4, Math.min(layout.maxWeeks,
 		Math.floor((availableGridWidth + cellGap) / (cellSize + cellGap))));
 
 	const dataFilePath = GLib.build_filenamev([getDataDir('github'), `github-${storageId(widget?.id)}.json`]);

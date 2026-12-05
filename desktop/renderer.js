@@ -8,7 +8,8 @@ import {clipRounded} from '../utils/roundedClip.js';
 import {ease} from '../utils/animation.js';
 import {VERTICAL} from '../compatibility.js';
 import {warn} from '../logger.js';
-import {WIDGETS, WIDGET_SIZES} from './catalog.js';
+import {WIDGETS} from './catalog.js';
+import {DEFAULT_ZOOM, effectiveBorderRadius, normalizeRatio, previewDimensions} from '../utils/widgetSize.js';
 import {sizeForWidget} from './layout.js';
 import {createBlurredSurface, raiseActor} from './surface.js';
 import {DesktopEditor} from './editor.js';
@@ -129,7 +130,10 @@ export class DesktopRenderer {
 		this._layer.set_size(monitor.width, monitor.height);
 		raiseActor(this._layer);
 		if (!this._rebuildIdleId) {
-			this.resolveLayout(null, false, true);
+			if (this.resolveLayout(null, false, true)) {
+				this.rebuild();
+				return;
+			};
 		};
 
 		this._workspaceIntegration.queueSync();
@@ -158,14 +162,31 @@ export class DesktopRenderer {
 		});
 	};
 
-	createPreview(type, size, availableWidth, availableHeight) {
-		const [width, height] = WIDGET_SIZES[size] ?? WIDGET_SIZES.small;
-		const theme = {...this._theme.current(), blur: false};
+	createPreview(type, ratio, availableWidth, availableHeight) {
+		const normalizedRatio = normalizeRatio(ratio, WIDGETS.get(type)?.defaultSize ?? '1:1');
+		const [width, height] = previewDimensions(normalizedRatio, 216);
+		const baseTheme = this._theme.current();
+		const theme = {
+			...baseTheme,
+			blur: false,
+			radius: effectiveBorderRadius(baseTheme.radius, width, height),
+		};
 		theme.background = theme.dark ? '#242424' : '#ffffff';
-		const widget = {id: `preview-${type}-${size}`, type, size, width, height, data: {}};
+		const widget = {
+			id: `preview-${type}-${normalizedRatio}`,
+			type,
+			size: normalizedRatio,
+			zoom: DEFAULT_ZOOM,
+			width,
+			height,
+			data: {},
+		};
+		const densityClass = Math.min(width, height) < 130
+			? ' widget-density-tiny'
+			: Math.min(width, height) < 185 ? ' widget-density-compact' : '';
 		const surface = new St.BoxLayout({
 			...VERTICAL,
-			style_class: `widget widget-${type}`,
+			style_class: `widget widget-${type}${densityClass}`,
 			style: this._theme.styleForWidget(widget, theme), width, height,
 			clip_to_allocation: true,
 		});
@@ -195,9 +216,10 @@ export class DesktopRenderer {
 				});
 			}, surface);
 			const previewInset = 8;
-			const [largeWidth, largeHeight] = WIDGET_SIZES.large;
-			const scale = Math.min((availableWidth - previewInset * 2) / largeWidth,
-				(availableHeight - previewInset * 2) / largeHeight);
+			const scale = Math.min(
+				(availableWidth - previewInset * 2) / 480,
+				(availableHeight - previewInset * 2) / 228
+			);
 			surface.set_scale(scale, scale);
 			surface.set_position(Math.round((availableWidth - width * scale) / 2),
 				Math.round((availableHeight - height * scale) / 2));
@@ -231,16 +253,22 @@ export class DesktopRenderer {
 
 	_createWidget(widget) {
 		const [width, height] = sizeForWidget(widget);
-		const theme = this._theme.current();
+		const baseTheme = this._theme.current();
+		const radius = effectiveBorderRadius(baseTheme.radius, width, height);
+		const theme = {...baseTheme, radius};
 		const surface = WIDGETS.get(widget.type)?.surface;
 		const blurredSurface = theme.blur && surface?.blur !== false;
+		const minSide = Math.min(width, height);
+		const densityClass = minSide < 130
+			? ' widget-density-tiny'
+			: minSide < 185 ? ' widget-density-compact' : '';
 		const actorParams = {
-			style_class: `widget widget-${widget.type}`,
+			style_class: `widget widget-${widget.type}${densityClass}`,
 			reactive: true,
 			can_focus: true,
 			track_hover: true,
 		};
-		const style = this._theme.styleForWidget(widget);
+		const style = this._theme.styleForWidget({...widget, width, height}, theme);
 		actorParams.style = style;
 
 		const actor = blurredSurface
@@ -269,7 +297,7 @@ export class DesktopRenderer {
 		actor.set_position(widget.x, widget.y);
 
 		const body = new St.Bin({
-			style_class: blurredSurface ? 'widget widget-body' : 'widget-body',
+			style_class: blurredSurface ? `widget widget-body${densityClass}` : 'widget-body',
 			x_expand: true,
 			y_expand: true,
 			x_align: Clutter.ActorAlign.FILL,
@@ -293,7 +321,7 @@ export class DesktopRenderer {
 			this._editor.addControls(view);
 		};
 
-		this._renderWidget(widget, body, this._theme.current(), this._editMode);
+		this._renderWidget(widget, body, theme, this._editMode);
 	};
 
 

@@ -4,6 +4,7 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -11,8 +12,8 @@ export const type = 'events';
 export const label = 'Events';
 export const stylesheet = 'widgets/events/stylesheet.css';
 export const appIds = ['org.gnome.Calendar.desktop'];
-export const defaultSize = 'medium';
-export const supportedSizes = ['small', 'medium', 'large'];
+export const defaultSize = '4:3';
+export const supportedSizes = SUPPORTED_RATIOS;
 
 const DAYS_AHEAD = 7;
 const REFRESH_SECONDS = 5 * 60;
@@ -226,15 +227,14 @@ function formatEventTime(event) {
 		event.end.toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'}));
 };
 
-function layoutFor(size) {
-	return {
-		small: {maxEvents: 3, eventSize: 13, rowPadding: 6},
-		medium: {maxEvents: 5, eventSize: 14, rowPadding: 7},
-		tall: {maxEvents: 9, eventSize: 15, rowPadding: 8},
-		large: {maxEvents: 12, eventSize: 16, rowPadding: 9},
-		wide: {maxEvents: 6, eventSize: 14, rowPadding: 7},
-		huge: {maxEvents: 14, eventSize: 16, rowPadding: 9},
-	}[size] ?? {maxEvents: 5, eventSize: 14, rowPadding: 7};
+function layoutFor(width, height) {
+	const minSide = Math.min(width, height);
+	const compactHeader = width < 210 || height < 145;
+	const eventSize = Math.max(10, Math.min(16, Math.round(minSide * 0.068)));
+	const rowPadding = Math.max(3, Math.min(9, Math.round(height * 0.024)));
+	const rowHeight = eventSize + rowPadding * 2 + 10;
+	const maxEvents = Math.max(1, Math.floor((height - (compactHeader ? 42 : 68)) / rowHeight));
+	return {maxEvents, eventSize, rowPadding, compactHeader};
 };
 
 export function style(theme) {
@@ -242,12 +242,9 @@ export function style(theme) {
 };
 
 export function render({body, widget, theme, sizeForWidget, compact = false, isPreview = false}) {
-	const size = supportedSizes.includes(widget?.size) ? widget.size : defaultSize;
-	const layout = layoutFor(size);
-	const [, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [454, 220];
-	const estimatedRowHeight = layout.eventSize + layout.rowPadding * 2 + 15;
-	layout.maxEvents = compact ? 3 : Math.min(layout.maxEvents,
-		Math.max(2, Math.floor((widgetHeight - 70) / estimatedRowHeight)));
+	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [288, 216];
+	const layout = layoutFor(widgetWidth, widgetHeight);
+	const isMini = compact || widgetWidth < 165 || widgetHeight < 130;
 	const textColor = theme?.text ?? '#ffffff';
 	const mutedColor = theme?.muted ?? 'rgba(255,255,255,0.62)';
 	const state = {
@@ -269,7 +266,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 
 	let content = new St.BoxLayout({
 		...VERTICAL,
-		style_class: `widget-events-content widget-events-size-${size}${compact ? ' widget-events-compact' : ''}`,
+		style_class: `widget-events-content${compact ? ' widget-events-compact' : ''}`,
 		x_expand: true,
 		y_expand: true,
 	});
@@ -280,7 +277,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		y_expand: true,
 	});
 
-	if (compact) {
+	if (isMini) {
 		content.add_child(new St.Label({
 			text: _('Events'),
 			style_class: 'widget-events-compact-title',
@@ -295,16 +292,18 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		header.add_child(new St.Label({
 			text: _('Events'),
 			style_class: 'widget-events-title',
-			style: `color: ${textColor};`,
+			style: `color: ${textColor}; font-size: ${Math.max(14, Math.min(24, Math.round(layout.eventSize * 1.45)))}px;`,
 			x_expand: true,
 			y_align: Clutter.ActorAlign.CENTER,
 		}));
-		header.add_child(new St.Label({
-			text: _('Next 7 days'),
-			style_class: 'widget-events-horizon',
-			style: `color: ${mutedColor};`,
-			y_align: Clutter.ActorAlign.CENTER,
-		}));
+		if (!layout.compactHeader) {
+			header.add_child(new St.Label({
+				text: _('Next 7 days'),
+				style_class: 'widget-events-horizon',
+				style: `color: ${mutedColor};`,
+				y_align: Clutter.ActorAlign.CENTER,
+			}));
+		};
 		content.add_child(header);
 	};
 	content.add_child(list);

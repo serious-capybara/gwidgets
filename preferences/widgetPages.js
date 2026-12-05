@@ -1,6 +1,8 @@
 import Adw from 'gi://Adw';
 import {createBmsSyncRow, createThemeComboRow} from './blurMyShell.js';
+import {createSingleInstanceLayoutGroup, createWidgetLayoutRows} from './widgetSizeSection.js';
 import Gtk from 'gi://Gtk';
+import {normalizeRatio} from '../utils/widgetSize.js';
 import {populatePhotosPreferencesPage} from '../widgets/photos/preferences.js';
 import {
 	bindSingleInstanceDescription,
@@ -21,50 +23,100 @@ const SOURCE_URL = 'https://github.com/TheRealSourcer/widgets';
 const ISSUES_URL = `${SOURCE_URL}/issues`;
 const OPEN_METEO_URL = 'https://open-meteo.com/';
 
-function createMultiInstanceOverviewPage({settings, type, title, itemLabel, iconName, description, _}) {
+function createMultiInstanceOverviewPage({settings, type, title, itemLabel, iconName, description, defaultRatio = '4:3', _}) {
 	const page = new Adw.PreferencesPage({title, icon_name: iconName});
 
-	const group = new Adw.PreferencesGroup({
+	const headerGroup = new Adw.PreferencesGroup({
 		title,
 		description,
 	});
+	page.add(headerGroup);
 
-	let dynamicRows = [];
-	const rebuild = () => {
-		for (const row of dynamicRows) {
-			group.remove(row);
-		};
-		dynamicRows = [];
-
+	let dynamicGroups = [];
+	let lastSignature = '';
+	const rebuild = (force = false) => {
 		const matches = getPlacedWidgets(settings).filter(widget => widget.type === type);
+		const signature = matches.map(w => w.id).join('|');
+		if (!force && signature === lastSignature && dynamicGroups.length > 0) {
+			return;
+		};
+		lastSignature = signature;
+
+		for (const group of dynamicGroups) {
+			page.remove(group);
+		};
+		dynamicGroups = [];
+
 		if (matches.length === 0) {
+			const emptyGroup = new Adw.PreferencesGroup();
 			const emptyRow = new Adw.ActionRow({
 				title: _('Not placed on desktop'),
-				subtitle: _('Add this widget from the gallery (Super+W) to create a new instance.'),
+				subtitle: _('Add this widget from the gallery (Super+W) to customize its size, ratio, and data.'),
 			});
 			emptyRow.add_prefix(new Gtk.Image({icon_name: iconName}));
-			group.add(emptyRow);
-			dynamicRows.push(emptyRow);
+			emptyGroup.add(emptyRow);
+			page.add(emptyGroup);
+			dynamicGroups.push(emptyGroup);
 			return;
 		};
 
 		matches.forEach((widget, index) => {
-			const row = new Adw.ActionRow({
+			const group = new Adw.PreferencesGroup({
 				title: `${itemLabel} ${index + 1}`,
-				subtitle: _('Widget ID: %s · Independent data').replace('%s', widget.id),
-				use_markup: false,
+				description: _('Widget ID: %s · Independent data, ratio, and zoom').replace('%s', widget.id),
 			});
-			row.add_prefix(new Gtk.Image({icon_name: iconName}));
-			group.add(row);
-			dynamicRows.push(row);
+			const rows = createWidgetLayoutRows(settings, {
+				...widget,
+				size: normalizeRatio(widget.size, defaultRatio),
+			}, _);
+			for (const row of rows) {
+				group.add(row);
+			};
+			page.add(group);
+			dynamicGroups.push(group);
 		});
 	};
 
-	rebuild();
-	const signalId = settings.connect('changed::layout-json', rebuild);
+	rebuild(true);
+	const signalId = settings.connect('changed::layout-json', () => rebuild(false));
 	page.connect('destroy', () => settings.disconnect(signalId));
 
-	page.add(group);
+	return page;
+}
+
+export function createClockPage({settings, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('Analog Clock Widget'),
+		icon_name: 'preferences-system-time-symbolic',
+	});
+	page.add(createSingleInstanceLayoutGroup({settings, type: 'clock', defaultRatio: '1:1', _}));
+	return page;
+}
+
+export function createCalendarPage({settings, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('Calendar Widget'),
+		icon_name: 'x-office-calendar-symbolic',
+	});
+	page.add(createSingleInstanceLayoutGroup({settings, type: 'calendar', defaultRatio: '1:1', _}));
+	return page;
+}
+
+export function createEventsPage({settings, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('Events Widget'),
+		icon_name: 'office-calendar-symbolic',
+	});
+	page.add(createSingleInstanceLayoutGroup({settings, type: 'events', defaultRatio: '4:3', _}));
+	return page;
+}
+
+export function createBatteryPage({settings, _}) {
+	const page = new Adw.PreferencesPage({
+		title: _('Battery Widget'),
+		icon_name: 'battery-level-100-symbolic',
+	});
+	page.add(createSingleInstanceLayoutGroup({settings, type: 'battery', defaultRatio: '20:9', _}));
 	return page;
 }
 
@@ -83,7 +135,8 @@ export function createTasksPage({settings, _}) {
 		title: _('Tasks Widget'),
 		itemLabel: _('Tasks'),
 		iconName: 'view-list-symbolic',
-		description: _('Multiple instances supported · Each widget saves its own task list by ID directly on the desktop.'),
+		defaultRatio: '4:3',
+		description: _('Multiple instances supported · Each widget saves its own task list and layout independently.'),
 		_,
 	});
 }
@@ -95,7 +148,8 @@ export function createAppLauncherPage({settings, _}) {
 		title: _('App Launcher Widget'),
 		itemLabel: _('App Launcher'),
 		iconName: 'view-app-grid-symbolic',
-		description: _('Multiple instances supported · Each launcher saves its own pinned apps by ID directly on the desktop.'),
+		defaultRatio: '4:3',
+		description: _('Multiple instances supported · Each launcher saves its own pinned apps and layout independently.'),
 		_,
 	});
 }
@@ -126,6 +180,7 @@ export function createScreenTimePage({settings, _}) {
 	));
 
 	page.add(group);
+	page.add(createSingleInstanceLayoutGroup({settings, type: 'screentime', defaultRatio: '20:9', _}));
 	return page;
 }
 
@@ -170,6 +225,7 @@ export function createMusicPage({settings, _}) {
 		_('Use enlarged, dimmed artwork behind high-contrast playback controls')
 	));
 	page.add(appearanceGroup);
+	page.add(createSingleInstanceLayoutGroup({settings, type: 'music', defaultRatio: '20:9', _}));
 
 	return page;
 }
@@ -226,6 +282,7 @@ export function createWeatherPage({settings, window, toastOverlay, _}) {
 		OPEN_METEO_URL
 	));
 	page.add(providerGroup);
+	page.add(createSingleInstanceLayoutGroup({settings, type: 'weather', defaultRatio: '1:1', _}));
 
 	return page;
 }
@@ -292,6 +349,7 @@ export function createDigitalClockPage({settings, _}) {
 	formatRow.connect('destroy', () => settings.disconnect(formatSignalId));
 
 	page.add(group);
+	page.add(createSingleInstanceLayoutGroup({settings, type: 'digitalclock', defaultRatio: '4:3', _}));
 	return page;
 }
 
@@ -326,6 +384,7 @@ export function createGitHubPage({settings, toastOverlay, _}) {
 	));
 
 	page.add(group);
+	page.add(createSingleInstanceLayoutGroup({settings, type: 'github', defaultRatio: '20:9', _}));
 	return page;
 }
 
@@ -414,6 +473,7 @@ export function createStocksPage({settings, toastOverlay, _}) {
 	page.connect('destroy', () => settings.disconnect(signalId));
 
 	page.add(group);
+	page.add(createSingleInstanceLayoutGroup({settings, type: 'stocks', defaultRatio: '4:3', _}));
 	return page;
 }
 

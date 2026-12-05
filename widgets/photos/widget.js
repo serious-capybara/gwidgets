@@ -5,21 +5,22 @@ import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js'
 import {VERTICAL} from '../../compatibility.js';
 import {ease} from '../../utils/animation.js';
 import {surfaceStyle} from '../../utils/widget.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {cleanupPhotoStore, filePath, safeImageUri} from './photoStore.js';
 import {SlideshowController} from './slideshow.js';
 
 export const type = 'photos';
 export const label = 'Photos';
 export const stylesheet = 'widgets/photos/stylesheet.css';
-export const defaultSize = 'medium';
-export const supportedSizes = ['small', 'medium', 'large'];
+export const defaultSize = '4:3';
+export const supportedSizes = SUPPORTED_RATIOS;
 export const surface = {blur: false, clipContent: true};
 
 const CROSSFADE_DURATION_MS = 320;
 
 const PhotoFrame = GObject.registerClass(
 	class PhotoFrame extends St.Widget {
-		_init(widgetId, radius, settings, isPreview = false) {
+		_init(widgetId, radius, settings, isPreview = false, minSide = 216) {
 			super._init({
 				style_class: 'widget-photo',
 				layout_manager: new Clutter.BinLayout(),
@@ -41,7 +42,7 @@ const PhotoFrame = GObject.registerClass(
 			this.add_child(this._backLayer);
 			this.add_child(this._frontLayer);
 
-			this._emptyBox = this._createEmptyState();
+			this._emptyBox = this._createEmptyState(minSide);
 			this.add_child(this._emptyBox);
 
 			this._controller = null;
@@ -66,10 +67,12 @@ const PhotoFrame = GObject.registerClass(
 			});
 		};
 
-		_createEmptyState() {
+		_createEmptyState(minSide = 216) {
+			const compact = minSide < 145;
 			const box = new St.BoxLayout({
 				...VERTICAL,
 				style_class: 'widget-photo-empty',
+				style: compact ? 'padding: 6px; spacing: 3px;' : '',
 				x_align: Clutter.ActorAlign.CENTER,
 				y_align: Clutter.ActorAlign.CENTER,
 				visible: false,
@@ -78,19 +81,22 @@ const PhotoFrame = GObject.registerClass(
 			box.add_child(new St.Icon({
 				icon_name: 'folder-pictures-symbolic',
 				style_class: 'widget-photo-empty-icon',
-				icon_size: 36,
+				icon_size: Math.max(18, Math.min(40, Math.round(minSide * 0.2))),
 				x_align: Clutter.ActorAlign.CENTER,
 			}));
 			box.add_child(new St.Label({
 				text: _('No photos found'),
 				style_class: 'widget-photo-empty-title',
+				style: compact ? 'font-size: 11px;' : '',
 				x_align: Clutter.ActorAlign.CENTER,
 			}));
-			box.add_child(new St.Label({
-				text: _('Add photos in Preferences'),
-				style_class: 'widget-photo-empty-subtitle',
-				x_align: Clutter.ActorAlign.CENTER,
-			}));
+			if (!compact) {
+				box.add_child(new St.Label({
+					text: _('Add photos in Preferences'),
+					style_class: 'widget-photo-empty-subtitle',
+					x_align: Clutter.ActorAlign.CENTER,
+				}));
+			};
 
 			return box;
 		};
@@ -162,8 +168,9 @@ export function style(theme) {
 	return surfaceStyle(theme, {background: null, border: false});
 }
 
-export function render({body, widget, theme, settings, isPreview = false}) {
-	const frame = new PhotoFrame(widget?.id, theme.radius, settings, isPreview);
+export function render({body, widget, theme, settings, sizeForWidget, isPreview = false}) {
+	const [width, height] = sizeForWidget ? sizeForWidget(widget) : [288, 216];
+	const frame = new PhotoFrame(widget?.id, theme.radius, settings, isPreview, Math.min(width, height));
 
 	body.add_style_class_name('widget-photos-body');
 	body.set_clip_to_allocation(true);

@@ -3,14 +3,15 @@ import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
+import {DEFAULT_ZOOM, normalizeRatio, normalizeZoom} from '../utils/widgetSize.js';
 
 const LAYOUT_KEY = 'layout-json';
 const DEFAULT_PLACED_WIDGETS = [
-	{id: 'clock-default', type: 'clock'},
-	{id: 'calendar-default', type: 'calendar'},
-	{id: 'weather-default', type: 'weather'},
-	{id: 'photos-default', type: 'photos'},
-	{id: 'battery-default', type: 'battery'},
+	{id: 'clock-default', type: 'clock', size: '1:1', zoom: DEFAULT_ZOOM, x: 1440, y: 276, data: {}},
+	{id: 'calendar-default', type: 'calendar', size: '1:1', zoom: DEFAULT_ZOOM, x: 1380, y: 40, data: {}},
+	{id: 'weather-default', type: 'weather', size: '1:1', zoom: DEFAULT_ZOOM, x: 1140, y: 40, data: {}},
+	{id: 'photos-default', type: 'photos', size: '4:3', zoom: DEFAULT_ZOOM, x: 1620, y: 40, data: {}},
+	{id: 'battery-default', type: 'battery', size: '20:9', zoom: DEFAULT_ZOOM, x: 1420, y: 276, data: {}},
 ];
 
 const MODIFIER_KEYVALS = new Set([
@@ -127,10 +128,33 @@ export function getPlacedWidgets(settings) {
 		};
 		return parsed.widgets
 			.filter(widget => widget && widget.id && widget.type)
-			.map(widget => ({id: String(widget.id), type: String(widget.type)}));
+			.map(widget => ({
+				...widget,
+				id: String(widget.id),
+				type: String(widget.type),
+				size: normalizeRatio(widget.size, '1:1'),
+				zoom: normalizeZoom(widget.zoom, DEFAULT_ZOOM),
+			}));
 	} catch {
 		return DEFAULT_PLACED_WIDGETS.map(widget => ({...widget}));
 	};
+}
+
+export function updatePlacedWidget(settings, widgetId, patch) {
+	if (!settings || !widgetId) {
+		return false;
+	};
+	const widgets = getPlacedWidgets(settings);
+	const index = widgets.findIndex(w => w.id === String(widgetId));
+	if (index < 0) {
+		return false;
+	};
+	widgets[index] = {
+		...widgets[index],
+		...patch,
+	};
+	settings.set_string(LAYOUT_KEY, JSON.stringify({widgets}));
+	return true;
 }
 
 export function bindSingleInstanceDescription(group, settings, type, baseText, _) {

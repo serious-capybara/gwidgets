@@ -1,6 +1,7 @@
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
-import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {VERTICAL, HORIZONTAL, boxOrientation} from '../../compatibility.js';
 import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -14,8 +15,8 @@ import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.j
 export const type = 'screentime';
 export const label = 'Screen Time';
 export const stylesheet = 'widgets/screentime/stylesheet.css';
-export const defaultSize = 'medium';
-export const supportedSizes = ['small', 'medium', 'large'];
+export const defaultSize = '20:9';
+export const supportedSizes = SUPPORTED_RATIOS;
 
 const REF_WIDTH = 360;
 const REF_HEIGHT = 170;
@@ -111,25 +112,20 @@ function resolveDesktopAppInfo(appKey) {
 	return appInfoCache.get(appKey);
 };
 
-const SIZE_CONFIGS = {
-	small:      {showChart: false, maxApps: 3},
-	medium:     {showChart: true, maxApps: 4},
-	tall:       {showChart: true, maxApps: 7},
-	large:      {showChart: true, maxApps: 8},
-	wide:       {showChart: true, maxApps: 5},
-	huge:       {showChart: true, maxApps: 10},
+function screenTimeConfig(width, height) {
+	const aspect = width / Math.max(1, height);
+	const vertical = aspect < 1.1 && height >= 165;
+	const showChart = width >= 185 && height >= 155;
+	const maxApps = height < 140 ? 2 : height >= 360 ? 8 : vertical ? 4 : 5;
+	return {showChart, vertical, maxApps};
 };
-
-const DEFAULT_CONFIG = SIZE_CONFIGS.medium;
 
 export function render({body, actor, theme, sizeForWidget, widget, settings, refresh, isPreview = false}) {
 	if (!isPreview) {
 		watchSettings(body, settings, ['screentime-retention-days'], refresh);
 	};
-	const size = widget?.size && SIZE_CONFIGS[widget.size] ? widget.size : defaultSize;
-	const config = SIZE_CONFIGS[size] ?? DEFAULT_CONFIG;
-
-	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [394, 190];
+	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [480, 216];
+	const config = screenTimeConfig(widgetWidth, widgetHeight);
 
 	if (!isPreview) {
 		if (settings?.get_int) {
@@ -165,7 +161,7 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 	body.clip_to_allocation = true;
 
 	const splitBox = new St.BoxLayout({
-		...HORIZONTAL,
+		...boxOrientation(config.vertical),
 		style_class: 'screentime-widget',
 		x_expand: true,
 		y_expand: false,
@@ -174,11 +170,15 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 	});
 	body.add_child(splitBox);
 
+	const leftRadius = config.vertical ? `${radius}px ${radius}px 0 0` : `${radius}px 0 0 ${radius}px`;
+	const rightRadius = config.vertical ? `0 0 ${radius}px ${radius}px` : `0 ${radius}px ${radius}px 0`;
+
 	const leftPanel = new St.BoxLayout({
 		...VERTICAL,
-		y_expand: true,
+		y_expand: !config.vertical,
+		x_expand: config.vertical,
 		clip_to_allocation: true,
-		style: `background-color: ${panelBgColor}; border-radius: ${radius}px 0 0 ${radius}px;`,
+		style: `background-color: ${panelBgColor}; border-radius: ${leftRadius};`,
 	});
 	splitBox.add_child(leftPanel);
 
@@ -187,9 +187,10 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 		: shadePanelColor(bgColor, SIDE_PANEL_LIGHTEN);
 	const rightPanel = new St.BoxLayout({
 		...VERTICAL,
-		y_expand: true,
+		y_expand: !config.vertical,
+		x_expand: config.vertical,
 		clip_to_allocation: true,
-		style: `background-color: ${sideBgColor}; border-radius: 0 ${radius}px ${radius}px 0;`,
+		style: `background-color: ${sideBgColor}; border-radius: ${rightRadius};`,
 	});
 	splitBox.add_child(rightPanel);
 
@@ -536,41 +537,48 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 
 	function applyLayout(currentWidth, currentHeight) {
 		if (!currentWidth || !currentHeight) return;
-		const s = Math.min(currentWidth / REF_WIDTH, currentHeight / REF_HEIGHT);
+		const s = Math.max(0.45, Math.min(currentWidth / (config.vertical ? 260 : REF_WIDTH),
+			currentHeight / (config.vertical ? 260 : REF_HEIGHT)));
 		if (!isFinite(s) || s <= 0) return;
 		state.geometry.scale = s;
 
 		const totalWidth = currentWidth;
-		const mainWidth = Math.round(totalWidth * MAIN_PANEL_WIDTH_RATIO);
-		leftPanel.set_width(mainWidth);
-		rightPanel.set_width(totalWidth - mainWidth);
+		const totalHeight = currentHeight;
+		const mainWidth = config.vertical ? totalWidth : Math.round(totalWidth * MAIN_PANEL_WIDTH_RATIO);
+		const sideWidth = config.vertical ? totalWidth : totalWidth - mainWidth;
+		const mainHeight = config.vertical ? Math.round(totalHeight * 0.56) : totalHeight;
+		const sideHeight = config.vertical ? totalHeight - mainHeight : totalHeight;
+
+		leftPanel.set_size(mainWidth, mainHeight);
+		rightPanel.set_size(sideWidth, sideHeight);
 
 		splitBox.set_size(currentWidth, currentHeight);
 
-		const padTop = Math.round(16 * s);
-		const padBottom = Math.round(16 * s);
-		const padLeft = Math.round(20 * s);
-		const padRight = Math.round(12 * s);
-		const sidePadding = Math.round(12 * s);
-		state.geometry.listHeight = Math.max(0, currentHeight - padTop - padBottom);
-		leftPanel.style = `background-color: ${panelBgColor}; border-radius: ${radius}px 0 0 ${radius}px;`
+		const padTop = Math.max(6, Math.round(16 * s));
+		const padBottom = Math.max(6, Math.round(16 * s));
+		const padLeft = Math.max(8, Math.round(20 * s));
+		const padRight = Math.max(6, Math.round(12 * s));
+		const sidePadding = Math.max(6, Math.round(12 * s));
+		state.geometry.listHeight = Math.max(0, sideHeight - padTop - padBottom);
+		leftPanel.style = `background-color: ${panelBgColor}; border-radius: ${leftRadius};`
 			+ `padding: ${padTop}px ${padRight}px ${padBottom}px ${padLeft}px;`;
 
-		rightPanel.style = `background-color: ${sideBgColor}; border-radius: 0 ${radius}px ${radius}px 0;`
+		rightPanel.style = `background-color: ${sideBgColor}; border-radius: ${rightRadius};`
 			+ `padding: ${padTop}px ${sidePadding}px;`;
 
-		headerBox.style = `margin-bottom: ${Math.round(12 * s)}px; padding-right: ${Math.round(5 * s)}px;`;
-		totalTimeLabel.style = `color: ${textColor}; font-size: ${Math.round(HEADER_FONT_SIZE_PX * s)}px;`;
+		headerBox.style = `margin-bottom: ${Math.max(4, Math.round(12 * s))}px; padding-right: ${Math.round(5 * s)}px;`;
+		totalTimeLabel.style = `color: ${textColor}; font-size: ${Math.max(14, Math.round(HEADER_FONT_SIZE_PX * s))}px;`;
 
-		const navStyle = `width: ${Math.round(NAV_BUTTON_SIZE_PX * s)}px; height: ${Math.round(NAV_BUTTON_SIZE_PX * s)}px;`
-			+ `border-color: ${textRgba(0.14)}; border-radius: ${Math.round(6 * s)}px;`;
+		const navSize = Math.max(18, Math.round(NAV_BUTTON_SIZE_PX * s));
+		const navStyle = `width: ${navSize}px; height: ${navSize}px;`
+			+ `border-color: ${textRgba(0.14)}; border-radius: ${Math.max(4, Math.round(6 * s))}px;`;
 		setButtonStyle(prevButton, navStyle);
 		setButtonStyle(nextButton, navStyle);
 
 		if (config.showChart) {
-			const chartWrapWidth = mainWidth - padLeft - padRight;
-			const chartWrapHeight = currentHeight - padTop - padBottom
-				- Math.round((HEADER_RESERVED_HEIGHT_PX + HEADER_MARGIN_BOTTOM_PX) * s);
+			const chartWrapWidth = Math.max(20, mainWidth - padLeft - padRight);
+			const chartWrapHeight = Math.max(20, mainHeight - padTop - padBottom
+				- Math.round((HEADER_RESERVED_HEIGHT_PX + HEADER_MARGIN_BOTTOM_PX) * s));
 			const plotWidth = Math.max(1, chartWrapWidth - Math.round(Y_AXIS_WIDTH_PX * s));
 			const plotHeight = Math.max(1, chartWrapHeight - Math.round(X_AXIS_HEIGHT_PX * s));
 			Object.assign(state.geometry, { plotWidth, plotHeight });
@@ -586,7 +594,7 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 			xAxisBox.style = `margin-bottom: ${Math.round(6 * s)}px;`;
 		};
 
-		appRowsBox.style = `spacing: ${Math.round(14 * s)}px;`;
+		appRowsBox.style = `spacing: ${Math.max(4, Math.round(14 * s))}px;`;
 
 		renderDynamic();
 	};

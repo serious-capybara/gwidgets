@@ -483,8 +483,7 @@ export class WidgetGallery {
 
 		const availableWidth = Math.max(280, monitor.width - DRAWER_MARGIN * 2);
 		const drawerWidth = Math.min(980, availableWidth);
-		const smallPreviewSize = Math.min(170, Math.max(90, Math.floor(monitor.height * 0.4 * 0.36)));
-		const previewHeight = Math.min(CARD_WIDTH, Math.ceil(smallPreviewSize * 460 / 220 + 16));
+		const previewHeight = Math.min(240, Math.max(175, Math.round(monitor.height * 0.21)));
 		const drawerHeight = Math.min(monitor.height - DRAWER_MARGIN * 2,
 			Math.max(Math.round(monitor.height * 0.72), previewHeight + 280));
 		this._overlay.set_position(monitor.x + Math.round((monitor.width - drawerWidth) / 2),

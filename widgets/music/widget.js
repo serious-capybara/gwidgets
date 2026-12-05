@@ -1,4 +1,5 @@
 import {watchSettings} from '../../utils/widget.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {createCard} from './card.js';
 import {Controller} from './controller.js';
 import {sessionBus, resetSessionBus} from './transport.js';
@@ -10,8 +11,8 @@ export {SystemMediaControls};
 export const type = 'music';
 export const label = 'Media Player';
 export const stylesheet = 'widgets/music/stylesheet.css';
-export const defaultSize = 'medium';
-export const supportedSizes = ['small', 'medium', 'large'];
+export const defaultSize = '20:9';
+export const supportedSizes = SUPPORTED_RATIOS;
 
 export let systemMediaControls = null;
 
