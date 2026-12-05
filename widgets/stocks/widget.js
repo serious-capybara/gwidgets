@@ -5,7 +5,7 @@ import Pango from 'gi://Pango';
 import Soup from 'gi://Soup?version=3.0';
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 
 import {
@@ -201,20 +201,21 @@ function createSparkline(width, height, color) {
 };
 
 function layoutForDimensions(width, height, symbolCount) {
-	const tiny = width < 145 || height < 130;
-	const pad = tiny ? 14 : width < 190 ? 22 : 32;
+	const tiny = width < 115 || height < 125;
+	const pad = tiny ? 14 : width < 190 ? 20 : 28;
 	const contentWidth = Math.max(56, width - pad);
 	const contentHeight = Math.max(54, height - pad);
-	const headerHeight = clamp(Math.round(contentHeight * 0.14), 12, 40);
-	const statusHeight = tiny ? 0 : clamp(Math.round(contentHeight * 0.09), 10, 22);
-	const availableRowsHeight = Math.max(22, contentHeight - headerHeight - statusHeight - (tiny ? 4 : 10));
-	const targetRowHeight = width < 180 ? 22 : height >= 420 ? 52 : width < 250 ? 32 : 36;
+	const typo = widgetTypography(width, height);
+	const headerHeight = clamp(Math.round(typo.title * 1.25), 24, 52);
+	const statusHeight = tiny ? 0 : clamp(Math.round(typo.caption * 1.25), 14, 28);
+	const availableRowsHeight = Math.max(24, contentHeight - headerHeight - statusHeight - (tiny ? 4 : 8));
+	const targetRowHeight = clamp(Math.round(42 * typo.scale), 38, 66);
 	const visibleRows = clamp(Math.floor(availableRowsHeight / targetRowHeight), 1, symbolCount);
-	const rowHeight = Math.max(18, Math.floor(availableRowsHeight / visibleRows));
+	const rowHeight = Math.max(26, Math.floor(availableRowsHeight / visibleRows));
 	const showSparkline = contentWidth >= 145;
 	const compact = contentWidth < 220;
 	const sparkWidth = showSparkline ? clamp(Math.round(contentWidth * (compact ? 0.22 : 0.27)), 28, 150) : 0;
-	const sparkHeight = clamp(Math.round(rowHeight * 0.45), 10, 34);
+	const sparkHeight = clamp(Math.round(rowHeight * 0.45), 12, 34);
 
 	return {
 		visibleRows,
@@ -223,12 +224,12 @@ function layoutForDimensions(width, height, symbolCount) {
 		showStatus: !tiny,
 		sparkWidth,
 		sparkHeight,
-		titleFont: clamp(Math.round(headerHeight * 0.64), 8, 26),
-		statusFont: clamp(Math.round(Math.max(8, statusHeight * 0.72)), 8, 16),
-		symbolFont: clamp(Math.round(rowHeight * 0.30), 8, 22),
-		nameFont: clamp(Math.round(rowHeight * 0.23), 7, 15),
-		valueFont: clamp(Math.round(rowHeight * 0.30), 8, 23),
-		changeFont: clamp(Math.round(rowHeight * 0.22), 7, 15),
+		titleFont: typo.title,
+		statusFont: typo.caption,
+		symbolFont: typo.subheading,
+		nameFont: typo.caption,
+		valueFont: typo.body,
+		changeFont: typo.caption,
 	};
 };
 

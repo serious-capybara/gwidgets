@@ -6,7 +6,7 @@ import Pango from 'gi://Pango';
 import Soup from 'gi://Soup?version=3.0';
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 import {getDataDir, loadJsonFromFileAsync, saveJsonToFile} from '../../utils/storage.js';
@@ -124,48 +124,62 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 	const pad = Math.min(refW, refH) < 140 ? 14 : WIDGET_PADDING * 2;
 	const contentW = Math.max(48, refW - pad - 2);
 	const contentH = Math.max(48, refH - pad - 2);
-	const isTiny = refW < 150 || refH < 135;
-	const isMini = isTiny || refW < 245;
-	const isLarge = refW >= 360 && refH >= 320;
+	const isTiny = refW < 115 || refH < 125;
+	const isMini = isTiny || refW < 200;
+	const isLarge = refW >= 340 && refH >= 285;
 	const isWide = refW / Math.max(1, refH) >= 1.85;
 
 	const minSide = Math.min(refW, refH);
+	const typo = widgetTypography(refW, refH);
 	const ghClamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 	const layout = isTiny
 		? {
-			avatar: ghClamp(Math.round(minSide * 0.17), 14, 22),
-			username: ghClamp(Math.round(minSide * 0.095), 8, 11),
-			badge: ghClamp(Math.round(minSide * 0.085), 8, 10),
-			label: ghClamp(Math.round(minSide * 0.085), 8, 10),
-			entryWidth: ghClamp(Math.round(contentW * 0.62), 48, 86),
+			avatar: ghClamp(Math.round(minSide * 0.17), 16, 22),
+			username: Math.min(typo.title, 18),
+			badge: typo.caption,
+			label: typo.caption,
+			entryWidth: ghClamp(Math.round(contentW * 0.62), 56, 90),
 			footer: 0, month: 0, spacing: 3, gap: 1, daysW: 0,
-			footerFont: 0, statFont: 0, dayRows: {}, maxWeeks: 14,
+			footerFont: 0, statFont: typo.body, statValueFont: typo.subheading, dayRows: {}, maxWeeks: 14,
 		}
 		: isMini
 			? {
-				avatar: 24, username: 12, badge: 11, label: 11, entryWidth: 112,
-				footer: 0, month: 0, spacing: 5, gap: 2, daysW: 22,
-				footerFont: 0, statFont: 0, dayRows: translateDayRows(DAY_LABEL_ROWS_MINI), maxWeeks: 16,
+				avatar: ghClamp(Math.round(24 * typo.scale), 22, 32),
+				username: typo.title,
+				badge: typo.caption,
+				label: typo.caption,
+				entryWidth: ghClamp(Math.round(contentW * 0.6), 96, 150),
+				footer: 0, month: 0, spacing: 5, gap: 2, daysW: 24,
+				footerFont: typo.caption, statFont: typo.body, statValueFont: typo.subheading,
+				dayRows: translateDayRows(DAY_LABEL_ROWS_MINI), maxWeeks: 16,
 			}
 			: isLarge
 				? {
-					avatar: ghClamp(Math.round(minSide * 0.075), 32, 48),
-					username: ghClamp(Math.round(minSide * 0.036), 16, 24),
-					badge: ghClamp(Math.round(minSide * 0.03), 13, 19),
-					label: ghClamp(Math.round(minSide * 0.026), 12, 16),
+					avatar: ghClamp(Math.round(30 * typo.scale), 30, 48),
+					username: typo.title,
+					badge: typo.caption,
+					label: typo.caption,
 					entryWidth: ghClamp(Math.round(minSide * 0.42), 160, 260),
-					footer: ghClamp(Math.round(minSide * 0.03), 14, 20),
-					month: ghClamp(Math.round(minSide * 0.028), 13, 18),
+					footer: ghClamp(Math.round(typo.caption * 1.15), 14, 22),
+					month: typo.caption,
 					spacing: 8, gap: 3,
-					daysW: ghClamp(Math.round(minSide * 0.065), 28, 40),
-					footerFont: ghClamp(Math.round(minSide * 0.028), 13, 18),
-					statFont: ghClamp(Math.round(minSide * 0.034), 14, 20),
+					daysW: ghClamp(Math.round(minSide * 0.07), 28, 44),
+					footerFont: typo.caption,
+					statFont: typo.body,
+					statValueFont: typo.subheading,
 					dayRows: translateDayRows(DAY_LABEL_ROWS), maxWeeks: 30,
 				}
 				: {
-					avatar: 28, username: 14, badge: 12, label: 11, entryWidth: 150,
-					footer: 12, month: 12, spacing: 7, gap: 2, daysW: 28,
-					footerFont: 11, statFont: 0, dayRows: translateDayRows(DAY_LABEL_ROWS), maxWeeks: isWide ? 40 : 24,
+					avatar: ghClamp(Math.round(26 * typo.scale), 24, 34),
+					username: typo.title,
+					badge: typo.caption,
+					label: typo.caption,
+					entryWidth: ghClamp(Math.round(contentW * 0.55), 120, 180),
+					footer: typo.caption,
+					month: typo.caption,
+					spacing: 6, gap: 2, daysW: 28,
+					footerFont: typo.caption, statFont: typo.body, statValueFont: typo.subheading,
+					dayRows: translateDayRows(DAY_LABEL_ROWS), maxWeeks: isWide ? 40 : 24,
 				};
 
 	const avatarSize = layout.avatar;
@@ -252,6 +266,7 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 		style: `font-size: ${layout.username}px; color: ${textColor};`,
 		reactive: true,
 	});
+	usernameLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 
 	const usernameEntry = new St.Entry({
 		can_focus: true,
@@ -577,8 +592,8 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 			{ icon: 'starred-symbolic', label: _('Longest streak'), value: `${longestStreak}d` },
 		];
 
-		const statFont = layout.statFont || 15;
-		const statValueFont = Math.max(12, statFont - 1);
+		const statFont = layout.statFont || 18;
+		const statValueFont = layout.statValueFont || 20;
 		const statIconSize = Math.max(13, Math.round(statFont * 0.9));
 		for (const stat of statsData) {
 			const row = new St.BoxLayout({

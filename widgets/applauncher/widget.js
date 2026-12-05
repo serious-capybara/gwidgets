@@ -1,6 +1,6 @@
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
@@ -234,7 +234,7 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 		grid.destroy_all_children();
 
 		if (apps.length === 0) {
-			const emptyFont = Math.max(8, Math.min(20, Math.round(Math.min(width, height) * 0.065)));
+			const emptyFont = widgetTypography(width, height).body;
 			const emptyLabel = new St.Label({
 				text: _('No apps configured'),
 				x_align: Clutter.ActorAlign.CENTER,

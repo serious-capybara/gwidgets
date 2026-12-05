@@ -9,6 +9,7 @@ import {warn} from '../../logger.js';
 import {clipRounded} from '../../utils/roundedClip.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {boundedPosition, formatUs} from './helpers.js';
+import {widgetTypography} from '../../utils/widgetSize.js';
 
 function mediaColors(theme) {
 	return {
@@ -112,12 +113,13 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	const colors = mediaColors(theme);
 	const width = Math.max(64, widgetWidth);
 	const height = Math.max(64, widgetHeight);
-	const tiny = width < 145 || height < 130;
+	const tiny = width < 115 || height < 125;
 	const compact = !tiny && height <= 155;
 	const vertical = !tiny && !compact && (height > width * 1.12 || Math.abs(width - height) < Math.min(width, height) * 0.22);
 	const roomy = Math.min(width, height) >= 300;
-	const pad = tiny ? 7 : compact ? 10 : roomy ? 20 : 14;
-	const gap = tiny ? 4 : compact ? 8 : roomy ? 18 : 12;
+	const typo = widgetTypography(width, height);
+	const pad = tiny ? 7 : compact ? 10 : Math.round(11 * typo.scale);
+	const gap = tiny ? 4 : compact ? 8 : Math.round(9 * typo.scale);
 	const availableWidth = Math.max(40, width - pad * 2);
 	const availableHeight = Math.max(40, height - pad * 2);
 	const cover = tiny
@@ -125,34 +127,20 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		: compact
 			? Math.max(44, Math.min(82, availableHeight))
 			: vertical
-				? Math.max(56, Math.min(roomy ? 200 : 108, availableWidth, availableHeight * (roomy ? 0.50 : 0.40)))
+				? Math.max(48, Math.min(roomy ? 200 : 96, availableWidth, availableHeight * (roomy ? 0.50 : 0.36)))
 				: Math.max(76, Math.min(180, availableHeight));
 	const coverWidth = vertical ? availableWidth : cover;
 	const contentWidth = vertical || cover === 0 ? availableWidth : Math.max(48, availableWidth - cover - gap);
 	const contentHeight = vertical && cover > 0 ? Math.max(38, availableHeight - cover - gap) : availableHeight;
 	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 	const minSide = Math.min(width, height);
-	const titleFont = tiny
-		? clamp(Math.round(minSide * 0.105), 8, 13)
-		: compact
-			? clamp(Math.round(height * 0.11), 12, 16)
-			: clamp(Math.round(minSide * 0.062), 15, 28);
-	const artistFont = tiny
-		? clamp(Math.round(titleFont * 0.8), 7, 10)
-		: clamp(Math.round(titleFont * 0.72), 11, 19);
-	const timeFont = clamp(Math.round(minSide * 0.036), 9, 14);
-	const barHeight = clamp(Math.round(minSide * 0.015), 4, 8);
-	const thumbSize = clamp(Math.round(barHeight * 2.1), 9, 16);
-	const controlSize = tiny
-		? clamp(Math.round(minSide * 0.19), 15, 22)
-		: compact
-			? clamp(Math.round(height * 0.2), 22, 30)
-			: clamp(Math.round(minSide * 0.115), 26, 48);
-	const playSize = tiny
-		? clamp(Math.round(minSide * 0.23), 18, 26)
-		: compact
-			? clamp(Math.round(height * 0.24), 26, 36)
-			: clamp(Math.round(minSide * 0.145), 32, 58);
+	const titleFont = typo.title;
+	const artistFont = typo.subheading;
+	const timeFont = typo.caption;
+	const barHeight = clamp(Math.round(minSide * 0.022), 4, 8);
+	const thumbSize = clamp(Math.round(barHeight * 2.1), 10, 16);
+	const controlSize = clamp(Math.round(28 * typo.scale), 22, 48);
+	const playSize = clamp(Math.round(34 * typo.scale), 26, 58);
 	const showSecondaryControls = width >= 175 && !tiny;
 	const showTimeline = !tiny && !compact && contentHeight >= 100 && contentWidth >= 145;
 	const card = {};
@@ -412,9 +400,9 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		card.times.hide();
 	};
 
-	const lyricFont = tiny ? 8 : compact ? 10 : clamp(Math.round(minSide * 0.042), 12, 20);
-	const backSize = tiny ? 18 : compact ? 24 : clamp(Math.round(minSide * 0.085), 26, 38);
-	const footerFont = tiny ? 7 : compact ? 9 : clamp(Math.round(minSide * 0.026), 10, 14);
+	const lyricFont = typo.body;
+	const backSize = clamp(Math.round(26 * typo.scale), 22, 40);
+	const footerFont = typo.caption;
 	const lyricsGap = compact ? 4 : 6;
 	const footerHeight = footerFont + 6;
 	const lyricLineHeight = Math.round(lyricFont * 1.35);

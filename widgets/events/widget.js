@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -229,21 +229,22 @@ function formatEventTime(event) {
 
 function layoutFor(width, height) {
 	const minSide = Math.min(width, height);
-	const tiny = minSide < 130;
-	const compactHeader = width < 195 || height < 145;
-	const headerFont = Math.max(10, Math.min(30, Math.round(minSide * 0.095)));
-	const horizonFont = Math.max(8, Math.min(16, Math.round(minSide * 0.048)));
-	const dayFont = Math.max(8, Math.min(17, Math.round(minSide * 0.052)));
-	const eventSize = Math.max(8, Math.min(20, Math.round(minSide * 0.062)));
-	const metaSize = Math.max(7, Math.min(15, Math.round(eventSize * 0.78)));
-	const compactFont = Math.max(8, Math.min(18, Math.round(minSide * 0.075)));
-	const messagePrimaryFont = Math.max(8, Math.min(20, Math.round(minSide * 0.078)));
-	const messageSecondaryFont = Math.max(7, Math.min(15, Math.round(minSide * 0.055)));
-	const messageIconSize = Math.max(14, Math.min(48, Math.round(minSide * 0.16)));
-	const rowPadding = Math.max(2, Math.min(12, Math.round(height * 0.022)));
+	const typo = widgetTypography(width, height);
+	const tiny = minSide < 115;
+	const compactHeader = width < 185 || height < 140;
+	const headerFont = typo.title;
+	const horizonFont = typo.caption;
+	const dayFont = typo.subheading;
+	const eventSize = typo.body;
+	const metaSize = typo.caption;
+	const compactFont = typo.body;
+	const messagePrimaryFont = typo.subheading;
+	const messageSecondaryFont = typo.body;
+	const messageIconSize = Math.max(20, Math.min(48, Math.round(typo.title * 1.15)));
+	const rowPadding = Math.max(3, Math.min(10, Math.round(height * 0.02)));
 	const rowHeight = eventSize + (tiny ? 4 : metaSize + 6) + rowPadding * 2;
-	const headerReserve = compactHeader ? headerFont + 16 : headerFont + dayFont + 24;
-	const maxEvents = Math.max(1, Math.floor((height - headerReserve) / Math.max(18, rowHeight)));
+	const headerReserve = headerFont + (compactHeader ? 16 : dayFont + 22);
+	const maxEvents = Math.max(1, Math.floor((height - headerReserve) / Math.max(24, rowHeight)));
 	return {
 		tiny,
 		maxEvents,
@@ -268,7 +269,7 @@ export function style(theme) {
 export function render({body, widget, theme, sizeForWidget, compact = false, isPreview = false}) {
 	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [288, 216];
 	const layout = layoutFor(widgetWidth, widgetHeight);
-	const isMini = compact || widgetWidth < 165 || widgetHeight < 130;
+	const isMini = compact || widgetWidth < 115 || widgetHeight < 125;
 	const textColor = theme?.text ?? '#ffffff';
 	const mutedColor = theme?.muted ?? 'rgba(255,255,255,0.62)';
 	const state = {

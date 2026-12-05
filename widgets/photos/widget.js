@@ -5,7 +5,7 @@ import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js'
 import {VERTICAL} from '../../compatibility.js';
 import {ease} from '../../utils/animation.js';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {cleanupPhotoStore, filePath, safeImageUri} from './photoStore.js';
 import {SlideshowController} from './slideshow.js';
 
@@ -68,9 +68,10 @@ const PhotoFrame = GObject.registerClass(
 		};
 
 		_createEmptyState(minSide = 216) {
-			const compact = minSide < 145;
-			const titleSize = Math.max(8, Math.min(18, Math.round(minSide * 0.065)));
-			const subtitleSize = Math.max(8, Math.min(14, Math.round(minSide * 0.05)));
+			const compact = minSide < 120;
+			const typo = widgetTypography(minSide, minSide);
+			const titleSize = compact ? typo.subheading : typo.title;
+			const subtitleSize = typo.body;
 			const box = new St.BoxLayout({
 				...VERTICAL,
 				style_class: 'widget-photo-empty',

@@ -3,7 +3,7 @@ import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, boxOrientation} from '../../compatibility.js';
 import * as EventsWidget from '../events/widget.js';
 
@@ -114,16 +114,15 @@ function layoutForDimensions(width, height, weekCount, showMonth = true) {
 	const tall = aspect < 0.78;
 	const rowCount = weekCount + 1;
 	const gap = clamp(Math.round(Math.min(contentWidth / 95, contentHeight / 85)), 1, large ? 5 : 3);
-	const monthFont = clamp(Math.round(Math.min(
-		contentWidth / (compact ? 9.5 : 8.5),
-		contentHeight / (tall ? 15 : aspect > 1.45 ? 9.5 : 11))), 9, large ? 32 : 24);
-	const monthHeight = showMonth ? Math.round(monthFont * 1.28) : 0;
+	const typo = widgetTypography(width, height);
+	const monthFont = clamp(typo.title, 18, Math.min(typo.title, Math.max(18, Math.round(contentHeight / 6.2))));
+	const monthHeight = showMonth ? Math.round(monthFont * 1.24) : 0;
 	const gridHeight = Math.max(rowCount * 11, contentHeight - monthHeight - gap);
 	const cellWidth = clamp(Math.floor((contentWidth - gap * 6) / 7), 12, 68);
 	const cellHeight = clamp(Math.floor((gridHeight - gap * (rowCount - 1)) / rowCount), 11, tall ? 62 : 56);
 	const glyphSize = Math.min(cellWidth, cellHeight);
-	const dayFont = clamp(Math.floor(glyphSize * (compact ? 0.58 : 0.61)), 8, large ? 22 : 17);
-	const weekdayFont = clamp(dayFont - 1, 7, large ? 18 : 15);
+	const dayFont = clamp(Math.min(typo.body, Math.floor(glyphSize * (compact ? 0.62 : 0.65))), 10, large ? 28 : 22);
+	const weekdayFont = clamp(Math.min(typo.caption, dayFont - 1), 9, large ? 22 : 18);
 	const highlightSize = clamp(Math.round(glyphSize * 0.94), 10, large ? 42 : 34);
 
 	return {cellWidth, cellHeight, dayFont, weekdayFont, monthFont, gap, highlightSize};
@@ -245,13 +244,14 @@ function renderCalendar({body, createLabel, theme, sizeForWidget, widget, isPrev
 			y_expand: mediumSplit,
 			style_class: 'widget-calendar-date-column',
 		});
+		const featureTypo = widgetTypography(widgetWidth, widgetHeight);
 		const weekday = createLabel(now.toLocaleDateString(undefined, {weekday: 'long'}),
 			'widget-calendar-feature-weekday',
-			`color: ${theme.muted}; font-size: ${clamp(Math.round(widgetHeight * 0.042), 11, 22)}px;`);
+			`color: ${theme.muted}; font-size: ${featureTypo.subheading}px;`);
 		weekday.x_expand = false;
 		dateColumn.add_child(weekday);
 		const date = createLabel(String(today), 'widget-calendar-feature-date',
-			`color: ${theme.text}; font-size: ${clamp(Math.round(widgetHeight * 0.27), 44, 128)}px;`);
+			`color: ${theme.text}; font-size: ${clamp(Math.round(widgetHeight * 0.28), 48, 128)}px;`);
 		date.x_expand = false;
 		dateColumn.add_child(date);
 		if (mediumSplit) {

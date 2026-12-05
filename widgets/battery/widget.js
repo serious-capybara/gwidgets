@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, boxOrientation} from '../../compatibility.js';
 
 import { warn } from '../../logger.js';
@@ -463,13 +463,14 @@ function batteryGridMetrics(width, height) {
 		rows = 2;
 	};
 
+	const typo = widgetTypography(width, height);
 	const gap = cols === 1 && rows === 2 ? 4 : 6;
 	const cellW = (availW - gap * (cols - 1)) / cols;
 	const cellH = (availH - gap * (rows - 1)) / rows;
-	const percentRoom = Math.max(12, Math.round(cellH * 0.24));
-	const gaugeSize = clamp(Math.floor(Math.min(cellW * 0.82, cellH - percentRoom)), 22, 210);
-	const iconSize = Math.max(10, Math.round(gaugeSize * 0.36));
-	const percentFont = clamp(Math.round(gaugeSize * 0.21), 8, 28);
+	const percentFont = Math.min(typo.body, Math.max(14, Math.round(cellH * 0.28)));
+	const percentRoom = Math.max(percentFont + 4, Math.round(cellH * 0.24));
+	const gaugeSize = clamp(Math.floor(Math.min(cellW * 0.82, cellH - percentRoom)), 24, 210);
+	const iconSize = Math.max(12, Math.round(gaugeSize * 0.36));
 
 	return {
 		cols,

@@ -1,7 +1,7 @@
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {ease} from '../../utils/animation.js';
 import {VERTICAL, boxOrientation} from '../../compatibility.js';
 
@@ -154,7 +154,7 @@ function numericTemperature(text) {
 };
 
 function weatherLayout(width, height) {
-	const tiny = width < 140 || height < 135;
+	const tiny = width < 115 || height < 125;
 	const padEstimate = tiny ? 14 : width < 185 || height < 185 ? 20 : 30;
 	const contentWidth = Math.max(56, width - padEstimate);
 	const contentHeight = Math.max(60, height - padEstimate);
@@ -164,9 +164,10 @@ function weatherLayout(width, height) {
 	const tall = aspect < 0.78;
 	const large = contentWidth >= 320 && contentHeight >= 300;
 	const shortSide = Math.min(contentWidth, contentHeight);
+	const typo = widgetTypography(width, height);
 	const tempFont = clamp(Math.round(Math.min(
 		contentWidth * (wide ? 0.22 : 0.34),
-		contentHeight * (tall ? 0.24 : wide ? 0.34 : 0.31))), tiny ? 16 : 28, large ? 136 : 88);
+		contentHeight * (tall ? 0.25 : wide ? 0.34 : 0.31))), tiny ? 24 : 36, large ? 128 : 88);
 
 	return {
 		tiny,
@@ -175,11 +176,12 @@ function weatherLayout(width, height) {
 		large,
 		shortSide,
 		tempFont,
-		tempHeight: Math.round(tempFont * 1.22),
-		locationFont: clamp(Math.round(shortSide / 12.5), tiny ? 8 : 11, large ? 24 : 18),
-		summaryFont: clamp(Math.round(shortSide / 13), tiny ? 8 : 11, large ? 22 : 18),
-		feelsFont: clamp(Math.round(shortSide / 15.5), tiny ? 7 : 10, large ? 18 : 15),
-		iconSize: clamp(Math.round(shortSide / (wide ? 6.2 : 6.8)), tiny ? 12 : 20, large ? 56 : 38),
+		tempHeight: Math.round(tempFont * 1.18),
+		locationFont: typo.subheading,
+		summaryFont: typo.subheading,
+		feelsFont: typo.body,
+		captionFont: typo.caption,
+		iconSize: clamp(Math.round(typo.title * (wide ? 1.0 : 1.15)), 20, large ? 56 : 42),
 		sectionGap: clamp(Math.round(shortSide / 65), 2, large ? 7 : 4),
 	};
 };
@@ -438,16 +440,16 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 		const hint = createLabel(
 			renderedWeather.hint,
 			'widget-weather-hint',
-			`color: ${theme.muted}; font-size: ${clamp(Math.round(layout.shortSide / 17), 9, layout.large ? 16 : 13)}px;`);
+			`color: ${theme.muted}; font-size: ${layout.captionFont}px;`);
 		hint.set_width(Math.max(60, widgetWidth - 40));
 		hint.clutter_text.line_wrap = true;
 		body.add_child(hint);
 	};
 	if (showForecast) {
 		const days = sideBySide ? 3 : widgetWidth >= 280 ? 5 : 3;
-		const forecastDayFont = clamp(Math.round(layout.shortSide / (sideBySide ? 17 : 20)), 11, layout.large ? 18 : 14);
-		const forecastTempFont = clamp(Math.round(layout.shortSide / (sideBySide ? 13 : 16)), 13, layout.large ? 22 : 18);
-		const forecastIconSize = clamp(Math.round(layout.shortSide / (sideBySide ? 8.5 : 10)), 18, layout.large ? 40 : 30);
+		const forecastDayFont = layout.captionFont;
+		const forecastTempFont = layout.feelsFont;
+		const forecastIconSize = clamp(Math.round(layout.iconSize * 0.8), 18, layout.large ? 40 : 32);
 		const forecastRow = new St.BoxLayout({
 			style_class: sideBySide ? 'widget-weather-forecast widget-weather-forecast-panel' : 'widget-weather-forecast',
 			style: sideBySide
@@ -494,6 +496,6 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 		body.add_child(createLabel(
 			'Weather data by Open-Meteo.com',
 			'widget-weather-attribution',
-			`color: ${theme.muted}; font-size: ${clamp(Math.round(layout.shortSide / 24), 8, layout.large ? 14 : 11)}px;`));
+			`color: ${theme.muted}; font-size: ${Math.max(11, layout.captionFont - 2)}px;`));
 	};
 };

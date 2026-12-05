@@ -3,7 +3,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {HORIZONTAL} from '../compatibility.js';
 import {raiseActor} from './surface.js';
-import {MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, normalizeZoom} from '../utils/widgetSize.js';
+import {DEFAULT_ZOOM, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, normalizeZoom} from '../utils/widgetSize.js';
 
 const BAR_WIDTH = 260;
 const BAR_HEIGHT = 42;
@@ -20,7 +20,7 @@ export class DesktopZoomControl {
 		this._onPreview = onPreview;
 		this._onCommit = onCommit;
 		this._widget = null;
-		this._currentZoom = 50;
+		this._currentZoom = DEFAULT_ZOOM;
 		this._sliderOwner = {};
 		this._dragging = false;
 
@@ -49,7 +49,7 @@ export class DesktopZoomControl {
 			accessible_name: 'Decrease widget zoom',
 			child: new St.Icon({icon_name: 'list-remove-symbolic', icon_size: 14}),
 		});
-		this._minusButton.connectObject('clicked', () => this._stepZoom(-ZOOM_STEP), this._minusButton);
+		this._bindStepButton(this._minusButton, -ZOOM_STEP);
 		this._actor.add_child(this._minusButton);
 
 		this._trackHit = new St.Widget({
@@ -96,12 +96,12 @@ export class DesktopZoomControl {
 			accessible_name: 'Increase widget zoom',
 			child: new St.Icon({icon_name: 'list-add-symbolic', icon_size: 14}),
 		});
-		this._plusButton.connectObject('clicked', () => this._stepZoom(ZOOM_STEP), this._plusButton);
+		this._bindStepButton(this._plusButton, ZOOM_STEP);
 		this._actor.add_child(this._plusButton);
 
 		this._valueLabel = new St.Label({
 			style_class: 'widget-zoom-value',
-			text: '50%',
+			text: `${DEFAULT_ZOOM}%`,
 			x_expand: true,
 			x_align: Clutter.ActorAlign.END,
 			y_align: Clutter.ActorAlign.CENTER,
@@ -188,6 +188,26 @@ export class DesktopZoomControl {
 		this._valueLabel.text = `${this._currentZoom}%`;
 		this._minusButton.opacity = this._currentZoom <= MIN_ZOOM ? 115 : 255;
 		this._plusButton.opacity = this._currentZoom >= MAX_ZOOM ? 115 : 255;
+	};
+
+	_bindStepButton(button, delta) {
+		button.connectObject(
+			'captured-event', (_actor, event) => {
+				if (event.type() !== Clutter.EventType.BUTTON_PRESS || event.get_button() !== 1) {
+					return Clutter.EVENT_PROPAGATE;
+				};
+				this._stepZoom(delta);
+				return Clutter.EVENT_STOP;
+			},
+			'key-press-event', (_actor, event) => {
+				const symbol = event.get_key_symbol();
+				if ([Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_space].includes(symbol)) {
+					this._stepZoom(delta);
+					return Clutter.EVENT_STOP;
+				};
+				return Clutter.EVENT_PROPAGATE;
+			},
+			button);
 	};
 
 	_stepZoom(delta) {

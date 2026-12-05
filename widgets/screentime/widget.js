@@ -1,6 +1,6 @@
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL, boxOrientation} from '../../compatibility.js';
 import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
@@ -473,12 +473,13 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 		appRowsBox.destroy_all_children();
 
 		const s = state.geometry.scale || 1;
+		const typo = state.geometry.typo ?? widgetTypography(widgetWidth, widgetHeight);
 		const px = (v) => Math.max(1, Math.round(v * s));
-		const iconSize = Math.max(12, Math.min(36, px(APP_ICON_SIZE_PX)));
-		const durationFont = Math.max(8, Math.min(22, px(APP_TIME_FONT_SIZE_PX)));
-		const emptyFont = Math.max(8, Math.min(22, px(16)));
-		const rowH = Math.max(iconSize, Math.round(durationFont * 1.5));
-		const rowSpacing = Math.max(3, Math.min(20, px(14)));
+		const iconSize = Math.max(16, Math.min(38, Math.round(22 * typo.scale)));
+		const durationFont = typo.body;
+		const emptyFont = typo.body;
+		const rowH = Math.max(iconSize, Math.round(durationFont * 1.45));
+		const rowSpacing = Math.max(4, Math.min(20, Math.round(10 * typo.scale)));
 		const measured = rightPanel.get_height();
 		const fitted = Math.max(0, (measured > 0 ? measured : state.geometry.listHeight || 0) - px(32) - 2);
 		const maxByHeight = fitted > 0
@@ -545,7 +546,9 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 			currentWidth / (config.vertical ? 260 : REF_WIDTH),
 			currentHeight / (config.vertical ? 260 : REF_HEIGHT))));
 		if (!isFinite(s) || s <= 0) return;
+		const typo = widgetTypography(currentWidth, currentHeight);
 		state.geometry.scale = s;
+		state.geometry.typo = typo;
 
 		const totalWidth = currentWidth;
 		const totalHeight = currentHeight;
@@ -572,9 +575,9 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 			+ `padding: ${padTop}px ${sidePadding}px;`;
 
 		headerBox.style = `margin-bottom: ${Math.max(4, Math.min(20, Math.round(12 * s)))}px; padding-right: ${Math.round(5 * s)}px;`;
-		const totalFont = Math.max(10, Math.min(46, Math.round(HEADER_FONT_SIZE_PX * s)));
-		const dateFont = Math.max(7, Math.min(20, Math.round(14 * s)));
-		const axisFont = Math.max(7, Math.min(15, Math.round(10 * s)));
+		const totalFont = Math.max(typo.title, Math.round(26 * typo.scale));
+		const dateFont = typo.subheading;
+		const axisFont = Math.max(11, Math.min(18, Math.round(12 * typo.scale)));
 		totalTimeLabel.style = `color: ${textColor}; font-size: ${totalFont}px;`;
 		dateLabel.style = `color: ${textColor}; font-size: ${dateFont}px;`;
 

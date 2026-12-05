@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL, setScrollViewChild} from '../../compatibility.js';
 import {setButtonStyle} from '../../utils/buttonStyle.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -37,96 +37,50 @@ function textOnAccentColor(hex) {
 
 function layoutMetrics(_sizeKey, width, height) {
 	const aspect = width / Math.max(1, height);
-	const bodyPad = Math.min(width, height) < 130 ? 12 : Math.min(width, height) < 185 ? 20 : 30;
+	const bodyPad = Math.min(width, height) < 130 ? 12 : Math.min(width, height) < 185 ? 16 : 26;
+	const typo = widgetTypography(width, height);
+	const px = v => Math.max(1, Math.round(v * typo.scale));
+
 	if (width >= 320 && aspect >= 1.55) {
-		const scale = Math.max(0.72, Math.min(1.65, width / 460, height / 220));
-		const px = v => Math.max(1, Math.round(v * scale));
 		return {
 			mode: 'medium',
 			bodyPadding: bodyPad,
-			leftColWidth: px(106),
-			titleFont: px(19),
-			countFont: px(34),
-			addBtnSize: px(36),
-			addIconSize: px(18),
-			rowRadius: px(12),
-			rowPadV: px(9),
-			rowPadH: px(12),
-			rowGap: px(8),
-			textFont: px(14),
+			leftColWidth: px(96),
+			titleFont: typo.title,
+			countFont: Math.round(typo.title * 1.4),
+			addBtnSize: px(34),
+			addIconSize: px(17),
+			rowRadius: px(11),
+			rowPadV: px(7),
+			rowPadH: px(11),
+			rowGap: px(7),
+			textFont: typo.body,
 			checkSize: px(18),
 			checkIconSize: px(12),
-			delSize: px(24),
+			delSize: px(22),
 			delIconSize: px(14),
 			confirmSize: px(26),
 		};
 	}
 
-	if (width < 165 || height < 165) {
-		const s = Math.max(0.48, Math.min(width, height) / 160);
-		return {
-			mode: 'small',
-			bodyPadding: bodyPad,
-			leftColWidth: 0,
-			titleFont: Math.max(9, Math.round(14 * s)),
-			countFont: Math.max(8, Math.round(11 * s)),
-			addBtnSize: Math.max(16, Math.round(26 * s)),
-			addIconSize: Math.max(10, Math.round(14 * s)),
-			rowRadius: Math.max(6, Math.round(10 * s)),
-			rowPadV: Math.max(3, Math.round(6 * s)),
-			rowPadH: Math.max(5, Math.round(9 * s)),
-			rowGap: Math.max(3, Math.round(6 * s)),
-			textFont: Math.max(8, Math.round(12 * s)),
-			checkSize: Math.max(11, Math.round(15 * s)),
-			checkIconSize: Math.max(7, Math.round(10 * s)),
-			delSize: Math.max(14, Math.round(20 * s)),
-			delIconSize: Math.max(9, Math.round(12 * s)),
-			confirmSize: Math.max(16, Math.round(22 * s)),
-		};
-	}
-
-	if (height >= 290 && width >= 260) {
-		const s = Math.max(1, Math.min(1.45, Math.min(width, height) / 360));
-		const px = v => Math.round(v * s);
-		return {
-			mode: 'large',
-			bodyPadding: bodyPad,
-			leftColWidth: 0,
-			titleFont: px(22),
-			countFont: px(13),
-			addBtnSize: px(36),
-			addIconSize: px(18),
-			rowRadius: px(14),
-			rowPadV: px(10),
-			rowPadH: px(14),
-			rowGap: px(8),
-			textFont: px(15),
-			checkSize: px(20),
-			checkIconSize: px(13),
-			delSize: px(26),
-			delIconSize: px(15),
-			confirmSize: px(28),
-		};
-	}
-
 	return {
-		mode: 'small',
+		mode: height >= 285 && width >= 250 ? 'large' : 'small',
 		bodyPadding: bodyPad,
 		leftColWidth: 0,
-		titleFont: 16,
-		countFont: 12,
-		addBtnSize: 30,
-		addIconSize: 16,
-		rowRadius: 11,
-		rowPadV: 8,
-		rowPadH: 11,
-		rowGap: 7,
-		textFont: 13,
-		checkSize: 16,
-		checkIconSize: 11,
-		delSize: 22,
-		delIconSize: 13,
-		confirmSize: 24,
+		titleFont: typo.title,
+		countFont: typo.subheading,
+		addBtnSize: px(28),
+		addIconSize: px(15),
+		rowRadius: px(10),
+		rowPadV: px(6),
+		rowPadH: px(10),
+		rowGap: px(6),
+		textFont: typo.body,
+		checkSize: px(17),
+		checkIconSize: px(11),
+		delSize: px(21),
+		delIconSize: px(13),
+		confirmSize: px(24),
 	};
 }
 

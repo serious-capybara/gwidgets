@@ -17,9 +17,9 @@ export const LEGACY_SIZE_TO_RATIO = {
 	tall: '3:4',
 };
 
-export const MIN_ZOOM = 30;
+export const MIN_ZOOM = 40;
 export const MAX_ZOOM = 100;
-export const DEFAULT_ZOOM = 50;
+export const DEFAULT_ZOOM = 45;
 export const ZOOM_STEP = 5;
 export const MIN_WIDGET_DIMENSION = 64;
 
@@ -42,11 +42,25 @@ export function normalizeZoom(value, fallback = DEFAULT_ZOOM) {
 
 export function vhFractionForZoom(zoom) {
 	const z = normalizeZoom(zoom);
-	return 0.10 + ((z - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM)) * 0.35;
+	return 0.15 + ((z - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM)) * 0.30;
 }
 
 export function vhPercentForZoom(zoom) {
 	return Math.round(vhFractionForZoom(zoom) * 1000) / 10;
+}
+
+export function widgetTypography(width, height) {
+	const w = Math.max(64, Number(width) || 162);
+	const h = Math.max(64, Number(height) || 162);
+	const refHeight = Math.min(h, w * 1.35);
+	const scale = Math.max(0.75, Math.min(1.65, Math.pow(Math.max(96, refHeight) / 162, 0.45)));
+	return {
+		scale,
+		title: Math.round(24 * scale),
+		subheading: Math.round(20 * scale),
+		body: Math.round(18 * scale),
+		caption: Math.round(14 * scale),
+	};
 }
 
 export function computeWidgetDimensions(ratio, zoom = DEFAULT_ZOOM, bounds = {}) {
