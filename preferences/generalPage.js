@@ -2,10 +2,12 @@ import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
-import {createShortcutRow, createSwitchRow, showToast} from './helpers.js';
+import {createShortcutRow, createSpinRow, createSwitchRow, showToast} from './helpers.js';
 
 const GALLERY_SHORTCUT_KEY = 'toggle-gallery';
 const LAUNCHER_ENABLED_KEY = 'edge-launcher-enabled';
+const WIDGET_GAP_KEY = 'layout-widget-gap';
+const EDGE_MARGIN_KEY = 'layout-edge-margin';
 const LAYOUT_KEY = 'layout-json';
 
 function createJsonFileFilter(_) {
@@ -78,6 +80,30 @@ export function createGeneralPage({settings, window, toastOverlay, _}) {
 		_('Display the widget gallery button in the GNOME top panel')
 	));
 	page.add(widgetsGroup);
+
+	const spacingGroup = new Adw.PreferencesGroup({
+		title: _('Spacing and Margins'),
+		description: _('Adjust spacing between placed widgets and margins from screen edges.'),
+	});
+	if (!settings.settings_schema || settings.settings_schema.has_key(WIDGET_GAP_KEY)) {
+		spacingGroup.add(createSpinRow(
+			settings,
+			WIDGET_GAP_KEY,
+			_('Gap between widgets (px)'),
+			_('Minimum space kept between placed widgets on the desktop'),
+			{lower: 0, upper: 80, step: 2, page: 10}
+		));
+	};
+	if (!settings.settings_schema || settings.settings_schema.has_key(EDGE_MARGIN_KEY)) {
+		spacingGroup.add(createSpinRow(
+			settings,
+			EDGE_MARGIN_KEY,
+			_('Screen edge margin (px)'),
+			_('Minimum gap kept between placed widgets and the edges of the screen'),
+			{lower: 0, upper: 120, step: 2, page: 10}
+		));
+	};
+	page.add(spacingGroup);
 
 	const layoutGroup = new Adw.PreferencesGroup({
 		title: _('Layout'),

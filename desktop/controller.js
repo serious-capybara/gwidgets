@@ -16,7 +16,8 @@ export class ExtensionController {
 		this._workspaceIntegration = new WorkspaceIntegration();
 		this._renderer = new DesktopRenderer(settings, this._layout, this._theme,
 			this._workspaceIntegration, id => this.removeWidget(id),
-			type => this._resources?.ensureStylesheet(type));
+			type => this._resources?.ensureStylesheet(type),
+			(id, zoom) => this.resizeWidget(id, zoom));
 		this._gallery = new DesktopGallery(settings, this._theme, this._renderer,
 			this._workspaceIntegration, this, () => this._resources?.ensureAllStylesheets());
 	};
@@ -38,6 +39,18 @@ export class ExtensionController {
 			this._renderer.rebuild();
 			this._gallery.invalidate();
 		}, this);
+		const onSpacingChanged = () => {
+			if (this._layout.isSaving)
+				return;
+			this._layout.resolve(null, false, true);
+			this._renderer.rebuild();
+		};
+		if (this._settings.settings_schema?.has_key('layout-widget-gap')) {
+			this._settings.connectObject('changed::layout-widget-gap', onSpacingChanged, this);
+		};
+		if (this._settings.settings_schema?.has_key('layout-edge-margin')) {
+			this._settings.connectObject('changed::layout-edge-margin', onSpacingChanged, this);
+		};
 	};
 
 	destroy() {
@@ -75,9 +88,20 @@ export class ExtensionController {
 	};
 
 	addWidget(type, size = null, dropPoint = null) {
-		if (this._layout.add(type, size, dropPoint)) {
+		const widget = this._layout.add(type, size, dropPoint);
+		if (widget) {
 			this._renderer.rebuild();
+			if (this._renderer.editMode) {
+				this._renderer.selectWidget(widget.id);
+			};
 			this._gallery.invalidate();
+		};
+	};
+
+	resizeWidget(id, zoom) {
+		const widget = this._layout.resizeWidget(id, zoom);
+		if (widget) {
+			this._renderer.recreateWidget(widget);
 		};
 	};
 

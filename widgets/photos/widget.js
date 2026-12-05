@@ -69,10 +69,14 @@ const PhotoFrame = GObject.registerClass(
 
 		_createEmptyState(minSide = 216) {
 			const compact = minSide < 145;
+			const titleSize = Math.max(8, Math.min(18, Math.round(minSide * 0.065)));
+			const subtitleSize = Math.max(8, Math.min(14, Math.round(minSide * 0.05)));
 			const box = new St.BoxLayout({
 				...VERTICAL,
 				style_class: 'widget-photo-empty',
-				style: compact ? 'padding: 6px; spacing: 3px;' : '',
+				style: `border-radius: ${this._radius}px; ${compact
+					? 'padding: 6px; spacing: 3px;'
+					: `padding: ${Math.max(10, Math.min(24, Math.round(minSide * 0.08)))}px; spacing: ${Math.max(4, Math.min(10, Math.round(minSide * 0.03)))}px;`}`,
 				x_align: Clutter.ActorAlign.CENTER,
 				y_align: Clutter.ActorAlign.CENTER,
 				visible: false,
@@ -81,19 +85,20 @@ const PhotoFrame = GObject.registerClass(
 			box.add_child(new St.Icon({
 				icon_name: 'folder-pictures-symbolic',
 				style_class: 'widget-photo-empty-icon',
-				icon_size: Math.max(18, Math.min(40, Math.round(minSide * 0.2))),
+				icon_size: Math.max(16, Math.min(56, Math.round(minSide * 0.2))),
 				x_align: Clutter.ActorAlign.CENTER,
 			}));
 			box.add_child(new St.Label({
 				text: _('No photos found'),
 				style_class: 'widget-photo-empty-title',
-				style: compact ? 'font-size: 11px;' : '',
+				style: `font-size: ${titleSize}px;`,
 				x_align: Clutter.ActorAlign.CENTER,
 			}));
 			if (!compact) {
 				box.add_child(new St.Label({
 					text: _('Add photos in Preferences'),
 					style_class: 'widget-photo-empty-subtitle',
+					style: `font-size: ${subtitleSize}px;`,
 					x_align: Clutter.ActorAlign.CENTER,
 				}));
 			};
@@ -165,7 +170,7 @@ const PhotoFrame = GObject.registerClass(
 );
 
 export function style(theme) {
-	return surfaceStyle(theme, {background: null, border: false});
+	return `${surfaceStyle(theme, {background: 'transparent', border: false, padding: '0px'})} border-width: 0px;`;
 }
 
 export function render({body, widget, theme, settings, sizeForWidget, isPreview = false}) {

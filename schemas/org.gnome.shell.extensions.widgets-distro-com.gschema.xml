@@ -16,6 +16,18 @@
 			<summary>Show top-panel launcher</summary>
 			<description>Show the widget gallery button in the GNOME top panel.</description>
 		</key>
+		<key name="layout-widget-gap" type="i">
+			<range min="0" max="80" />
+			<default>20</default>
+			<summary>Gap between widgets</summary>
+			<description>Minimum spacing kept between placed widgets on the desktop in pixels.</description>
+		</key>
+		<key name="layout-edge-margin" type="i">
+			<range min="0" max="120" />
+			<default>20</default>
+			<summary>Screen edge margin</summary>
+			<description>Minimum margin kept between placed widgets and the screen edges in pixels.</description>
+		</key>
 		<key name="digitalclock-hour-format" type="s">
 			<choices>
 				<choice value="12" />

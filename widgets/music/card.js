@@ -130,13 +130,29 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	const coverWidth = vertical ? availableWidth : cover;
 	const contentWidth = vertical || cover === 0 ? availableWidth : Math.max(48, availableWidth - cover - gap);
 	const contentHeight = vertical && cover > 0 ? Math.max(38, availableHeight - cover - gap) : availableHeight;
-	const titleFont = tiny ? 11 : compact ? 15 : roomy ? 22 : 17;
-	const artistFont = tiny ? 9 : compact ? 11 : roomy ? 15 : 13;
-	const timeFont = roomy ? 12 : 11;
-	const barHeight = roomy ? 6 : 5;
-	const thumbSize = roomy ? 13 : 11;
-	const controlSize = tiny ? 20 : compact ? 27 : roomy ? 36 : 30;
-	const playSize = tiny ? 24 : compact ? 32 : roomy ? 44 : 36;
+	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+	const minSide = Math.min(width, height);
+	const titleFont = tiny
+		? clamp(Math.round(minSide * 0.105), 8, 13)
+		: compact
+			? clamp(Math.round(height * 0.11), 12, 16)
+			: clamp(Math.round(minSide * 0.062), 15, 28);
+	const artistFont = tiny
+		? clamp(Math.round(titleFont * 0.8), 7, 10)
+		: clamp(Math.round(titleFont * 0.72), 11, 19);
+	const timeFont = clamp(Math.round(minSide * 0.036), 9, 14);
+	const barHeight = clamp(Math.round(minSide * 0.015), 4, 8);
+	const thumbSize = clamp(Math.round(barHeight * 2.1), 9, 16);
+	const controlSize = tiny
+		? clamp(Math.round(minSide * 0.19), 15, 22)
+		: compact
+			? clamp(Math.round(height * 0.2), 22, 30)
+			: clamp(Math.round(minSide * 0.115), 26, 48);
+	const playSize = tiny
+		? clamp(Math.round(minSide * 0.23), 18, 26)
+		: compact
+			? clamp(Math.round(height * 0.24), 26, 36)
+			: clamp(Math.round(minSide * 0.145), 32, 58);
 	const showSecondaryControls = width >= 175 && !tiny;
 	const showTimeline = !tiny && !compact && contentHeight >= 100 && contentWidth >= 145;
 	const card = {};
@@ -396,9 +412,9 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		card.times.hide();
 	};
 
-	const lyricFont = compact ? 10 : roomy ? 15 : 12;
-	const backSize = compact ? 26 : 28;
-	const footerFont = compact ? 9 : 10;
+	const lyricFont = tiny ? 8 : compact ? 10 : clamp(Math.round(minSide * 0.042), 12, 20);
+	const backSize = tiny ? 18 : compact ? 24 : clamp(Math.round(minSide * 0.085), 26, 38);
+	const footerFont = tiny ? 7 : compact ? 9 : clamp(Math.round(minSide * 0.026), 10, 14);
 	const lyricsGap = compact ? 4 : 6;
 	const footerHeight = footerFont + 6;
 	const lyricLineHeight = Math.round(lyricFont * 1.35);

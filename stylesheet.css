@@ -255,3 +255,56 @@ StWidget.widget.widget-blurred-surface {
 	padding: 10px 14px;
 	spacing: 8px;
 }
+
+.widget-zoom-popover {
+	background-color: rgba(28, 28, 32, 0.94);
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	border-radius: 14px;
+	padding: 6px 10px;
+	spacing: 8px;
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
+}
+
+.button.widget-zoom-button {
+	padding: 0;
+	min-width: 0;
+	min-height: 0;
+	width: 28px;
+	height: 28px;
+	border-radius: 999px;
+	background-color: rgba(255, 255, 255, 0.10);
+	color: #ffffff;
+	transition-duration: 120ms;
+}
+
+.button.widget-zoom-button:hover,
+.button.widget-zoom-button:focus {
+	background-color: rgba(255, 255, 255, 0.20);
+}
+
+.button.widget-zoom-button:active {
+	background-color: rgba(255, 255, 255, 0.28);
+}
+
+.widget-zoom-track-bg {
+	background-color: rgba(255, 255, 255, 0.22);
+	border-radius: 999px;
+}
+
+.widget-zoom-track-fill {
+	border-radius: 999px;
+}
+
+.widget-zoom-thumb {
+	background-color: #ffffff;
+	border-radius: 999px;
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.widget-zoom-value {
+	font-size: 12px;
+	font-weight: 700;
+	color: rgba(255, 255, 255, 0.92);
+	text-align: right;
+	min-width: 38px;
+}

@@ -1,6 +1,6 @@
 .widget.widget-photos,
 .widget-photos .widget.widget-body {
-	background-color: #000;
+	background-color: transparent;
 	border: 0;
 	padding: 0;
 }
@@ -11,7 +11,7 @@
 }
 
 .widget-photo {
-	background-color: #000;
+	background-color: transparent;
 	border-radius: 26px;
 }
 
@@ -23,6 +23,8 @@
 }
 
 .widget-photo-empty {
+	background-color: rgba(20, 20, 24, 0.9);
+	border-radius: 26px;
 	padding: 16px;
 	spacing: 6px;
 }

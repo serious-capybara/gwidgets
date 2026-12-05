@@ -114,7 +114,7 @@ function resolveDesktopAppInfo(appKey) {
 
 function screenTimeConfig(width, height) {
 	const aspect = width / Math.max(1, height);
-	const vertical = aspect < 1.1 && height >= 165;
+	const vertical = (aspect < 1.1 && height >= 165) || (width < 150 && aspect < 1.05);
 	const showChart = width >= 185 && height >= 155;
 	const maxApps = height < 140 ? 2 : height >= 360 ? 8 : vertical ? 4 : 5;
 	return {showChart, vertical, maxApps};
@@ -266,6 +266,7 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 	let yAxisBox = null;
 	let xAxisBox = null;
 	let yAxisLabels = null;
+	let xAxisLabels = null;
 	if (config.showChart) {
 		chartWrap = new St.Widget({ x_expand: true, y_expand: true });
 		leftPanel.add_child(chartWrap);
@@ -289,7 +290,7 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 		chartWrap.add_child(yAxisBox);
 
 		const xAxisAlignments = [Clutter.ActorAlign.START, Clutter.ActorAlign.CENTER, Clutter.ActorAlign.END];
-		const xAxisLabels = ['00:00', '12:00', '24:00'].map((text, index) => new St.Label({
+		xAxisLabels = ['00:00', '12:00', '24:00'].map((text, index) => new St.Label({
 			text,
 			style_class: 'widget-screentime-axis',
 			x_expand: true,
@@ -473,8 +474,11 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 
 		const s = state.geometry.scale || 1;
 		const px = (v) => Math.max(1, Math.round(v * s));
-		const rowH = Math.max(px(APP_ICON_SIZE_PX), Math.round(px(APP_TIME_FONT_SIZE_PX) * 1.5));
-		const rowSpacing = px(14);
+		const iconSize = Math.max(12, Math.min(36, px(APP_ICON_SIZE_PX)));
+		const durationFont = Math.max(8, Math.min(22, px(APP_TIME_FONT_SIZE_PX)));
+		const emptyFont = Math.max(8, Math.min(22, px(16)));
+		const rowH = Math.max(iconSize, Math.round(durationFont * 1.5));
+		const rowSpacing = Math.max(3, Math.min(20, px(14)));
 		const measured = rightPanel.get_height();
 		const fitted = Math.max(0, (measured > 0 ? measured : state.geometry.listHeight || 0) - px(32) - 2);
 		const maxByHeight = fitted > 0
@@ -488,7 +492,7 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 				text: _('No activity recorded'),
 				x_expand: true,
 				x_align: Clutter.ActorAlign.CENTER,
-				style: `color: ${textColor};`,
+				style: `color: ${textColor}; font-size: ${emptyFont}px;`,
 			}));
 			return;
 		};
@@ -503,12 +507,12 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 
 				const iconSlot = new St.Widget({
 					layout_manager: new Clutter.BinLayout(),
-					width: px(APP_ICON_SIZE_PX),
-					height: px(APP_ICON_SIZE_PX),
+					width: iconSize,
+					height: iconSize,
 				});
 				const appIcon = new St.Icon({
 					icon_name: 'application-x-generic',
-					icon_size: px(APP_ICON_SIZE_PX),
+					icon_size: iconSize,
 				});
 				const appInfo = resolveDesktopAppInfo(app.key);
 				const gicon = appInfo ? appInfo.get_icon() : null;
@@ -523,7 +527,7 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 					text: formatCompactDuration(app.seconds),
 					x_expand: true,
 					y_align: Clutter.ActorAlign.CENTER,
-					style: `color: ${textColor}; font-size: ${px(APP_TIME_FONT_SIZE_PX)}px;`,
+					style: `color: ${textColor}; font-size: ${durationFont}px;`,
 				});
 				durationLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 				row.add_child(durationLabel);
@@ -537,8 +541,9 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 
 	function applyLayout(currentWidth, currentHeight) {
 		if (!currentWidth || !currentHeight) return;
-		const s = Math.max(0.45, Math.min(currentWidth / (config.vertical ? 260 : REF_WIDTH),
-			currentHeight / (config.vertical ? 260 : REF_HEIGHT)));
+		const s = Math.max(0.24, Math.min(2.4, Math.min(
+			currentWidth / (config.vertical ? 260 : REF_WIDTH),
+			currentHeight / (config.vertical ? 260 : REF_HEIGHT))));
 		if (!isFinite(s) || s <= 0) return;
 		state.geometry.scale = s;
 
@@ -554,11 +559,11 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 
 		splitBox.set_size(currentWidth, currentHeight);
 
-		const padTop = Math.max(6, Math.round(16 * s));
-		const padBottom = Math.max(6, Math.round(16 * s));
-		const padLeft = Math.max(8, Math.round(20 * s));
-		const padRight = Math.max(6, Math.round(12 * s));
-		const sidePadding = Math.max(6, Math.round(12 * s));
+		const padTop = Math.max(5, Math.min(28, Math.round(16 * s)));
+		const padBottom = Math.max(5, Math.min(28, Math.round(16 * s)));
+		const padLeft = Math.max(6, Math.min(34, Math.round(20 * s)));
+		const padRight = Math.max(5, Math.min(24, Math.round(12 * s)));
+		const sidePadding = Math.max(4, Math.min(24, Math.round(12 * s)));
 		state.geometry.listHeight = Math.max(0, sideHeight - padTop - padBottom);
 		leftPanel.style = `background-color: ${panelBgColor}; border-radius: ${leftRadius};`
 			+ `padding: ${padTop}px ${padRight}px ${padBottom}px ${padLeft}px;`;
@@ -566,35 +571,50 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 		rightPanel.style = `background-color: ${sideBgColor}; border-radius: ${rightRadius};`
 			+ `padding: ${padTop}px ${sidePadding}px;`;
 
-		headerBox.style = `margin-bottom: ${Math.max(4, Math.round(12 * s))}px; padding-right: ${Math.round(5 * s)}px;`;
-		totalTimeLabel.style = `color: ${textColor}; font-size: ${Math.max(14, Math.round(HEADER_FONT_SIZE_PX * s))}px;`;
+		headerBox.style = `margin-bottom: ${Math.max(4, Math.min(20, Math.round(12 * s)))}px; padding-right: ${Math.round(5 * s)}px;`;
+		const totalFont = Math.max(10, Math.min(46, Math.round(HEADER_FONT_SIZE_PX * s)));
+		const dateFont = Math.max(7, Math.min(20, Math.round(14 * s)));
+		const axisFont = Math.max(7, Math.min(15, Math.round(10 * s)));
+		totalTimeLabel.style = `color: ${textColor}; font-size: ${totalFont}px;`;
+		dateLabel.style = `color: ${textColor}; font-size: ${dateFont}px;`;
 
-		const navSize = Math.max(18, Math.round(NAV_BUTTON_SIZE_PX * s));
+		const navSize = Math.max(14, Math.min(38, Math.round(NAV_BUTTON_SIZE_PX * s)));
+		const navIconSize = Math.max(9, Math.min(24, Math.round(NAV_ICON_SIZE_PX * s)));
+		if (prevButton.child) prevButton.child.icon_size = navIconSize;
+		if (nextButton.child) nextButton.child.icon_size = navIconSize;
 		const navStyle = `width: ${navSize}px; height: ${navSize}px;`
-			+ `border-color: ${textRgba(0.14)}; border-radius: ${Math.max(4, Math.round(6 * s))}px;`;
+			+ `border-color: ${textRgba(0.14)}; border-radius: ${Math.max(4, Math.min(10, Math.round(6 * s)))}px;`;
 		setButtonStyle(prevButton, navStyle);
 		setButtonStyle(nextButton, navStyle);
 
 		if (config.showChart) {
+			const headerReserve = Math.max(24, Math.round((HEADER_RESERVED_HEIGHT_PX + HEADER_MARGIN_BOTTOM_PX) * Math.min(1.5, s)));
+			const yAxisWidth = Math.max(20, Math.round(Y_AXIS_WIDTH_PX * Math.min(1.6, s)));
+			const xAxisHeight = Math.max(10, Math.round(X_AXIS_HEIGHT_PX * Math.min(1.6, s)));
 			const chartWrapWidth = Math.max(20, mainWidth - padLeft - padRight);
-			const chartWrapHeight = Math.max(20, mainHeight - padTop - padBottom
-				- Math.round((HEADER_RESERVED_HEIGHT_PX + HEADER_MARGIN_BOTTOM_PX) * s));
-			const plotWidth = Math.max(1, chartWrapWidth - Math.round(Y_AXIS_WIDTH_PX * s));
-			const plotHeight = Math.max(1, chartWrapHeight - Math.round(X_AXIS_HEIGHT_PX * s));
+			const chartWrapHeight = Math.max(20, mainHeight - padTop - padBottom - headerReserve);
+			const plotWidth = Math.max(1, chartWrapWidth - yAxisWidth);
+			const plotHeight = Math.max(1, chartWrapHeight - xAxisHeight);
 			Object.assign(state.geometry, { plotWidth, plotHeight });
 
 			chartCanvas.set_position(0, 0);
 			chartCanvas.set_size(plotWidth, plotHeight);
 
 			yAxisBox.set_position(plotWidth, 0);
-			yAxisBox.set_size(Math.round(Y_AXIS_WIDTH_PX * s), plotHeight);
+			yAxisBox.set_size(yAxisWidth, plotHeight);
+			yAxisLabels?.forEach(label => {
+				label.style = `color: ${textColor}; font-size: ${axisFont}px;`;
+			});
 
-			xAxisBox.set_position(0, plotHeight + Math.round(4 * s));
-			xAxisBox.set_size(plotWidth, Math.round(X_AXIS_HEIGHT_PX * s));
-			xAxisBox.style = `margin-bottom: ${Math.round(6 * s)}px;`;
+			xAxisBox.set_position(0, plotHeight + Math.round(4 * Math.min(1.5, s)));
+			xAxisBox.set_size(plotWidth, xAxisHeight);
+			xAxisBox.style = `margin-bottom: ${Math.round(6 * Math.min(1.5, s))}px;`;
+			xAxisLabels?.forEach(label => {
+				label.style = `color: ${textColor}; font-size: ${axisFont}px;`;
+			});
 		};
 
-		appRowsBox.style = `spacing: ${Math.max(4, Math.round(14 * s))}px;`;
+		appRowsBox.style = `spacing: ${Math.max(3, Math.min(20, Math.round(14 * s)))}px;`;
 
 		renderDynamic();
 	};

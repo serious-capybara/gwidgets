@@ -293,7 +293,7 @@ function createPhotoFrameGroup({settings, window, widget, index, cancellable, is
 	const safeId = GLib.markup_escape_text(shortWidgetId(widget.id), -1);
 	const group = new Adw.PreferencesGroup({
 		title: _('Photo Frame %d').replace('%d', index + 1),
-		description: `ID: ${safeId} · ${_('Independent slideshow, photos, ratio, and zoom')}`,
+		description: `ID: ${safeId} · ${_('Independent slideshow, photos, and ratio')}`,
 	});
 
 	const config = getSlideshowConfigForWidget(settings, widget.id);

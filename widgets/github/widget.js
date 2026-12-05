@@ -129,28 +129,43 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 	const isLarge = refW >= 360 && refH >= 320;
 	const isWide = refW / Math.max(1, refH) >= 1.85;
 
+	const minSide = Math.min(refW, refH);
+	const ghClamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 	const layout = isTiny
 		? {
-			avatar: 18, username: 10, badge: 9, label: 9, entryWidth: 70,
+			avatar: ghClamp(Math.round(minSide * 0.17), 14, 22),
+			username: ghClamp(Math.round(minSide * 0.095), 8, 11),
+			badge: ghClamp(Math.round(minSide * 0.085), 8, 10),
+			label: ghClamp(Math.round(minSide * 0.085), 8, 10),
+			entryWidth: ghClamp(Math.round(contentW * 0.62), 48, 86),
 			footer: 0, month: 0, spacing: 3, gap: 1, daysW: 0,
-			footerFont: 0, dayRows: {}, maxWeeks: 14,
+			footerFont: 0, statFont: 0, dayRows: {}, maxWeeks: 14,
 		}
 		: isMini
 			? {
 				avatar: 24, username: 12, badge: 11, label: 11, entryWidth: 112,
 				footer: 0, month: 0, spacing: 5, gap: 2, daysW: 22,
-				footerFont: 0, dayRows: translateDayRows(DAY_LABEL_ROWS_MINI), maxWeeks: 16,
+				footerFont: 0, statFont: 0, dayRows: translateDayRows(DAY_LABEL_ROWS_MINI), maxWeeks: 16,
 			}
 			: isLarge
 				? {
-					avatar: 34, username: 16, badge: 14, label: 12, entryWidth: 170,
-					footer: 14, month: 14, spacing: 8, gap: 3, daysW: 30,
-					footerFont: 13, dayRows: translateDayRows(DAY_LABEL_ROWS), maxWeeks: 30,
+					avatar: ghClamp(Math.round(minSide * 0.075), 32, 48),
+					username: ghClamp(Math.round(minSide * 0.036), 16, 24),
+					badge: ghClamp(Math.round(minSide * 0.03), 13, 19),
+					label: ghClamp(Math.round(minSide * 0.026), 12, 16),
+					entryWidth: ghClamp(Math.round(minSide * 0.42), 160, 260),
+					footer: ghClamp(Math.round(minSide * 0.03), 14, 20),
+					month: ghClamp(Math.round(minSide * 0.028), 13, 18),
+					spacing: 8, gap: 3,
+					daysW: ghClamp(Math.round(minSide * 0.065), 28, 40),
+					footerFont: ghClamp(Math.round(minSide * 0.028), 13, 18),
+					statFont: ghClamp(Math.round(minSide * 0.034), 14, 20),
+					dayRows: translateDayRows(DAY_LABEL_ROWS), maxWeeks: 30,
 				}
 				: {
 					avatar: 28, username: 14, badge: 12, label: 11, entryWidth: 150,
 					footer: 12, month: 12, spacing: 7, gap: 2, daysW: 28,
-					footerFont: 11, dayRows: translateDayRows(DAY_LABEL_ROWS), maxWeeks: isWide ? 40 : 24,
+					footerFont: 11, statFont: 0, dayRows: translateDayRows(DAY_LABEL_ROWS), maxWeeks: isWide ? 40 : 24,
 				};
 
 	const avatarSize = layout.avatar;
@@ -254,11 +269,12 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 		style: `font-size: ${layout.badge || 11}px; color: ${textColor};`,
 	});
 
+	const statusFont = layout.footerFont || Math.max(8, layout.badge);
 	const statusLabel = new St.Label({
 		style_class: 'widget-github-secondary',
 		text: isMini ? _('Set user') : _('Click username to configure'),
 		y_align: Clutter.ActorAlign.CENTER,
-		style: `font-size: ${isMini ? 10 : (isLarge ? 15 : 12)}px; color: ${textColor};`,
+		style: `font-size: ${statusFont}px; color: ${textColor};`,
 	});
 
 	headerBox.add_child(avatarWidget);
@@ -327,11 +343,12 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 			style_class: 'widget-github-legend',
 		});
 
+		const legendFont = layout.footerFont || 12;
 		const lessLabel = new St.Label({
 			style_class: 'widget-github-secondary widget-github-legend-less',
 			text: _('Less'),
 			y_align: Clutter.ActorAlign.CENTER,
-			style: `font-size: ${isLarge ? 15 : 12}px; color: ${textColor};`,
+			style: `font-size: ${legendFont}px; color: ${textColor};`,
 		});
 		legendBox.add_child(lessLabel);
 
@@ -349,7 +366,7 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 			style_class: 'widget-github-secondary widget-github-legend-more',
 			text: _('More'),
 			y_align: Clutter.ActorAlign.CENTER,
-			style: `font-size: ${isLarge ? 15 : 12}px; color: ${textColor};`,
+			style: `font-size: ${legendFont}px; color: ${textColor};`,
 		});
 		legendBox.add_child(moreLabel);
 
@@ -560,6 +577,9 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 			{ icon: 'starred-symbolic', label: _('Longest streak'), value: `${longestStreak}d` },
 		];
 
+		const statFont = layout.statFont || 15;
+		const statValueFont = Math.max(12, statFont - 1);
+		const statIconSize = Math.max(13, Math.round(statFont * 0.9));
 		for (const stat of statsData) {
 			const row = new St.BoxLayout({
 				...HORIZONTAL,
@@ -570,7 +590,7 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 
 			const icon = new St.Icon({
 				icon_name: stat.icon,
-				icon_size: 14,
+				icon_size: statIconSize,
 				style: `color: ${accentHex};`,
 				y_align: Clutter.ActorAlign.CENTER,
 			});
@@ -580,14 +600,14 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 				text: stat.label,
 				x_expand: true,
 				y_align: Clutter.ActorAlign.CENTER,
-				style: `color: ${textColor};`,
+				style: `color: ${textColor}; font-size: ${statFont}px;`,
 			});
 
 			const valueWidget = new St.Label({
 				style_class: 'widget-github-stat-value',
 				text: stat.value,
 				y_align: Clutter.ActorAlign.CENTER,
-				style: `color: ${textColor};`,
+				style: `color: ${textColor}; font-size: ${statValueFont}px;`,
 			});
 
 			row.add_child(icon);

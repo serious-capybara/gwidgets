@@ -39,7 +39,7 @@ function layoutMetrics(_sizeKey, width, height) {
 	const aspect = width / Math.max(1, height);
 	const bodyPad = Math.min(width, height) < 130 ? 12 : Math.min(width, height) < 185 ? 20 : 30;
 	if (width >= 320 && aspect >= 1.55) {
-		const scale = Math.max(0.72, Math.min(width / 460, height / 220));
+		const scale = Math.max(0.72, Math.min(1.65, width / 460, height / 220));
 		const px = v => Math.max(1, Math.round(v * scale));
 		return {
 			mode: 'medium',
@@ -63,47 +63,49 @@ function layoutMetrics(_sizeKey, width, height) {
 	}
 
 	if (width < 165 || height < 165) {
-		const s = Math.max(0.6, Math.min(width, height) / 160);
+		const s = Math.max(0.48, Math.min(width, height) / 160);
 		return {
 			mode: 'small',
 			bodyPadding: bodyPad,
 			leftColWidth: 0,
-			titleFont: Math.max(11, Math.round(14 * s)),
-			countFont: Math.max(9, Math.round(11 * s)),
-			addBtnSize: Math.max(20, Math.round(26 * s)),
-			addIconSize: Math.max(11, Math.round(14 * s)),
-			rowRadius: Math.max(7, Math.round(10 * s)),
-			rowPadV: Math.max(4, Math.round(6 * s)),
-			rowPadH: Math.max(6, Math.round(9 * s)),
-			rowGap: Math.max(4, Math.round(6 * s)),
-			textFont: Math.max(10, Math.round(12 * s)),
-			checkSize: Math.max(12, Math.round(15 * s)),
-			checkIconSize: Math.max(8, Math.round(10 * s)),
-			delSize: Math.max(16, Math.round(20 * s)),
-			delIconSize: Math.max(10, Math.round(12 * s)),
-			confirmSize: Math.max(18, Math.round(22 * s)),
+			titleFont: Math.max(9, Math.round(14 * s)),
+			countFont: Math.max(8, Math.round(11 * s)),
+			addBtnSize: Math.max(16, Math.round(26 * s)),
+			addIconSize: Math.max(10, Math.round(14 * s)),
+			rowRadius: Math.max(6, Math.round(10 * s)),
+			rowPadV: Math.max(3, Math.round(6 * s)),
+			rowPadH: Math.max(5, Math.round(9 * s)),
+			rowGap: Math.max(3, Math.round(6 * s)),
+			textFont: Math.max(8, Math.round(12 * s)),
+			checkSize: Math.max(11, Math.round(15 * s)),
+			checkIconSize: Math.max(7, Math.round(10 * s)),
+			delSize: Math.max(14, Math.round(20 * s)),
+			delIconSize: Math.max(9, Math.round(12 * s)),
+			confirmSize: Math.max(16, Math.round(22 * s)),
 		};
 	}
 
 	if (height >= 290 && width >= 260) {
+		const s = Math.max(1, Math.min(1.45, Math.min(width, height) / 360));
+		const px = v => Math.round(v * s);
 		return {
 			mode: 'large',
 			bodyPadding: bodyPad,
 			leftColWidth: 0,
-			titleFont: 22,
-			countFont: 13,
-			addBtnSize: 36,
-			addIconSize: 18,
-			rowRadius: 14,
-			rowPadV: 11,
-			rowPadH: 14,
-			rowGap: 8,
-			textFont: 15,
-			checkSize: 20,
-			checkIconSize: 13,
-			delSize: 26,
-			delIconSize: 15,
-			confirmSize: 28,
+			titleFont: px(22),
+			countFont: px(13),
+			addBtnSize: px(36),
+			addIconSize: px(18),
+			rowRadius: px(14),
+			rowPadV: px(10),
+			rowPadH: px(14),
+			rowGap: px(8),
+			textFont: px(15),
+			checkSize: px(20),
+			checkIconSize: px(13),
+			delSize: px(26),
+			delIconSize: px(15),
+			confirmSize: px(28),
 		};
 	}
 

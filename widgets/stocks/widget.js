@@ -205,16 +205,16 @@ function layoutForDimensions(width, height, symbolCount) {
 	const pad = tiny ? 14 : width < 190 ? 22 : 32;
 	const contentWidth = Math.max(56, width - pad);
 	const contentHeight = Math.max(54, height - pad);
-	const headerHeight = clamp(Math.round(contentHeight * 0.14), 14, 28);
-	const statusHeight = tiny ? 0 : clamp(Math.round(contentHeight * 0.09), 11, 18);
+	const headerHeight = clamp(Math.round(contentHeight * 0.14), 12, 40);
+	const statusHeight = tiny ? 0 : clamp(Math.round(contentHeight * 0.09), 10, 22);
 	const availableRowsHeight = Math.max(22, contentHeight - headerHeight - statusHeight - (tiny ? 4 : 10));
-	const targetRowHeight = width < 180 ? 24 : width < 250 ? 32 : 36;
+	const targetRowHeight = width < 180 ? 22 : height >= 420 ? 52 : width < 250 ? 32 : 36;
 	const visibleRows = clamp(Math.floor(availableRowsHeight / targetRowHeight), 1, symbolCount);
-	const rowHeight = Math.max(20, Math.floor(availableRowsHeight / visibleRows));
+	const rowHeight = Math.max(18, Math.floor(availableRowsHeight / visibleRows));
 	const showSparkline = contentWidth >= 145;
 	const compact = contentWidth < 220;
-	const sparkWidth = showSparkline ? clamp(Math.round(contentWidth * (compact ? 0.22 : 0.27)), 28, 120) : 0;
-	const sparkHeight = clamp(Math.round(rowHeight * 0.45), 12, 30);
+	const sparkWidth = showSparkline ? clamp(Math.round(contentWidth * (compact ? 0.22 : 0.27)), 28, 150) : 0;
+	const sparkHeight = clamp(Math.round(rowHeight * 0.45), 10, 34);
 
 	return {
 		visibleRows,
@@ -223,12 +223,12 @@ function layoutForDimensions(width, height, symbolCount) {
 		showStatus: !tiny,
 		sparkWidth,
 		sparkHeight,
-		titleFont: clamp(Math.round(headerHeight * 0.64), 10, 17),
-		statusFont: clamp(Math.round(Math.max(9, statusHeight * 0.72)), 9, 12),
-		symbolFont: clamp(Math.round(rowHeight * 0.30), 9, 16),
-		nameFont: clamp(Math.round(rowHeight * 0.23), 8, 12),
-		valueFont: clamp(Math.round(rowHeight * 0.30), 9, 17),
-		changeFont: clamp(Math.round(rowHeight * 0.22), 8, 12),
+		titleFont: clamp(Math.round(headerHeight * 0.64), 8, 26),
+		statusFont: clamp(Math.round(Math.max(8, statusHeight * 0.72)), 8, 16),
+		symbolFont: clamp(Math.round(rowHeight * 0.30), 8, 22),
+		nameFont: clamp(Math.round(rowHeight * 0.23), 7, 15),
+		valueFont: clamp(Math.round(rowHeight * 0.30), 8, 23),
+		changeFont: clamp(Math.round(rowHeight * 0.22), 7, 15),
 	};
 };
 

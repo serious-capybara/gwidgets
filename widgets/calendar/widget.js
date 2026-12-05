@@ -116,7 +116,7 @@ function layoutForDimensions(width, height, weekCount, showMonth = true) {
 	const gap = clamp(Math.round(Math.min(contentWidth / 95, contentHeight / 85)), 1, large ? 5 : 3);
 	const monthFont = clamp(Math.round(Math.min(
 		contentWidth / (compact ? 9.5 : 8.5),
-		contentHeight / (tall ? 15 : aspect > 1.45 ? 9.5 : 11))), 12, large ? 32 : 24);
+		contentHeight / (tall ? 15 : aspect > 1.45 ? 9.5 : 11))), 9, large ? 32 : 24);
 	const monthHeight = showMonth ? Math.round(monthFont * 1.28) : 0;
 	const gridHeight = Math.max(rowCount * 11, contentHeight - monthHeight - gap);
 	const cellWidth = clamp(Math.floor((contentWidth - gap * 6) / 7), 12, 68);
@@ -247,11 +247,11 @@ function renderCalendar({body, createLabel, theme, sizeForWidget, widget, isPrev
 		});
 		const weekday = createLabel(now.toLocaleDateString(undefined, {weekday: 'long'}),
 			'widget-calendar-feature-weekday',
-			`color: ${theme.muted}; font-size: ${widgetHeight >= 400 ? 17 : 14}px;`);
+			`color: ${theme.muted}; font-size: ${clamp(Math.round(widgetHeight * 0.042), 11, 22)}px;`);
 		weekday.x_expand = false;
 		dateColumn.add_child(weekday);
 		const date = createLabel(String(today), 'widget-calendar-feature-date',
-			`color: ${theme.text}; font-size: ${clamp(Math.round(widgetHeight * 0.27), 56, 106)}px;`);
+			`color: ${theme.text}; font-size: ${clamp(Math.round(widgetHeight * 0.27), 44, 128)}px;`);
 		date.x_expand = false;
 		dateColumn.add_child(date);
 		if (mediumSplit) {

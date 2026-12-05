@@ -1,55 +1,91 @@
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {WIDGET_GAP} from './catalog.js';
-import {clamp, snap, firstDesktopGridRow, sizeForWidget, rectForWidget, rectsOverlap} from './layout.js';
+import {
+	clamp,
+	firstDesktopGridRow,
+	rectForWidget,
+	rectsOverlap,
+	sizeForWidget,
+	snapCoordinate,
+} from './layout.js';
 import {raiseActor} from './surface.js';
 import {ease} from '../utils/animation.js';
-
+import {DesktopZoomControl} from './zoomControl.js';
 
 const REMOVE_BUTTON_SIZE = 32;
 const REMOVE_BUTTON_INSET = 12;
+const DRAG_THRESHOLD = 6;
 
 export class DesktopEditor {
-	constructor(renderer, layout, theme, onRemove) {
+	constructor(renderer, layout, theme, onRemove, onResize = null) {
 		this._renderer = renderer;
 		this._layout = layout;
 		this._theme = theme;
 		this._onRemove = onRemove;
+		this._onResize = onResize;
 		this._controls = new Set();
+		this._selectedWidgetId = null;
+		this._zoomControl = null;
+		this._dragOwner = {};
+		this._dismissOwner = {};
+	};
+
+	get selectedWidgetId() {
+		return this._selectedWidgetId;
 	};
 
 	destroy() {
-		this.clearViews();
+		this.clearViews(false);
 		this._renderer = null;
 		this._layout = null;
 		this._theme = null;
 		this._onRemove = null;
+		this._onResize = null;
 	};
 
-	clearViews() {
+	clearViews(preserveSelection = false) {
 		this.cancelDrag();
 		for (const view of this._renderer.views.values()) view.actor.disconnectObject(this);
 		for (const actor of this._controls) actor.destroy();
 		this._controls.clear();
-	};
-
-	_removeButtonPosition(widget) {
-		const [width] = sizeForWidget(widget);
-
-		return {
-			x: widget.x + width - REMOVE_BUTTON_SIZE - REMOVE_BUTTON_INSET,
-			y: widget.y + REMOVE_BUTTON_INSET,
+		this._zoomControl?.destroy();
+		this._zoomControl = null;
+		if (!preserveSelection) {
+			this._selectedWidgetId = null;
+			this._disconnectOutsideClick();
 		};
 	};
 
-	syncControls(widget, animate = false) {
+	removeViewControls(view) {
+		if (!view) return;
+		view.actor.disconnectObject(this);
+		if (view.editBorder) {
+			this._controls.delete(view.editBorder);
+			view.editBorder.destroy();
+			view.editBorder = null;
+		};
+		if (view.removeButton) {
+			this._controls.delete(view.removeButton);
+			view.removeButton.destroy();
+			view.removeButton = null;
+		};
+	};
+
+	_removeButtonPosition(rect) {
+		return {
+			x: rect.x + rect.width - REMOVE_BUTTON_SIZE - REMOVE_BUTTON_INSET,
+			y: rect.y + REMOVE_BUTTON_INSET,
+		};
+	};
+
+	syncControls(widget, animate = false, overrideRect = null) {
 		const view = this._renderer.views.get(widget.id);
 
 		if (!view || !view.editBorder) return;
 
-		const overlay = rectForWidget(widget);
-		const button = this._removeButtonPosition(widget);
+		const overlay = overrideRect ?? rectForWidget(widget, this._layout.edgeMargin);
+		const button = this._removeButtonPosition(overlay);
 
 		if (animate) {
 			ease(view.editBorder, {
@@ -77,6 +113,16 @@ export class DesktopEditor {
 		raiseActor(view.removeButton);
 	};
 
+	raiseOverlays() {
+		for (const view of this._renderer.views.values()) {
+			if (view.editBorder) raiseActor(view.editBorder);
+			if (view.removeButton) raiseActor(view.removeButton);
+		};
+		if (this._zoomControl?.visible) {
+			raiseActor(this._zoomControl.actor);
+		};
+	};
+
 	addControls(view) {
 		const theme = this._theme.current();
 		const editBorder = new St.Widget({
@@ -101,17 +147,143 @@ export class DesktopEditor {
 		this._controls.add(removeButton);
 		this._renderer.layer.add_child(removeButton);
 
-		removeButton.connectObject('clicked', () => this._onRemove(view.widget.id), this);
+		removeButton.connectObject('clicked', () => {
+			if (this._selectedWidgetId === view.widget.id) {
+				this.clearSelection();
+			};
+			this._onRemove(view.widget.id);
+		}, this);
 
 		view.editBorder = editBorder;
 		view.removeButton = removeButton;
 		this.syncControls(view.widget);
 	};
 
-	_hasOverlap(widget) {
-		const rect = rectForWidget(widget);
+	selectWidget(widgetId) {
+		if (!this._renderer?.editMode || !widgetId) {
+			this.clearSelection();
+			return;
+		};
+
+		const view = this._renderer.views.get(widgetId);
+		if (!view || !this._renderer.layer) {
+			this.clearSelection();
+			return;
+		};
+
+		this._selectedWidgetId = widgetId;
+		if (!this._zoomControl) {
+			this._zoomControl = new DesktopZoomControl(this._renderer.layer, {
+				getAccentColor: () => this._theme?.current()?.accent ?? '#3584e4',
+				onPreview: (id, zoom) => this._previewWidgetZoom(id, zoom),
+				onCommit: (id, zoom) => this._commitWidgetZoom(id, zoom),
+			});
+		};
+
+		const rect = rectForWidget(view.widget, this._layout.edgeMargin);
+		this._zoomControl.showFor(view.widget, rect);
+		this._ensureOutsideClickListener();
+	};
+
+	restoreSelection() {
+		if (!this._renderer?.editMode || !this._selectedWidgetId) {
+			this.clearSelection();
+			return;
+		};
+		this.selectWidget(this._selectedWidgetId);
+	};
+
+	clearSelection() {
+		this._selectedWidgetId = null;
+		this._zoomControl?.hide();
+		this._disconnectOutsideClick();
+	};
+
+	_previewWidgetZoom(widgetId, nextZoom) {
+		const view = this._renderer?.views.get(widgetId);
+		if (!view) return;
+		const preview = this._layout.previewDimensionsFor(view.widget, nextZoom);
+		view.actor.set_position(preview.x, preview.y);
+		view.actor.set_size(preview.width, preview.height);
+		this._updateBorderColor(view, this._hasOverlapRect(view.widget, preview));
+		this.syncControls(view.widget, false, preview);
+		if (!this._zoomControl?.dragging) {
+			this._zoomControl?.updatePosition(preview);
+		} else if (this._zoomControl?.actor) {
+			raiseActor(this._zoomControl.actor);
+		};
+	};
+
+	_commitWidgetZoom(widgetId, nextZoom) {
+		this._selectedWidgetId = widgetId;
+		this._onResize?.(widgetId, nextZoom);
+	};
+
+	_actorContainsStagePoint(actor, stageX, stageY) {
+		if (!actor || !actor.visible) return false;
+		const [x, y] = actor.get_transformed_position();
+		const [width, height] = actor.get_transformed_size();
+		return stageX >= x && stageX <= x + width && stageY >= y && stageY <= y + height;
+	};
+
+	_viewAtStagePoint(stageX, stageY, source) {
+		if (!this._renderer) return null;
+		for (const view of this._renderer.views.values()) {
+			if (source && (view.actor?.contains(source) || view.removeButton?.contains(source))) {
+				return view;
+			};
+			if (this._actorContainsStagePoint(view.removeButton, stageX, stageY) ||
+				this._actorContainsStagePoint(view.actor, stageX, stageY)) {
+				return view;
+			};
+		};
+		return null;
+	};
+
+	_ensureOutsideClickListener() {
+		this._disconnectOutsideClick();
+		if (!this._selectedWidgetId || !this._renderer?.editMode) return;
+
+		global.stage.connectObject('captured-event', (_stage, event) => {
+			if (!this._zoomControl?.visible || !this._renderer?.editMode) {
+				return Clutter.EVENT_PROPAGATE;
+			};
+
+			if (event.type() !== Clutter.EventType.BUTTON_PRESS) {
+				return Clutter.EVENT_PROPAGATE;
+			};
+
+			const [stageX, stageY] = event.get_coords();
+			if (this._zoomControl.containsStagePoint(stageX, stageY)) {
+				return Clutter.EVENT_PROPAGATE;
+			};
+
+			const source = event.get_source();
+			if (source && this._zoomControl.actor?.contains(source)) {
+				return Clutter.EVENT_PROPAGATE;
+			};
+			if (this._viewAtStagePoint(stageX, stageY, source)) {
+				return Clutter.EVENT_PROPAGATE;
+			};
+
+			this.clearSelection();
+			return Clutter.EVENT_PROPAGATE;
+		}, this._dismissOwner);
+	};
+
+	_disconnectOutsideClick() {
+		global.stage.disconnectObject(this._dismissOwner);
+	};
+
+	_hasOverlapRect(widget, rect) {
+		const gap = this._layout.widgetGap;
+		const margin = this._layout.edgeMargin;
 		return this._layout.widgets.some(other =>
-			other !== widget && rectsOverlap(rect, rectForWidget(other)));
+			other !== widget && rectsOverlap(rect, rectForWidget(other, margin), gap));
+	};
+
+	_hasOverlap(widget) {
+		return this._hasOverlapRect(widget, rectForWidget(widget, this._layout.edgeMargin));
 	};
 
 	_updateBorderColor(view, overlapping = false) {
@@ -129,30 +301,47 @@ export class DesktopEditor {
 		const finishDrag = () => {
 			if (!drag) return;
 
-			const {actorX, actorY} = drag;
+			const {actorX, actorY, moved} = drag;
 			drag = null;
-			this._updateBorderColor(view, false);
-			this._layout.clampWidget(widget);
-			this._renderer.resolveLayout(widget, true, false);
-			if (this._hasOverlap(widget)) {
-				widget.x = actorX;
-				widget.y = actorY;
-			};
-			this._renderer.animateWidget(widget, true);
 			this.cancelDrag();
-			this._layout.save();
+			this._updateBorderColor(view, false);
+
+			if (moved) {
+				this._layout.clampWidget(widget);
+				if (this._hasOverlap(widget)) {
+					widget.x = actorX;
+					widget.y = actorY;
+				};
+				this._renderer.animateWidget(widget, true);
+				if (widget.x !== actorX || widget.y !== actorY) {
+					this._layout.save();
+				};
+			};
+
+			this.selectWidget(widget.id);
 		};
 
 		const moveDrag = event => {
 			if (!drag) return;
 
 			const [stageX, stageY] = event.get_coords();
-			const [width, height] = sizeForWidget(widget);
-			const monitor = Main.layoutManager.primaryMonitor;
-			const minY = firstDesktopGridRow();
+			if (!drag.moved && Math.hypot(stageX - drag.stageX, stageY - drag.stageY) < DRAG_THRESHOLD) {
+				return;
+			};
+			if (!drag.moved) {
+				drag.moved = true;
+				this._zoomControl?.hide();
+			};
 
-			widget.x = clamp(snap(drag.actorX + stageX - drag.stageX), WIDGET_GAP, Math.max(WIDGET_GAP, monitor.width - width - WIDGET_GAP));
-			widget.y = clamp(snap(drag.actorY + stageY - drag.stageY), minY, Math.max(minY, monitor.height - height - WIDGET_GAP));
+			const margin = this._layout.edgeMargin;
+			const [width, height] = sizeForWidget(widget, margin);
+			const monitor = Main.layoutManager.primaryMonitor;
+			const minY = firstDesktopGridRow(margin);
+			const maxX = Math.max(margin, monitor.width - width - margin);
+			const maxY = Math.max(minY, monitor.height - height - margin);
+
+			widget.x = snapCoordinate(drag.actorX + stageX - drag.stageX, margin, maxX);
+			widget.y = snapCoordinate(drag.actorY + stageY - drag.stageY, minY, maxY);
 			actor.set_position(widget.x, widget.y);
 			this._updateBorderColor(view, this._hasOverlap(widget));
 			this.syncControls(widget);
@@ -168,6 +357,9 @@ export class DesktopEditor {
 			};
 
 			this.cancelDrag();
+			if (this._selectedWidgetId && this._selectedWidgetId !== widget.id) {
+				this.clearSelection();
+			};
 
 			const [stageX, stageY] = event.get_coords();
 			drag = {
@@ -175,6 +367,7 @@ export class DesktopEditor {
 				stageY,
 				actorX: widget.x,
 				actorY: widget.y,
+				moved: false,
 			};
 
 			raiseActor(actor);
@@ -200,13 +393,13 @@ export class DesktopEditor {
 				};
 
 				return Clutter.EVENT_PROPAGATE;
-			}, this);
+			}, this._dragOwner);
 
 			return Clutter.EVENT_STOP;
 		}, this);
 	};
 
 	cancelDrag() {
-		global.stage.disconnectObject(this);
+		global.stage.disconnectObject(this._dragOwner);
 	};
 };

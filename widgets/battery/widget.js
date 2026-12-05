@@ -466,10 +466,10 @@ function batteryGridMetrics(width, height) {
 	const gap = cols === 1 && rows === 2 ? 4 : 6;
 	const cellW = (availW - gap * (cols - 1)) / cols;
 	const cellH = (availH - gap * (rows - 1)) / rows;
-	const percentRoom = Math.max(14, Math.round(cellH * 0.24));
-	const gaugeSize = clamp(Math.floor(Math.min(cellW * 0.82, cellH - percentRoom)), 24, 124);
-	const iconSize = Math.max(12, Math.round(gaugeSize * 0.36));
-	const percentFont = clamp(Math.round(gaugeSize * 0.21), 9, 17);
+	const percentRoom = Math.max(12, Math.round(cellH * 0.24));
+	const gaugeSize = clamp(Math.floor(Math.min(cellW * 0.82, cellH - percentRoom)), 22, 210);
+	const iconSize = Math.max(10, Math.round(gaugeSize * 0.36));
+	const percentFont = clamp(Math.round(gaugeSize * 0.21), 8, 28);
 
 	return {
 		cols,

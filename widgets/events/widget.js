@@ -229,12 +229,36 @@ function formatEventTime(event) {
 
 function layoutFor(width, height) {
 	const minSide = Math.min(width, height);
-	const compactHeader = width < 210 || height < 145;
-	const eventSize = Math.max(10, Math.min(16, Math.round(minSide * 0.068)));
-	const rowPadding = Math.max(3, Math.min(9, Math.round(height * 0.024)));
-	const rowHeight = eventSize + rowPadding * 2 + 10;
-	const maxEvents = Math.max(1, Math.floor((height - (compactHeader ? 42 : 68)) / rowHeight));
-	return {maxEvents, eventSize, rowPadding, compactHeader};
+	const tiny = minSide < 130;
+	const compactHeader = width < 195 || height < 145;
+	const headerFont = Math.max(10, Math.min(30, Math.round(minSide * 0.095)));
+	const horizonFont = Math.max(8, Math.min(16, Math.round(minSide * 0.048)));
+	const dayFont = Math.max(8, Math.min(17, Math.round(minSide * 0.052)));
+	const eventSize = Math.max(8, Math.min(20, Math.round(minSide * 0.062)));
+	const metaSize = Math.max(7, Math.min(15, Math.round(eventSize * 0.78)));
+	const compactFont = Math.max(8, Math.min(18, Math.round(minSide * 0.075)));
+	const messagePrimaryFont = Math.max(8, Math.min(20, Math.round(minSide * 0.078)));
+	const messageSecondaryFont = Math.max(7, Math.min(15, Math.round(minSide * 0.055)));
+	const messageIconSize = Math.max(14, Math.min(48, Math.round(minSide * 0.16)));
+	const rowPadding = Math.max(2, Math.min(12, Math.round(height * 0.022)));
+	const rowHeight = eventSize + (tiny ? 4 : metaSize + 6) + rowPadding * 2;
+	const headerReserve = compactHeader ? headerFont + 16 : headerFont + dayFont + 24;
+	const maxEvents = Math.max(1, Math.floor((height - headerReserve) / Math.max(18, rowHeight)));
+	return {
+		tiny,
+		maxEvents,
+		headerFont,
+		horizonFont,
+		dayFont,
+		eventSize,
+		metaSize,
+		compactFont,
+		messagePrimaryFont,
+		messageSecondaryFont,
+		messageIconSize,
+		rowPadding,
+		compactHeader,
+	};
 };
 
 export function style(theme) {
@@ -281,7 +305,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		content.add_child(new St.Label({
 			text: _('Events'),
 			style_class: 'widget-events-compact-title',
-			style: `color: ${mutedColor};`,
+			style: `color: ${mutedColor}; font-size: ${layout.headerFont}px;`,
 		}));
 	} else {
 		const header = new St.BoxLayout({
@@ -292,7 +316,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		header.add_child(new St.Label({
 			text: _('Events'),
 			style_class: 'widget-events-title',
-			style: `color: ${textColor}; font-size: ${Math.max(14, Math.min(24, Math.round(layout.eventSize * 1.45)))}px;`,
+			style: `color: ${textColor}; font-size: ${layout.headerFont}px;`,
 			x_expand: true,
 			y_align: Clutter.ActorAlign.CENTER,
 		}));
@@ -300,7 +324,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 			header.add_child(new St.Label({
 				text: _('Next 7 days'),
 				style_class: 'widget-events-horizon',
-				style: `color: ${mutedColor};`,
+				style: `color: ${mutedColor}; font-size: ${layout.horizonFont}px;`,
 				y_align: Clutter.ActorAlign.CENTER,
 			}));
 		};
@@ -317,7 +341,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 			const label = new St.Label({
 				text: primary,
 				style_class: 'widget-events-compact-label',
-				style: `color: ${mutedColor};`,
+				style: `color: ${mutedColor}; font-size: ${layout.compactFont}px;`,
 				x_expand: true,
 			});
 			label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
@@ -327,6 +351,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		const message = new St.BoxLayout({
 			...VERTICAL,
 			style_class: 'widget-events-message',
+			style: layout.tiny ? 'padding: 4px;' : '',
 			x_expand: true,
 			y_expand: true,
 			x_align: Clutter.ActorAlign.CENTER,
@@ -334,13 +359,13 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		});
 		const icon = new St.Icon({
 			icon_name: 'x-office-calendar-symbolic',
-			icon_size: size === 'small' ? 30 : 36,
+			icon_size: layout.messageIconSize,
 			style: `color: ${theme?.accent ?? DEFAULT_COLOR};`,
 		});
 		const primaryLabel = new St.Label({
 			text: primary,
 			style_class: 'widget-events-message-primary',
-			style: `color: ${textColor};`,
+			style: `color: ${textColor}; font-size: ${layout.messagePrimaryFont}px;`,
 			x_align: Clutter.ActorAlign.CENTER,
 		});
 		primaryLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
@@ -349,11 +374,11 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		message.add_child(icon);
 		message.add_child(primaryLabel);
 
-		if (secondary) {
+		if (secondary && !isMini) {
 			const secondaryLabel = new St.Label({
 				text: secondary,
 				style_class: 'widget-events-message-secondary',
-				style: `color: ${mutedColor};`,
+				style: `color: ${mutedColor}; font-size: ${layout.messageSecondaryFont}px;`,
 				x_align: Clutter.ActorAlign.CENTER,
 			});
 			secondaryLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
@@ -369,6 +394,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		const row = new St.BoxLayout({
 			...HORIZONTAL,
 			style_class: 'widget-events-row',
+			style: `padding: ${layout.rowPadding}px 0;`,
 			x_expand: true,
 		});
 		const color = new St.Widget({
@@ -376,7 +402,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 			style: `background-color: ${event.color};`,
 			y_align: Clutter.ActorAlign.FILL,
 		});
-		if (compact) {
+		if (compact || isMini) {
 			const day = sameDay(event.start, new Date())
 				? _('Today')
 				: event.start.toLocaleDateString(undefined, {weekday: 'short'});
@@ -385,7 +411,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 			const label = new St.Label({
 				text: `${when} · ${event.title}`,
 				style_class: 'widget-events-compact-label',
-				style: `color: ${textColor};`,
+				style: `color: ${textColor}; font-size: ${layout.compactFont}px;`,
 				x_expand: true,
 			});
 			label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
@@ -401,13 +427,13 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		const titleLabel = new St.Label({
 			text: event.title,
 			style_class: 'widget-events-event-title',
-			style: `color: ${textColor};`,
+			style: `color: ${textColor}; font-size: ${layout.eventSize}px;`,
 			x_expand: true,
 		});
 		const metaLabel = new St.Label({
 			text: `${formatEventTime(event)}  ·  ${event.calendarName || _('Calendar')}`,
 			style_class: 'widget-events-event-meta',
-			style: `color: ${mutedColor};`,
+			style: `color: ${mutedColor}; font-size: ${layout.metaSize}px;`,
 			x_expand: true,
 		});
 
@@ -428,11 +454,11 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 
 		for (const event of events.slice(0, layout.maxEvents)) {
 			const key = dayKey(event.start);
-			if (!compact && key !== previousDay) {
+			if (!compact && !isMini && key !== previousDay) {
 				list.add_child(new St.Label({
 					text: formatDay(event.start),
 					style_class: 'widget-events-day',
-					style: `color: ${mutedColor};`,
+					style: `color: ${mutedColor}; font-size: ${layout.dayFont}px;`,
 				}));
 				previousDay = key;
 			};

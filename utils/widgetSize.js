@@ -17,7 +17,7 @@ export const LEGACY_SIZE_TO_RATIO = {
 	tall: '3:4',
 };
 
-export const MIN_ZOOM = 20;
+export const MIN_ZOOM = 30;
 export const MAX_ZOOM = 100;
 export const DEFAULT_ZOOM = 50;
 export const ZOOM_STEP = 5;
@@ -36,14 +36,13 @@ export function normalizeZoom(value, fallback = DEFAULT_ZOOM) {
 	const num = Number(value);
 	if (!Number.isFinite(num))
 		return fallback;
-	return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(num)));
+	const stepped = Math.round(num / ZOOM_STEP) * ZOOM_STEP;
+	return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, stepped));
 }
 
 export function vhFractionForZoom(zoom) {
 	const z = normalizeZoom(zoom);
-	if (z <= 50)
-		return 0.10 + ((z - 20) / 30) * 0.10;
-	return 0.20 + ((z - 50) / 50) * 0.45;
+	return 0.10 + ((z - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM)) * 0.35;
 }
 
 export function vhPercentForZoom(zoom) {

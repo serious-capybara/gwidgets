@@ -165,19 +165,21 @@ function weatherLayout(width, height) {
 	const large = contentWidth >= 320 && contentHeight >= 300;
 	const shortSide = Math.min(contentWidth, contentHeight);
 	const tempFont = clamp(Math.round(Math.min(
-		contentWidth * (wide ? 0.23 : 0.36),
-		contentHeight * (tall ? 0.25 : wide ? 0.36 : 0.32))), tiny ? 20 : 32, large ? 118 : 88);
+		contentWidth * (wide ? 0.22 : 0.34),
+		contentHeight * (tall ? 0.24 : wide ? 0.34 : 0.31))), tiny ? 16 : 28, large ? 136 : 88);
 
 	return {
 		tiny,
 		compact,
 		wide,
+		large,
+		shortSide,
 		tempFont,
 		tempHeight: Math.round(tempFont * 1.22),
-		locationFont: clamp(Math.round(shortSide / 13), tiny ? 10 : 13, large ? 22 : 18),
-		summaryFont: clamp(Math.round(shortSide / 13.5), tiny ? 10 : 13, large ? 20 : 18),
-		feelsFont: clamp(Math.round(shortSide / 16), 10, large ? 18 : 16),
-		iconSize: clamp(Math.round(shortSide / (wide ? 6.2 : 6.8)), tiny ? 16 : 22, large ? 48 : 38),
+		locationFont: clamp(Math.round(shortSide / 12.5), tiny ? 8 : 11, large ? 24 : 18),
+		summaryFont: clamp(Math.round(shortSide / 13), tiny ? 8 : 11, large ? 22 : 18),
+		feelsFont: clamp(Math.round(shortSide / 15.5), tiny ? 7 : 10, large ? 18 : 15),
+		iconSize: clamp(Math.round(shortSide / (wide ? 6.2 : 6.8)), tiny ? 12 : 20, large ? 56 : 38),
 		sectionGap: clamp(Math.round(shortSide / 65), 2, large ? 7 : 4),
 	};
 };
@@ -334,7 +336,7 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 		x_expand: true,
 		x_align: Clutter.ActorAlign.FILL,
 	});
-	const refreshIconSize = Math.max(12, Math.round(layout.locationFont * 0.85));
+	const refreshIconSize = Math.max(9, Math.round(layout.locationFont * 0.85));
 	const refreshButton = new St.Button({
 		style_class: 'widget-weather-refresh-button',
 		reactive: true,
@@ -351,7 +353,7 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 	const locationIcon = new St.Icon({
 		icon_name: 'find-location-symbolic',
 		style_class: 'widget-weather-location-icon',
-		style: `color: ${theme.muted}; icon-size: ${Math.max(12, Math.round(layout.locationFont * 0.8))}px;`,
+		style: `color: ${theme.muted}; icon-size: ${Math.max(9, Math.round(layout.locationFont * 0.8))}px;`,
 		x_align: Clutter.ActorAlign.START,
 		y_align: Clutter.ActorAlign.CENTER,
 	});
@@ -436,13 +438,16 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 		const hint = createLabel(
 			renderedWeather.hint,
 			'widget-weather-hint',
-			`color: ${theme.muted}; font-size: ${Math.max(11, layout.feelsFont - 2)}px;`);
+			`color: ${theme.muted}; font-size: ${clamp(Math.round(layout.shortSide / 17), 9, layout.large ? 16 : 13)}px;`);
 		hint.set_width(Math.max(60, widgetWidth - 40));
 		hint.clutter_text.line_wrap = true;
 		body.add_child(hint);
 	};
 	if (showForecast) {
 		const days = sideBySide ? 3 : widgetWidth >= 280 ? 5 : 3;
+		const forecastDayFont = clamp(Math.round(layout.shortSide / (sideBySide ? 17 : 20)), 11, layout.large ? 18 : 14);
+		const forecastTempFont = clamp(Math.round(layout.shortSide / (sideBySide ? 13 : 16)), 13, layout.large ? 22 : 18);
+		const forecastIconSize = clamp(Math.round(layout.shortSide / (sideBySide ? 8.5 : 10)), 18, layout.large ? 40 : 30);
 		const forecastRow = new St.BoxLayout({
 			style_class: sideBySide ? 'widget-weather-forecast widget-weather-forecast-panel' : 'widget-weather-forecast',
 			style: sideBySide
@@ -461,18 +466,18 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 				style: sideBySide ? 'spacing: 3px;' : '',
 			});
 			const title = createLabel(day.day, 'widget-weather-forecast-day',
-				`color: ${theme.muted}; font-size: ${sideBySide ? 13 : widgetHeight < 260 ? 12 : 14}px;`);
+				`color: ${theme.muted}; font-size: ${forecastDayFont}px;`);
 			title.x_align = Clutter.ActorAlign.CENTER;
 			column.add_child(title);
 			const gicon = fullColorWeatherIcon(day.icon);
 			const dayIcon = new St.Icon({
 				...(gicon ? {gicon} : {icon_name: day.icon}),
-				icon_size: sideBySide ? 30 : widgetHeight < 260 ? 20 : 28,
+				icon_size: forecastIconSize,
 				x_align: Clutter.ActorAlign.CENTER,
 			});
 			column.add_child(dayIcon);
 			const temperature = createLabel(day.temp, 'widget-weather-forecast-temp',
-				`color: ${theme.text}; font-size: ${sideBySide ? 18 : widgetHeight < 260 ? 14 : 17}px;`);
+				`color: ${theme.text}; font-size: ${forecastTempFont}px;`);
 			temperature.x_align = Clutter.ActorAlign.CENTER;
 			column.add_child(temperature);
 			forecastRow.add_child(column);
@@ -485,10 +490,10 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 			body.add_child(forecastRow);
 		};
 	};
-	if (openMeteoActive) {
+	if (openMeteoActive && !layout.tiny && widgetHeight >= 155) {
 		body.add_child(createLabel(
 			'Weather data by Open-Meteo.com',
 			'widget-weather-attribution',
-			`color: ${theme.muted}; font-size: 10px;`));
+			`color: ${theme.muted}; font-size: ${clamp(Math.round(layout.shortSide / 24), 8, layout.large ? 14 : 11)}px;`));
 	};
 };

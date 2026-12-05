@@ -16,8 +16,18 @@ import {DesktopEditor} from './editor.js';
 import {DesktopAppLauncher} from './appLauncher.js';
 
 
+const ZERO_PADDING_WIDGETS = new Set(['clock', 'photos', 'music', 'screentime', 'applauncher']);
+
+function densityStyleClass(type, width, height) {
+	if (ZERO_PADDING_WIDGETS.has(type)) return '';
+	const minSide = Math.min(width, height);
+	return minSide < 130
+		? ' widget-density-tiny'
+		: minSide < 185 ? ' widget-density-compact' : '';
+};
+
 export class DesktopRenderer {
-	constructor(settings, layout, theme, workspaceIntegration, onRemove, ensureStylesheet = null) {
+	constructor(settings, layout, theme, workspaceIntegration, onRemove, ensureStylesheet = null, onResize = null) {
 		this._layoutSettings = settings;
 		this._layout = layout;
 		this._theme = theme;
@@ -29,7 +39,7 @@ export class DesktopRenderer {
 		this._rebuildIdleId = 0;
 		this._previewQueue = [];
 		this._previewIdleId = 0;
-		this._editor = new DesktopEditor(this, layout, theme, onRemove);
+		this._editor = new DesktopEditor(this, layout, theme, onRemove, onResize);
 		this._appLauncher = new DesktopAppLauncher(this);
 	};
 
@@ -78,7 +88,18 @@ export class DesktopRenderer {
 		if (enabled === this._editMode) return;
 
 		this._editMode = enabled;
+		if (!enabled) {
+			this._editor.clearSelection();
+		};
 		this.rebuild();
+	};
+
+	selectWidget(widgetId) {
+		this._editor.selectWidget(widgetId);
+	};
+
+	clearSelection() {
+		this._editor.clearSelection();
 	};
 
 	resolveLayout(anchor = null, animate = false, save = false) {
@@ -86,8 +107,8 @@ export class DesktopRenderer {
 			(widget, shouldAnimate) => this.animateWidget(widget, shouldAnimate));
 	};
 
-	_clearViews() {
-		this._editor.clearViews();
+	_clearViews(preserveSelection = false) {
+		this._editor.clearViews(preserveSelection);
 		this._views.clear();
 	};
 
@@ -181,9 +202,7 @@ export class DesktopRenderer {
 			height,
 			data: {},
 		};
-		const densityClass = Math.min(width, height) < 130
-			? ' widget-density-tiny'
-			: Math.min(width, height) < 185 ? ' widget-density-compact' : '';
+		const densityClass = densityStyleClass(type, width, height);
 		const surface = new St.BoxLayout({
 			...VERTICAL,
 			style_class: `widget widget-${type}${densityClass}`,
@@ -240,7 +259,7 @@ export class DesktopRenderer {
 
 		this._editor.cancelDrag();
 		const oldViews = [...this._views.values()];
-		this._clearViews();
+		this._clearViews(this._editMode);
 
 		for (const view of oldViews) view.actor.destroy();
 
@@ -248,6 +267,36 @@ export class DesktopRenderer {
 
 		for (const widget of this._layout.widgets) {
 			this._createWidget(widget);
+		};
+
+		if (this._editMode) {
+			this._editor.raiseOverlays();
+			this._editor.restoreSelection();
+		};
+	};
+
+	recreateWidget(widget) {
+		if (!this._layer || !widget) return;
+
+		const oldView = this._views.get(widget.id);
+		if (!oldView) {
+			this.rebuild();
+			return;
+		};
+
+		const wasSelected = this._editor.selectedWidgetId === widget.id;
+		this._editor.removeViewControls(oldView);
+		this._views.delete(widget.id);
+		oldView.actor.destroy();
+
+		this._createWidget(widget);
+		this._workspaceIntegration.queueSync();
+
+		if (this._editMode) {
+			this._editor.raiseOverlays();
+			if (wasSelected) {
+				this._editor.selectWidget(widget.id);
+			};
 		};
 	};
 
@@ -258,10 +307,7 @@ export class DesktopRenderer {
 		const theme = {...baseTheme, radius};
 		const surface = WIDGETS.get(widget.type)?.surface;
 		const blurredSurface = theme.blur && surface?.blur !== false;
-		const minSide = Math.min(width, height);
-		const densityClass = minSide < 130
-			? ' widget-density-tiny'
-			: minSide < 185 ? ' widget-density-compact' : '';
+		const densityClass = densityStyleClass(widget.type, width, height);
 		const actorParams = {
 			style_class: `widget widget-${widget.type}${densityClass}`,
 			reactive: true,

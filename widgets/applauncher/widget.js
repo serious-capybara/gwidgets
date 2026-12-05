@@ -234,6 +234,7 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 		grid.destroy_all_children();
 
 		if (apps.length === 0) {
+			const emptyFont = Math.max(8, Math.min(20, Math.round(Math.min(width, height) * 0.065)));
 			const emptyLabel = new St.Label({
 				text: _('No apps configured'),
 				x_align: Clutter.ActorAlign.CENTER,
@@ -241,7 +242,7 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 				x_expand: true,
 				y_expand: true,
 				style_class: 'widget-app-launcher-empty',
-				style: `color: ${textColor};`,
+				style: `color: ${textColor}; font-size: ${emptyFont}px;`,
 			});
 			grid.add_child(emptyLabel);
 			return;

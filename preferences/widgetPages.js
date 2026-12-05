@@ -63,7 +63,7 @@ function createMultiInstanceOverviewPage({settings, type, title, itemLabel, icon
 		matches.forEach((widget, index) => {
 			const group = new Adw.PreferencesGroup({
 				title: `${itemLabel} ${index + 1}`,
-				description: _('Widget ID: %s · Independent data, ratio, and zoom').replace('%s', widget.id),
+				description: _('Widget ID: %s · Independent data and ratio').replace('%s', widget.id),
 			});
 			const rows = createWidgetLayoutRows(settings, {
 				...widget,

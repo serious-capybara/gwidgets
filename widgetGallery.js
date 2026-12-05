@@ -138,8 +138,12 @@ export class WidgetGallery {
 
 		this._editButton = this._makeTextButton(header, '', () => {
 			this._disarmReset();
+			const wasEditing = Boolean(safeCall(this._getEditMode, false));
 			safeCall(this._onEditToggle);
 			this._updateEditButton();
+			if (wasEditing && !safeCall(this._getEditMode, false)) {
+				this.close();
+			};
 		});
 
 		const closeButton = new St.Button({
