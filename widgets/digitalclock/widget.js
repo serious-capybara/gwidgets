@@ -127,7 +127,7 @@ const DigitalClockFace = GObject.registerClass(
 				return GLib.SOURCE_REMOVE;
 			});
 
-			GLib.Source.set_name_by_id(this._repaintTimeoutId, '[widgets] digital clock repaint');
+			GLib.Source.set_name_by_id(this._repaintTimeoutId, '[gwidgets] digital clock repaint');
 		};
 
 		_buildTimeParts(now) {

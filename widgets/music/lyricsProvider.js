@@ -5,7 +5,7 @@ import {warn} from '../../logger.js';
 
 const LRCLIB_URL = 'https://lrclib.net/api/get';
 const LRCLIB_SEARCH_URL = 'https://lrclib.net/api/search';
-const USER_AGENT = 'Widgets-GNOME-Extension/1.0 (https://github.com/TheRealSourcer/widgets)';
+const USER_AGENT = 'gWidgets-GNOME-Extension/1.0 (https://github.com/serious-capybara/gwidgets)';
 const LYRICS_CACHE_LIMIT = 64;
 const LYRICS_CACHE = new Map();
 const EMPTY_ENTRY = {synced: false, lines: []};

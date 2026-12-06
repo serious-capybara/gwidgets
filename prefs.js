@@ -49,11 +49,11 @@ function createSidebarRow(section) {
 	return row;
 }
 
-export default class WidgetsPreferences extends ExtensionPreferences {
+export default class GWidgetsPreferences extends ExtensionPreferences {
 	fillPreferencesWindow(window) {
 		const settings = this.getSettings();
 		window.set_default_size(940, 680);
-		window.set_title(_('Desktop Widgets'));
+		window.set_title(_('gWidgets'));
 
 		const toastOverlay = new Adw.ToastOverlay();
 		const splitView = new Adw.NavigationSplitView({
@@ -119,7 +119,7 @@ export default class WidgetsPreferences extends ExtensionPreferences {
 		}));
 
 		const sidebarPage = new Adw.NavigationPage({
-			title: _('Desktop Widgets'),
+			title: _('gWidgets'),
 			child: sidebarToolbar,
 		});
 

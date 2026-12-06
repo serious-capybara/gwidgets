@@ -193,8 +193,8 @@ function messageWeather(name, summary, hint = null) {
 function infoForLocation(location) {
 	const info = GWeather.Info.new(location);
 
-	info.set_application_id('com.github.TheRealSourcer.Widgets');
-	info.set_contact_info('https://github.com/TheRealSourcer/widgets');
+	info.set_application_id('com.github.serious_capybara.gWidgets');
+	info.set_contact_info('https://github.com/serious-capybara/gwidgets');
 	info.set_enabled_providers(
 		GWeather.Provider.METAR |
 		GWeather.Provider.MET_NO |

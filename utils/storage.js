@@ -1,7 +1,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-const DATA_DIR_NAME = 'widgets@distro.com';
+const DATA_DIR_NAME = 'gwidgets@serious-capybara.com';
 const DIRECTORY_MODE = 0o700;
 const FILE_MODE = 0o600;
 const ensuredDirectories = new Set();

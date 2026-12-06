@@ -141,7 +141,7 @@ export class WorkspaceIntegration {
       return GLib.SOURCE_REMOVE;
     });
 
-    GLib.Source.set_name_by_id(this._overviewSyncId, '[widgets] sync overview previews');
+    GLib.Source.set_name_by_id(this._overviewSyncId, '[gwidgets] sync overview previews');
   };
 
   _cancelSync() {

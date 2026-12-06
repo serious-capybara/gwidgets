@@ -1,0 +1,1359 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the gwidgets@serious-capybara.com package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: gwidgets@serious-capybara.com 0.3.0\n"
+"Report-Msgid-Bugs-To: https://github.com/serious-capybara/gwidgets/issues\n"
+"POT-Creation-Date: 2026-12-06 13:50+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: desktop/catalog.js:75
+msgid "Analog Clock"
+msgstr ""
+
+#: desktop/catalog.js:75 desktop/catalog.js:77
+msgid "Clocks"
+msgstr ""
+
+#: desktop/catalog.js:75
+msgid "An analog clock"
+msgstr ""
+
+#: desktop/catalog.js:77
+msgid "Digital Clock"
+msgstr ""
+
+#: desktop/catalog.js:77
+msgid "A scalable digital time display"
+msgstr ""
+
+#: desktop/catalog.js:79 desktop/catalog.js:81 gallery/catalog.js:28
+#: widgets/events/widget.js:435
+msgid "Calendar"
+msgstr ""
+
+#: desktop/catalog.js:79
+msgid "A compact monthly calendar"
+msgstr ""
+
+#: desktop/catalog.js:81 widgets/events/widget.js:307
+#: widgets/events/widget.js:318
+msgid "Events"
+msgstr ""
+
+#: desktop/catalog.js:81
+msgid "Upcoming events from GNOME Calendar"
+msgstr ""
+
+#: desktop/catalog.js:83
+msgid "Weather"
+msgstr ""
+
+#: desktop/catalog.js:83 desktop/catalog.js:87 desktop/catalog.js:93
+#: desktop/catalog.js:97 gallery/catalog.js:23 gallery/catalog.js:126
+msgid "Information"
+msgstr ""
+
+#: desktop/catalog.js:83
+msgid "Current conditions from GNOME Weather"
+msgstr ""
+
+#: desktop/catalog.js:85 widgets/photos/preferences.js:528
+msgid "Photos"
+msgstr ""
+
+#: desktop/catalog.js:85 desktop/catalog.js:89 gallery/catalog.js:24
+msgid "Media"
+msgstr ""
+
+#: desktop/catalog.js:85
+msgid "Rotating pictures from your photo folders"
+msgstr ""
+
+#: desktop/catalog.js:87
+msgid "Battery"
+msgstr ""
+
+#: desktop/catalog.js:87
+msgid "Computer and Bluetooth battery levels"
+msgstr ""
+
+#: desktop/catalog.js:89
+msgid "Media Player"
+msgstr ""
+
+#: desktop/catalog.js:89
+msgid "MPRIS playback information and controls"
+msgstr ""
+
+#: desktop/catalog.js:91 preferences/widgetPages.js:139
+#: widgets/todo/widget.js:163 widgets/todo/widget.js:202
+msgid "Tasks"
+msgstr ""
+
+#: desktop/catalog.js:91 gallery/catalog.js:25
+msgid "Productivity"
+msgstr ""
+
+#: desktop/catalog.js:91
+msgid "A persistent interactive task list"
+msgstr ""
+
+#: desktop/catalog.js:93 widgets/github/widget.js:943
+msgid "GitHub Activity"
+msgstr ""
+
+#: desktop/catalog.js:93
+msgid "Contribution activity for a public profile"
+msgstr ""
+
+#: desktop/catalog.js:95 preferences/widgetPages.js:152
+#: widgets/applauncher/widget.js:218
+msgid "App Launcher"
+msgstr ""
+
+#: desktop/catalog.js:95 gallery/catalog.js:26
+msgid "Applications"
+msgstr ""
+
+#: desktop/catalog.js:95
+msgid "Quick access to installed applications"
+msgstr ""
+
+#: desktop/catalog.js:97 preferences/widgetPages.js:167
+msgid "Screen Time"
+msgstr ""
+
+#: desktop/catalog.js:97
+msgid "Local focused-application usage history"
+msgstr ""
+
+#: desktop/catalog.js:99
+msgid "Stocks"
+msgstr ""
+
+#: desktop/catalog.js:99 gallery/catalog.js:27
+msgid "Finance"
+msgstr ""
+
+#: desktop/catalog.js:99
+msgid "Market quotes and recent trends"
+msgstr ""
+
+#: desktop/zoomControl.js:247
+msgid "Resize"
+msgstr ""
+
+#: desktop/zoomControl.js:253
+msgid "Resize widget mode"
+msgstr ""
+
+#: desktop/zoomControl.js:257
+msgid "Font"
+msgstr ""
+
+#: desktop/zoomControl.js:263
+msgid "Font size widget mode"
+msgstr ""
+
+#: desktop/zoomControl.js:276
+msgid "Size"
+msgstr ""
+
+#: desktop/zoomControl.js:284
+msgid "Decrease widget zoom"
+msgstr ""
+
+#: desktop/zoomControl.js:285
+msgid "Increase widget zoom"
+msgstr ""
+
+#: desktop/zoomControl.js:305
+msgid "Typography (40% base)"
+msgstr ""
+
+#: desktop/zoomControl.js:311
+msgid "Reset"
+msgstr ""
+
+#: desktop/zoomControl.js:316
+msgid "Reset widget font sizes"
+msgstr ""
+
+#: desktop/zoomControl.js:329
+msgid "Title"
+msgstr ""
+
+#: desktop/zoomControl.js:337
+msgid "Decrease title font size"
+msgstr ""
+
+#: desktop/zoomControl.js:338
+msgid "Increase title font size"
+msgstr ""
+
+#: desktop/zoomControl.js:342
+msgid "Subtitle"
+msgstr ""
+
+#: desktop/zoomControl.js:350
+msgid "Decrease subtitle font size"
+msgstr ""
+
+#: desktop/zoomControl.js:351
+msgid "Increase subtitle font size"
+msgstr ""
+
+#: desktop/zoomControl.js:355
+msgid "Body"
+msgstr ""
+
+#: desktop/zoomControl.js:363
+msgid "Decrease body font size"
+msgstr ""
+
+#: desktop/zoomControl.js:364
+msgid "Increase body font size"
+msgstr ""
+
+#: gallery/card.js:75
+msgid "Added"
+msgstr ""
+
+#: gallery/card.js:83
+msgid "Ratio"
+msgstr ""
+
+#: gallery/card.js:92
+#, javascript-format
+msgid "%s size options"
+msgstr ""
+
+#: gallery/card.js:116
+#, javascript-format
+msgid "Add %s widget to Desktop at %s size"
+msgstr ""
+
+#: gallery/catalog.js:22
+msgid "Time/Clocks"
+msgstr ""
+
+#: gallery/launcher.js:18 preferences/generalPage.js:70
+msgid "Widgets"
+msgstr ""
+
+#: gallery/launcher.js:23
+msgid "Open widget gallery"
+msgstr ""
+
+#: gallery/launcher.js:55 gallery/launcher.js:61 gallery/launcher.js:65
+msgid "Open Widget Gallery"
+msgstr ""
+
+#: gallery/launcher.js:58
+msgid "Extension Settings"
+msgstr ""
+
+#: gallery/launcher.js:61 gallery/launcher.js:65
+msgid "Close Widget Gallery"
+msgstr ""
+
+#: preferences/blurMyShell.js:19
+msgid "Follow System"
+msgstr ""
+
+#: preferences/blurMyShell.js:20
+msgid "Light (White)"
+msgstr ""
+
+#: preferences/blurMyShell.js:21
+msgid "Dark (Black)"
+msgstr ""
+
+#: preferences/blurMyShell.js:26
+msgid "Widget theme"
+msgstr ""
+
+#: preferences/blurMyShell.js:27
+msgid "Switch widgets between white, black, or system appearance"
+msgstr ""
+
+#: preferences/blurMyShell.js:78
+msgid "Connect to Blur My Shell (Window List)"
+msgstr ""
+
+#: preferences/blurMyShell.js:79
+msgid "Checking Blur My Shell settings..."
+msgstr ""
+
+#: preferences/blurMyShell.js:97
+msgid ""
+"Blur My Shell is not installed. Enable once installed to mirror its Window "
+"List blur and pipeline."
+msgstr ""
+
+#: preferences/blurMyShell.js:102
+msgid ""
+"Window List blur is Off in Blur My Shell · Turn it on in Blur My Shell to "
+"blur widgets"
+msgstr ""
+
+#: preferences/blurMyShell.js:107
+#, javascript-format
+msgid "Window List blur is On · Pipeline: %s"
+msgstr ""
+
+#: preferences/generalPage.js:13
+msgid "JSON layout files"
+msgstr ""
+
+#: preferences/generalPage.js:29 prefs.js:73
+msgid "General"
+msgstr ""
+
+#: preferences/generalPage.js:37 preferences/generalPage.js:63
+msgid "Widget Gallery Shortcut"
+msgstr ""
+
+#: preferences/generalPage.js:42
+msgid "Clear shortcut"
+msgstr ""
+
+#: preferences/generalPage.js:49
+msgid "Gallery shortcut cleared"
+msgstr ""
+
+#: preferences/generalPage.js:64
+msgid "Global shortcut to open the widget gallery. Click to change."
+msgstr ""
+
+#: preferences/generalPage.js:71
+msgid "Control how the widget gallery and desktop launcher behave."
+msgstr ""
+
+#: preferences/generalPage.js:77
+msgid "Show panel icon"
+msgstr ""
+
+#: preferences/generalPage.js:78
+msgid "Display the widget gallery button in the GNOME top panel"
+msgstr ""
+
+#: preferences/generalPage.js:83
+msgid "Layout"
+msgstr ""
+
+#: preferences/generalPage.js:84
+msgid ""
+"Manage your saved desktop widget layout. Reset or imported layouts apply on "
+"reload."
+msgstr ""
+
+#: preferences/generalPage.js:88
+msgid "Reset default widgets"
+msgstr ""
+
+#: preferences/generalPage.js:89
+msgid "Restore the default widgets and positions"
+msgstr ""
+
+#: preferences/generalPage.js:98
+msgid "Default widget layout restored"
+msgstr ""
+
+#: preferences/generalPage.js:103
+msgid "Export layout"
+msgstr ""
+
+#: preferences/generalPage.js:104
+msgid "Save the current widget layout to a JSON file"
+msgstr ""
+
+#: preferences/generalPage.js:125
+msgid "Export Widget Layout"
+msgstr ""
+
+#: preferences/generalPage.js:148
+msgid "Layout exported"
+msgstr ""
+
+#: preferences/generalPage.js:151
+msgid "Failed to export layout"
+msgstr ""
+
+#: preferences/generalPage.js:166
+msgid "Import layout"
+msgstr ""
+
+#: preferences/generalPage.js:167
+msgid "Load a widget layout from a JSON file"
+msgstr ""
+
+#: preferences/generalPage.js:180
+msgid "Import Widget Layout"
+msgstr ""
+
+#: preferences/generalPage.js:206
+msgid "Layout imported"
+msgstr ""
+
+#: preferences/generalPage.js:211
+msgid "Invalid layout JSON file"
+msgstr ""
+
+#: preferences/helpers.js:166
+#, javascript-format
+msgid "Single instance (ID: %s)"
+msgstr ""
+
+#: preferences/helpers.js:167
+msgid "Single instance (Not placed on desktop)"
+msgstr ""
+
+#: preferences/helpers.js:229
+msgid "Press a new shortcut"
+msgstr ""
+
+#: preferences/helpers.js:235
+msgid "Press Backspace to clear, or Escape to cancel."
+msgstr ""
+
+#: preferences/helpers.js:295
+msgid "Disabled"
+msgstr ""
+
+#: preferences/widgetPages.js:56 preferences/widgetSizeSection.js:98
+msgid "Not placed on desktop"
+msgstr ""
+
+#: preferences/widgetPages.js:57
+msgid ""
+"Add this widget from the gallery (Super+W) to customize its size, ratio, and "
+"data."
+msgstr ""
+
+#: preferences/widgetPages.js:69
+#, javascript-format
+msgid "Widget ID: %s · Independent data and ratio"
+msgstr ""
+
+#: preferences/widgetPages.js:92 prefs.js:75
+msgid "Analog Clock Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:101 prefs.js:77
+msgid "Calendar Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:110 prefs.js:78
+msgid "Events Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:119 prefs.js:81
+msgid "Battery Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:128 prefs.js:80
+msgid "Photos Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:138 prefs.js:83
+msgid "Tasks Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:142
+msgid ""
+"Multiple instances supported · Each widget saves its own task list and "
+"layout independently."
+msgstr ""
+
+#: preferences/widgetPages.js:151 prefs.js:85
+msgid "App Launcher Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:155
+msgid ""
+"Multiple instances supported · Each launcher saves its own pinned apps and "
+"layout independently."
+msgstr ""
+
+#: preferences/widgetPages.js:162 prefs.js:86
+msgid "Screen Time Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:173
+msgid "Configure local application usage retention"
+msgstr ""
+
+#: preferences/widgetPages.js:180
+msgid "History retention (days)"
+msgstr ""
+
+#: preferences/widgetPages.js:181
+msgid "Number of days of local per-application history to keep"
+msgstr ""
+
+#: preferences/widgetPages.js:192 prefs.js:82
+msgid "Music Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:197
+msgid "Playback Sources"
+msgstr ""
+
+#: preferences/widgetPages.js:203
+msgid "Control which media players appear in the Music widget"
+msgstr ""
+
+#: preferences/widgetPages.js:210
+msgid "Ignore web browsers"
+msgstr ""
+
+#: preferences/widgetPages.js:211
+msgid "Prevent browser media sessions from taking over the Music widget"
+msgstr ""
+
+#: preferences/widgetPages.js:216
+msgid "Hide GNOME media controls"
+msgstr ""
+
+#: preferences/widgetPages.js:217
+msgid "Hide the built-in media cards in the notification list while active"
+msgstr ""
+
+#: preferences/widgetPages.js:222
+msgid "Backdrop"
+msgstr ""
+
+#: preferences/widgetPages.js:227
+msgid "Tint Music with album artwork"
+msgstr ""
+
+#: preferences/widgetPages.js:228
+msgid "Use enlarged, dimmed artwork behind high-contrast playback controls"
+msgstr ""
+
+#: preferences/widgetPages.js:238 prefs.js:79
+msgid "Weather Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:243
+msgid "Weather Location"
+msgstr ""
+
+#: preferences/widgetPages.js:249
+msgid "Set a custom city or sync with GNOME Weather"
+msgstr ""
+
+#: preferences/widgetPages.js:253
+msgid "City name"
+msgstr ""
+
+#: preferences/widgetPages.js:254
+msgid "City for Open-Meteo, for example New York or Tokyo"
+msgstr ""
+
+#: preferences/widgetPages.js:255
+msgid "Weather location updated"
+msgstr ""
+
+#: preferences/widgetPages.js:255 preferences/widgetPages.js:268
+msgid "Using GNOME Weather location"
+msgstr ""
+
+#: preferences/widgetPages.js:260
+msgid "Use GNOME Weather location"
+msgstr ""
+
+#: preferences/widgetPages.js:261
+msgid "Clear custom city and sync with the GNOME Weather app if installed"
+msgstr ""
+
+#: preferences/widgetPages.js:278
+msgid "Forecast Provider"
+msgstr ""
+
+#: preferences/widgetPages.js:282
+msgid "Open-Meteo"
+msgstr ""
+
+#: preferences/widgetPages.js:283
+msgid "Weather and geocoding data powered by Open-Meteo.com"
+msgstr ""
+
+#: preferences/widgetPages.js:295 prefs.js:76
+msgid "Digital Clock Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:300
+msgid "Time Display"
+msgstr ""
+
+#: preferences/widgetPages.js:306
+msgid "Customize Digital Clock formatting"
+msgstr ""
+
+#: preferences/widgetPages.js:311
+msgid "Clock format"
+msgstr ""
+
+#: preferences/widgetPages.js:312
+msgid "Choose a 12-hour or 24-hour clock"
+msgstr ""
+
+#: preferences/widgetPages.js:313
+msgid "12-hour"
+msgstr ""
+
+#: preferences/widgetPages.js:313
+msgid "24-hour"
+msgstr ""
+
+#: preferences/widgetPages.js:322
+msgid "Show seconds"
+msgstr ""
+
+#: preferences/widgetPages.js:323
+msgid "Display seconds when supported by the selected clock size"
+msgstr ""
+
+#: preferences/widgetPages.js:329
+msgid "Show AM/PM"
+msgstr ""
+
+#: preferences/widgetPages.js:330
+msgid "Display the period indicator in 12-hour mode"
+msgstr ""
+
+#: preferences/widgetPages.js:361 prefs.js:84
+msgid "GitHub Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:366
+msgid "Profile and Theme"
+msgstr ""
+
+#: preferences/widgetPages.js:372
+msgid "Configure the public GitHub profile"
+msgstr ""
+
+#: preferences/widgetPages.js:376
+msgid "GitHub username"
+msgstr ""
+
+#: preferences/widgetPages.js:377
+msgid "Public GitHub handle (without @)"
+msgstr ""
+
+#: preferences/widgetPages.js:379
+msgid "GitHub username updated"
+msgstr ""
+
+#: preferences/widgetPages.js:379
+msgid "GitHub username cleared"
+msgstr ""
+
+#: preferences/widgetPages.js:385
+msgid "Use GitHub green colors"
+msgstr ""
+
+#: preferences/widgetPages.js:386
+msgid "Use GitHub’s contribution colors instead of the system accent color"
+msgstr ""
+
+#: preferences/widgetPages.js:396 prefs.js:87
+msgid "Stocks Widget"
+msgstr ""
+
+#: preferences/widgetPages.js:401
+msgid "Watchlist"
+msgstr ""
+
+#: preferences/widgetPages.js:407
+msgid "Add up to 8 market ticker symbols (for example ^GSPC, AAPL, MSFT)"
+msgstr ""
+
+#: preferences/widgetPages.js:412
+msgid "Add ticker symbol"
+msgstr ""
+
+#: preferences/widgetPages.js:425
+msgid "Watchlist updated"
+msgstr ""
+
+#: preferences/widgetPages.js:447
+msgid "Remove symbol"
+msgstr ""
+
+#: preferences/widgetPages.js:460
+msgid "Reset default symbols"
+msgstr ""
+
+#: preferences/widgetPages.js:468
+msgid "Default stock symbols restored"
+msgstr ""
+
+#: preferences/widgetPages.js:485 prefs.js:74
+msgid "Appearance"
+msgstr ""
+
+#: preferences/widgetPages.js:490
+msgid "Widget Theme"
+msgstr ""
+
+#: preferences/widgetPages.js:491
+msgid "Choose light, dark, or system styling for all desktop widgets."
+msgstr ""
+
+#: preferences/widgetPages.js:498
+msgid "Widget Surfaces"
+msgstr ""
+
+#: preferences/widgetPages.js:499
+msgid ""
+"Customize widget transparency, blur, outer stroke, and corner roundness."
+msgstr ""
+
+#: preferences/widgetPages.js:505
+msgid "Translucent blurred widgets"
+msgstr ""
+
+#: preferences/widgetPages.js:506
+msgid ""
+"Make widget surfaces semi-transparent and blur the wallpaper behind them"
+msgstr ""
+
+#: preferences/widgetPages.js:527
+msgid "Widget stroke"
+msgstr ""
+
+#: preferences/widgetPages.js:528
+msgid "Show an outer border stroke around desktop widgets"
+msgstr ""
+
+#: preferences/widgetPages.js:535
+msgid "Widget corner radius (px)"
+msgstr ""
+
+#: preferences/widgetPages.js:536
+msgid "Roundness of widget corners in pixels"
+msgstr ""
+
+#: preferences/widgetPages.js:543
+msgid "Spacing and Margins"
+msgstr ""
+
+#: preferences/widgetPages.js:544
+msgid "Adjust spacing between placed widgets and margins from screen edges."
+msgstr ""
+
+#: preferences/widgetPages.js:550
+msgid "Gap between widgets (px)"
+msgstr ""
+
+#: preferences/widgetPages.js:551
+msgid "Minimum space kept between placed widgets on the desktop"
+msgstr ""
+
+#: preferences/widgetPages.js:559
+msgid "Screen edge margin (px)"
+msgstr ""
+
+#: preferences/widgetPages.js:560
+msgid "Minimum gap kept between placed widgets and the edges of the screen"
+msgstr ""
+
+#: preferences/widgetPages.js:570 prefs.js:88
+msgid "About"
+msgstr ""
+
+#: preferences/widgetPages.js:575 prefs.js:56 prefs.js:122 widgetGallery.js:134
+msgid "gWidgets"
+msgstr ""
+
+#: preferences/widgetPages.js:576
+msgid "Apple-inspired desktop widgets for GNOME Shell"
+msgstr ""
+
+#: preferences/widgetPages.js:582
+msgid "Version"
+msgstr ""
+
+#: preferences/widgetPages.js:591
+msgid "Source code"
+msgstr ""
+
+#: preferences/widgetPages.js:592
+msgid "View gWidgets on GitHub"
+msgstr ""
+
+#: preferences/widgetPages.js:598
+msgid "Report a problem"
+msgstr ""
+
+#: preferences/widgetPages.js:599
+msgid "Open the GitHub issue tracker"
+msgstr ""
+
+#: preferences/widgetPages.js:605
+msgid "Weather data"
+msgstr ""
+
+#: preferences/widgetPages.js:606
+msgid "Powered by Open-Meteo.com"
+msgstr ""
+
+#: preferences/widgetPages.js:614
+msgid "Credits"
+msgstr ""
+
+#: preferences/widgetPages.js:615
+msgid "Built upon open-source GNOME Shell desktop widget projects."
+msgstr ""
+
+#: preferences/widgetPages.js:619
+msgid "TheRealSourcer"
+msgstr ""
+
+#: preferences/widgetPages.js:620
+msgid "Original Widgets author (github.com/TheRealSourcer)"
+msgstr ""
+
+#: preferences/widgetPages.js:626
+msgid "r3nhick"
+msgstr ""
+
+#: preferences/widgetPages.js:627
+msgid "Author of desktop-widgets (github.com/r3nhick)"
+msgstr ""
+
+#: preferences/widgetSizeSection.js:13
+msgid "Aspect ratio"
+msgstr ""
+
+#: preferences/widgetSizeSection.js:14
+msgid "Switch between square, 4:3, portrait 3:4, or wide 20:9"
+msgstr ""
+
+#: preferences/widgetSizeSection.js:78
+msgid "Aspect Ratio"
+msgstr ""
+
+#: preferences/widgetSizeSection.js:96
+msgid "Place this widget from the gallery (Super+W) to adjust its ratio."
+msgstr ""
+
+#: preferences/widgetSizeSection.js:99
+msgid "Open the widget gallery (Super+W) to add this widget."
+msgstr ""
+
+#: preferences/widgetSizeSection.js:106
+msgid ""
+"Choose this widget’s aspect ratio here. Select any widget in Super+W edit "
+"mode to adjust its zoom."
+msgstr ""
+
+#: widgetGallery.js:89
+msgid "Widget gallery"
+msgstr ""
+
+#: widgetGallery.js:99
+msgid "Choose a widget"
+msgstr ""
+
+#: widgetGallery.js:157
+msgid "Close"
+msgstr ""
+
+#: widgetGallery.js:170 widgetGallery.js:171
+msgid "Search widgets"
+msgstr ""
+
+#: widgetGallery.js:216 widgetGallery.js:473
+msgid "Reset Layout"
+msgstr ""
+
+#: widgetGallery.js:219
+msgid "Confirm Reset"
+msgstr ""
+
+#: widgetGallery.js:225
+msgid "Confirm reset layout"
+msgstr ""
+
+#: widgetGallery.js:242
+msgid "Open widget settings"
+msgstr ""
+
+#: widgetGallery.js:316
+msgid "No widgets found"
+msgstr ""
+
+#: widgetGallery.js:341
+#, javascript-format
+msgid "%s widgets"
+msgstr ""
+
+#: widgetGallery.js:455
+msgid "Done"
+msgstr ""
+
+#: widgetGallery.js:455
+msgid "Edit"
+msgstr ""
+
+#: widgetGallery.js:457
+msgid "Finish editing widgets"
+msgstr ""
+
+#: widgetGallery.js:458
+msgid "Edit widgets"
+msgstr ""
+
+#: widgetGallery.js:476
+msgid "Reset widget layout"
+msgstr ""
+
+#: widgets/applauncher/widget.js:218
+#, javascript-format
+msgid "Could not launch %s"
+msgstr ""
+
+#: widgets/applauncher/widget.js:239
+msgid "No apps configured"
+msgstr ""
+
+#: widgets/digitalclock/widget.js:147
+msgid "AM"
+msgstr ""
+
+#: widgets/digitalclock/widget.js:147
+msgid "PM"
+msgstr ""
+
+#: widgets/events/widget.js:142
+msgid "Untitled event"
+msgstr ""
+
+#: widgets/events/widget.js:208 widgets/events/widget.js:408
+#: widgets/github/widget.js:590
+msgid "Today"
+msgstr ""
+
+#: widgets/events/widget.js:211
+msgid "Tomorrow"
+msgstr ""
+
+#: widgets/events/widget.js:218
+msgid "All day"
+msgstr ""
+
+#: widgets/events/widget.js:226
+#, javascript-format
+msgid "%s – %s"
+msgstr ""
+
+#: widgets/events/widget.js:326
+msgid "Next 7 days"
+msgstr ""
+
+#: widgets/events/widget.js:526 widgets/events/widget.js:651
+#: widgets/events/widget.js:680
+msgid "No upcoming events"
+msgstr ""
+
+#: widgets/events/widget.js:526 widgets/events/widget.js:651
+#: widgets/events/widget.js:680
+msgid "Nothing scheduled in the next 7 days."
+msgstr ""
+
+#: widgets/events/widget.js:634
+msgid "Calendar service unavailable"
+msgstr ""
+
+#: widgets/events/widget.js:635
+msgid "Set up GNOME Calendar and make sure Evolution Data Server is installed."
+msgstr ""
+
+#: widgets/events/widget.js:646
+msgid "No calendars found"
+msgstr ""
+
+#: widgets/events/widget.js:646
+msgid "Open GNOME Calendar to add a calendar or account."
+msgstr ""
+
+#: widgets/events/widget.js:648 widgets/events/widget.js:666
+msgid "Couldn’t load events"
+msgstr ""
+
+#: widgets/events/widget.js:648
+msgid "Open GNOME Calendar and check your calendar accounts."
+msgstr ""
+
+#: widgets/events/widget.js:658 widgets/events/widget.js:687
+msgid "Loading events…"
+msgstr ""
+
+#: widgets/events/widget.js:667
+msgid "Open GNOME Calendar and check that its calendar service is available."
+msgstr ""
+
+#: widgets/github/widget.js:55 widgets/screentime/widget.js:48
+msgid "Jan"
+msgstr ""
+
+#: widgets/github/widget.js:55 widgets/screentime/widget.js:48
+msgid "Feb"
+msgstr ""
+
+#: widgets/github/widget.js:55 widgets/screentime/widget.js:48
+msgid "Mar"
+msgstr ""
+
+#: widgets/github/widget.js:55 widgets/screentime/widget.js:48
+msgid "Apr"
+msgstr ""
+
+#: widgets/github/widget.js:55 widgets/screentime/widget.js:48
+msgid "May"
+msgstr ""
+
+#: widgets/github/widget.js:55 widgets/screentime/widget.js:48
+msgid "Jun"
+msgstr ""
+
+#: widgets/github/widget.js:56 widgets/screentime/widget.js:49
+msgid "Jul"
+msgstr ""
+
+#: widgets/github/widget.js:56 widgets/screentime/widget.js:49
+msgid "Aug"
+msgstr ""
+
+#: widgets/github/widget.js:56 widgets/screentime/widget.js:49
+msgid "Sep"
+msgstr ""
+
+#: widgets/github/widget.js:56 widgets/screentime/widget.js:49
+msgid "Oct"
+msgstr ""
+
+#: widgets/github/widget.js:56 widgets/screentime/widget.js:49
+msgid "Nov"
+msgstr ""
+
+#: widgets/github/widget.js:56 widgets/screentime/widget.js:49
+msgid "Dec"
+msgstr ""
+
+#: widgets/github/widget.js:60
+msgid "Mon"
+msgstr ""
+
+#: widgets/github/widget.js:61
+msgid "Wed"
+msgstr ""
+
+#: widgets/github/widget.js:62
+msgid "Fri"
+msgstr ""
+
+#: widgets/github/widget.js:63
+msgid "M"
+msgstr ""
+
+#: widgets/github/widget.js:64
+msgid "W"
+msgstr ""
+
+#: widgets/github/widget.js:65
+msgid "F"
+msgstr ""
+
+#: widgets/github/widget.js:264 widgets/github/widget.js:788
+msgid "Click to set username"
+msgstr ""
+
+#: widgets/github/widget.js:290
+msgid "Set user"
+msgstr ""
+
+#: widgets/github/widget.js:290
+msgid "Click username to configure"
+msgstr ""
+
+#: widgets/github/widget.js:364
+msgid "Less"
+msgstr ""
+
+#: widgets/github/widget.js:382
+msgid "More"
+msgstr ""
+
+#: widgets/github/widget.js:591
+msgid "Current streak"
+msgstr ""
+
+#: widgets/github/widget.js:592
+msgid "Longest streak"
+msgstr ""
+
+#: widgets/github/widget.js:637
+msgid "Fetching…"
+msgstr ""
+
+#: widgets/github/widget.js:698 widgets/github/widget.js:929
+#, javascript-format
+msgid "%s commits"
+msgstr ""
+
+#: widgets/github/widget.js:702
+#, javascript-format
+msgid "Synced %s"
+msgstr ""
+
+#: widgets/github/widget.js:721 widgets/github/widget.js:931
+msgid "Cached"
+msgstr ""
+
+#: widgets/github/widget.js:721
+msgid "Error"
+msgstr ""
+
+#: widgets/github/widget.js:722
+msgid "Offline — cached"
+msgstr ""
+
+#: widgets/github/widget.js:722
+msgid "Error loading"
+msgstr ""
+
+#: widgets/github/widget.js:812
+msgid "Invalid GitHub username"
+msgstr ""
+
+#: widgets/github/widget.js:931
+msgid "Cached offline"
+msgstr ""
+
+#: widgets/github/widget.js:943
+msgid "Preview"
+msgstr ""
+
+#: widgets/music/card.js:631 widgets/music/card.js:672
+msgid "Connected device"
+msgstr ""
+
+#: widgets/music/card.js:632
+msgid "Unknown artist"
+msgstr ""
+
+#: widgets/music/card.js:632
+msgid "Playing on phone"
+msgstr ""
+
+#: widgets/music/card.js:635
+msgid "Nothing playing"
+msgstr ""
+
+#: widgets/music/card.js:636
+msgid "Start playback in a media app"
+msgstr ""
+
+#: widgets/music/card.js:672
+msgid "Lyrics"
+msgstr ""
+
+#: widgets/music/lyricsView.js:191 widgets/music/lyricsView.js:231
+msgid "LRCLIB • Tap a lyric to seek"
+msgstr ""
+
+#: widgets/music/lyricsView.js:225
+msgid "Lyrics powered by LRCLIB"
+msgstr ""
+
+#: widgets/music/lyricsView.js:227
+msgid "LRCLIB • Unsynced lyrics"
+msgstr ""
+
+#: widgets/music/lyricsView.js:229
+msgid "Device playback • Seeking unsupported"
+msgstr ""
+
+#: widgets/music/lyricsView.js:455
+msgid "Loading lyrics…"
+msgstr ""
+
+#: widgets/music/lyricsView.js:457
+msgid "Play a song to view synced lyrics"
+msgstr ""
+
+#: widgets/music/lyricsView.js:458
+msgid "No lyrics found for this track"
+msgstr ""
+
+#: widgets/photos/preferences.js:182
+msgid "Small"
+msgstr ""
+
+#: widgets/photos/preferences.js:183 widgets/photos/preferences.js:186
+msgid "Wide"
+msgstr ""
+
+#: widgets/photos/preferences.js:184
+msgid "Large"
+msgstr ""
+
+#: widgets/photos/preferences.js:263
+msgid "Image files"
+msgstr ""
+
+#: widgets/photos/preferences.js:295
+#, javascript-format
+msgid "Photo Frame %d"
+msgstr ""
+
+#: widgets/photos/preferences.js:296
+msgid "Independent slideshow, photos, and ratio"
+msgstr ""
+
+#: widgets/photos/preferences.js:303
+msgid "Enable slideshow"
+msgstr ""
+
+#: widgets/photos/preferences.js:304
+msgid "Cycle through photos automatically for this frame"
+msgstr ""
+
+#: widgets/photos/preferences.js:309
+msgid "Slideshow interval (seconds)"
+msgstr ""
+
+#: widgets/photos/preferences.js:310
+msgid "Time between automatic photo changes"
+msgstr ""
+
+#: widgets/photos/preferences.js:362
+msgid "Photo sources"
+msgstr ""
+
+#: widgets/photos/preferences.js:363
+msgid "Select folders or individual images for this frame"
+msgstr ""
+
+#: widgets/photos/preferences.js:375
+msgid "Add Folder"
+msgstr ""
+
+#: widgets/photos/preferences.js:377
+msgid "Select a folder of photos"
+msgstr ""
+
+#: widgets/photos/preferences.js:383
+msgid "Add Photos"
+msgstr ""
+
+#: widgets/photos/preferences.js:385
+msgid "Select one or more image files"
+msgstr ""
+
+#: widgets/photos/preferences.js:395
+msgid "Select Photo Folder"
+msgstr ""
+
+#: widgets/photos/preferences.js:425
+msgid "Select Photos"
+msgstr ""
+
+#: widgets/photos/preferences.js:462
+msgid "Using default folder"
+msgstr ""
+
+#: widgets/photos/preferences.js:482
+msgid "Remove photo source"
+msgstr ""
+
+#: widgets/photos/preferences.js:529
+msgid ""
+"Multiple Photos widgets supported · Each widget can have its own slideshow "
+"and photos."
+msgstr ""
+
+#: widgets/photos/preferences.js:532
+msgid "No Photos widgets placed on desktop"
+msgstr ""
+
+#: widgets/photos/preferences.js:533
+msgid ""
+"Add a Photos widget from the Widget Gallery (Super+W) to customize it here."
+msgstr ""
+
+#: widgets/photos/widget.js:94
+msgid "No photos found"
+msgstr ""
+
+#: widgets/photos/widget.js:101
+msgid "Add photos in Preferences"
+msgstr ""
+
+#: widgets/screentime/widget.js:74
+#, javascript-format
+msgid "%sh %sm"
+msgstr ""
+
+#: widgets/screentime/widget.js:76
+#, javascript-format
+msgid "%sm"
+msgstr ""
+
+#: widgets/screentime/widget.js:493
+msgid "No activity recorded"
+msgstr ""
+
+#: widgets/todo/widget.js:27
+msgid "Make tea"
+msgstr ""
+
+#: widgets/todo/widget.js:28
+msgid "Make cake"
+msgstr ""
+
+#: widgets/todo/widget.js:29
+msgid "Linux os"
+msgstr ""
+
+#: widgets/todo/widget.js:142
+msgid "Add task"
+msgstr ""
+
+#: widgets/todo/widget.js:246
+msgid "New task…"
+msgstr ""
+
+#: widgets/todo/widget.js:266
+msgid "Save task"
+msgstr ""
+
+#: widgets/todo/widget.js:366
+msgid "1 remaining"
+msgstr ""
+
+#: widgets/todo/widget.js:367
+#, javascript-format
+msgid "%s remaining"
+msgstr ""
+
+#: widgets/todo/widget.js:379
+msgid "No tasks yet"
+msgstr ""

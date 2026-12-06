@@ -131,7 +131,7 @@ export class WidgetGallery {
 		});
 		header.add_child(titles);
 		titles.add_child(new St.Label({
-			text: _('Widgets'),
+			text: _('gWidgets'),
 			style_class: 'widget-gallery-title',
 			y_align: Clutter.ActorAlign.CENTER,
 		}));

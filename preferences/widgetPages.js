@@ -20,10 +20,11 @@ const MAX_STOCK_SYMBOLS = 8;
 const WIDGET_GAP_KEY = 'layout-widget-gap';
 const EDGE_MARGIN_KEY = 'layout-edge-margin';
 
-const PROJECT_URL = 'https://extensions.gnome.org/extension/10607/widgets/';
-const SOURCE_URL = 'https://github.com/TheRealSourcer/widgets';
+const SOURCE_URL = 'https://github.com/serious-capybara/gwidgets';
 const ISSUES_URL = `${SOURCE_URL}/issues`;
 const OPEN_METEO_URL = 'https://open-meteo.com/';
+const UPSTREAM_AUTHOR_URL = 'https://github.com/TheRealSourcer';
+const CONTRIBUTOR_URL = 'https://github.com/r3nhick';
 
 function createMultiInstanceOverviewPage({settings, type, title, itemLabel, iconName, description, defaultRatio = '4:3', _}) {
 	const page = new Adw.PreferencesPage({title, icon_name: iconName});
@@ -571,8 +572,8 @@ export function createAboutPage({window, metadata, _}) {
 	});
 
 	const infoGroup = new Adw.PreferencesGroup({
-		title: _('Desktop Widgets'),
-		description: _('Widgets for GNOME Shell'),
+		title: _('gWidgets'),
+		description: _('Apple-inspired desktop widgets for GNOME Shell'),
 	});
 
 	const versionName = metadata?.['version-name'] ?? (metadata?.version ? String(metadata.version) : null);
@@ -587,15 +588,8 @@ export function createAboutPage({window, metadata, _}) {
 
 	infoGroup.add(createLinkRow(
 		window,
-		_('Project page'),
-		_('View the extension on extensions.gnome.org'),
-		'web-browser-symbolic',
-		PROJECT_URL
-	));
-	infoGroup.add(createLinkRow(
-		window,
 		_('Source code'),
-		_('View and contribute on GitHub'),
+		_('View gWidgets on GitHub'),
 		'folder-publicshare-symbolic',
 		SOURCE_URL
 	));
@@ -615,5 +609,25 @@ export function createAboutPage({window, metadata, _}) {
 	));
 
 	page.add(infoGroup);
+
+	const creditsGroup = new Adw.PreferencesGroup({
+		title: _('Credits'),
+		description: _('Built upon open-source GNOME Shell desktop widget projects.'),
+	});
+	creditsGroup.add(createLinkRow(
+		window,
+		_('TheRealSourcer'),
+		_('Original Widgets author (github.com/TheRealSourcer)'),
+		'system-users-symbolic',
+		UPSTREAM_AUTHOR_URL
+	));
+	creditsGroup.add(createLinkRow(
+		window,
+		_('r3nhick'),
+		_('Author of desktop-widgets (github.com/r3nhick)'),
+		'system-users-symbolic',
+		CONTRIBUTOR_URL
+	));
+	page.add(creditsGroup);
 	return page;
 }

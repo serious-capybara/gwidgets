@@ -64,7 +64,7 @@ export class WidgetResources {
 				return true;
 			};
 
-			const cacheDir = GLib.build_filenamev([GLib.get_user_cache_dir(), 'widgets@distro.com']);
+			const cacheDir = GLib.build_filenamev([GLib.get_user_cache_dir(), 'gwidgets@serious-capybara.com']);
 			GLib.mkdir_with_parents(cacheDir, 0o755);
 			const bundlePath = GLib.build_filenamev([cacheDir, 'widgets-bundle.css']);
 			const bundleFile = Gio.File.new_for_path(bundlePath);
