@@ -6,8 +6,7 @@ import Soup from 'gi://Soup?version=3.0';
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
 import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
-import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
-
+import {VERTICAL, HORIZONTAL, setScrollViewChild} from '../../compatibility.js';
 import {
 	getDataDir,
 	loadJsonFromFileAsync,
@@ -15,6 +14,17 @@ import {
 	saveJsonToFile,
 } from '../../utils/storage.js';
 import {parseCssColor} from '../../utils/colors.js';
+import {
+	REFRESH_SECONDS,
+	REFRESH_MS,
+	configuredSymbols,
+	validCachedQuote,
+	missingSymbols,
+	formatValue,
+	formatChange,
+	previewQuotesForSymbols,
+	fetchYahooQuotes,
+} from './quotes.js';
 
 export const type = 'stocks';
 export const label = 'Stocks';
@@ -22,136 +32,17 @@ export const stylesheet = 'widgets/stocks/stylesheet.css';
 export const defaultSize = '4:3';
 export const supportedSizes = SUPPORTED_RATIOS;
 
-const DEFAULT_SYMBOLS = ['^GSPC', '^IXIC', 'AAPL'];
-const REFRESH_SECONDS = 15 * 60;
-const REFRESH_MS = REFRESH_SECONDS * 1000;
-const HTTP_OK = 200;
-const MAX_SYMBOLS = 8;
-const decoder = new TextDecoder('utf-8');
-
 function clamp(value, minimum, maximum) {
 	return Math.max(minimum, Math.min(maximum, value));
 };
 
-function configuredSymbols(settings) {
-	let values = DEFAULT_SYMBOLS;
-
-	try {
-		const configured = settings?.get_strv('stocks-symbols') ?? [];
-
-		if (configured.length > 0) {
-			values = configured;
-		};
-	} catch (_error) {
-	};
-
-	const unique = [];
-	const seen = new Set();
-
-	for (const value of values) {
-		const symbol = String(value ?? '').trim().toUpperCase();
-
-		if (!symbol || symbol.length > 32 || seen.has(symbol)) {
-			continue;
-		};
-
-		seen.add(symbol);
-		unique.push(symbol);
-		if (unique.length === MAX_SYMBOLS) {
-			break;
-		};
-	};
-
-	return unique.length > 0 ? unique : [...DEFAULT_SYMBOLS];
-};
-
-function numberOrNull(value) {
-	if (value === null || value === undefined || value === '') {
-		return null;
-	};
-	const number = Number(value);
-
-	return Number.isFinite(number) ? number : null;
-};
-
-function parseQuote(payload, requestedSymbol) {
-	const result = payload?.chart?.result?.[0];
-	const meta = result?.meta;
-	const rawCloses = result?.indicators?.quote?.[0]?.close;
-
-	if (!meta || !Array.isArray(rawCloses)) {
-		throw new Error('Yahoo response did not contain chart data');
-	};
-
-	const closes = rawCloses
-		.map(numberOrNull)
-		.filter(value => value !== null);
-	const value = numberOrNull(meta.regularMarketPrice) ?? closes.at(-1) ?? null;
-	const previousClose = numberOrNull(meta.chartPreviousClose) ??
-		numberOrNull(meta.previousClose) ??
-		(closes.length > 1 ? closes.at(-2) : null);
-
-	if (value === null) {
-		throw new Error('Yahoo response did not contain a current value');
-	};
-
-	if (closes.length === 0 || closes.at(-1) !== value) {
-		closes.push(value);
-	};
-
-	const change = previousClose === null ? null : value - previousClose;
-	const changePercent = previousClose === null || previousClose === 0
-		? null
-		: change / previousClose * 100;
-
-	return {
-		symbol: String(meta.symbol || requestedSymbol),
-		name: String(meta.shortName || meta.longName || meta.symbol || requestedSymbol),
-		value,
-		change,
-		changePercent,
-		closes: closes.slice(-30),
-	};
-};
-
-function validCachedQuote(value) {
-	return value && typeof value.symbol === 'string' && typeof value.name === 'string' &&
-		Number.isFinite(value.value) && Array.isArray(value.closes);
-};
-
-function formatValue(value) {
-	if (!Number.isFinite(value)) {
-		return '—';
-	};
-
-	const magnitude = Math.abs(value);
-	const maximumFractionDigits = magnitude >= 100 ? 2 : magnitude >= 1 ? 2 : 4;
-
-	return new Intl.NumberFormat(undefined, {
-		maximumFractionDigits,
-		minimumFractionDigits: magnitude >= 1000 ? 0 : 2,
-	}).format(value);
-};
-
-function formatChange(change, percent) {
-	if (!Number.isFinite(change) || !Number.isFinite(percent)) {
-		return '—';
-	};
-
-	const sign = change > 0 ? '+' : change < 0 ? '−' : '';
-	const absolute = formatValue(Math.abs(change));
-
-	return `${sign}${absolute}  ${sign}${Math.abs(percent).toFixed(2)}%`;
-};
-
-function setEllipsize(label) {
-	label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-	label.clutter_text.single_line_mode = true;
+function setEllipsize(labelWidget) {
+	labelWidget.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+	labelWidget.clutter_text.single_line_mode = true;
 };
 
 function colorComponents(cssColor) {
 	const parsed = parseCssColor(cssColor);
-
 	return [parsed.r, parsed.g, parsed.b, parsed.a ?? 1];
 };
 
@@ -168,7 +59,7 @@ function createSparkline(width, height, color) {
 	drawingArea.connectObject('repaint', area => {
 		const context = area.get_context();
 		const [surfaceWidth, surfaceHeight] = area.get_surface_size();
-		const values = area._stockValues.filter(Number.isFinite);
+		const values = Array.isArray(area._stockValues) ? area._stockValues.filter(Number.isFinite) : [];
 
 		if (values.length > 1 && surfaceWidth > 2 && surfaceHeight > 2) {
 			const minimum = Math.min(...values);
@@ -211,7 +102,8 @@ function layoutForDimensions(width, height, symbolCount, theme = null) {
 	const availableRowsHeight = Math.max(24, contentHeight - headerHeight - statusHeight - (tiny ? 4 : 8));
 	const targetRowHeight = clamp(Math.round(Math.max(24, typo.subheading + typo.caption + 10)), 24, 66);
 	const visibleRows = clamp(Math.floor(availableRowsHeight / targetRowHeight), 1, symbolCount);
-	const rowHeight = Math.max(20, Math.floor(availableRowsHeight / visibleRows));
+	const listGap = 2;
+	const rowHeight = Math.max(20, Math.floor((availableRowsHeight - Math.max(0, visibleRows - 1) * listGap) / visibleRows));
 	const showSparkline = contentWidth >= 145;
 	const compact = contentWidth < 220;
 	const sparkWidth = showSparkline ? clamp(Math.round(contentWidth * (compact ? 0.22 : 0.27)), 28, 150) : 0;
@@ -283,11 +175,12 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 		'Loading…',
 		'widget-stocks-status',
 		`color: ${theme.muted}; font-size: ${layout.statusFont}px;`);
+	const scrollable = symbols.length > layout.visibleRows;
 	const list = new St.BoxLayout({
 		...VERTICAL,
 		style_class: 'widget-stocks-list',
 		x_expand: true,
-		y_expand: true,
+		y_expand: !scrollable,
 	});
 
 	body.set_clip_to_allocation(true);
@@ -295,18 +188,31 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 	header.add_child(title);
 	header.add_child(new St.Widget({x_expand: true}));
 	content.add_child(header);
-	content.add_child(list);
+	if (scrollable) {
+		const scrollView = new St.ScrollView({
+			style_class: 'vfade',
+			enable_mouse_scrolling: true,
+			x_expand: true,
+			y_expand: true,
+		});
+		scrollView.set_policy(St.PolicyType.NEVER, St.PolicyType.EXTERNAL);
+		setScrollViewChild(scrollView, list);
+		content.add_child(scrollView);
+	} else {
+		content.add_child(list);
+	};
 	if (layout.showStatus) {
 		content.add_child(status);
 	};
 	body.add_child(content);
 
-	for (const symbol of symbols.slice(0, layout.visibleRows)) {
+	for (const symbol of symbols) {
 		const row = new St.BoxLayout({
 			...HORIZONTAL,
 			style_class: 'widget-stocks-row',
 			x_expand: true,
-			y_expand: true,
+			y_expand: !scrollable,
+			...(scrollable ? {height: layout.rowHeight} : {}),
 			y_align: Clutter.ActorAlign.CENTER,
 		});
 		const identity = new St.BoxLayout({
@@ -363,18 +269,17 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 	};
 
 	function trendColor(quote) {
-		if (!Number.isFinite(quote?.change) || quote.change === 0) {
-			return flatColor;
-		};
-
+		if (!Number.isFinite(quote?.change) || quote.change === 0) return flatColor;
 		return quote.change > 0 ? risingColor : fallingColor;
 	};
 
-	function updateRows() {
+	function updateRows(failedSymbols = null) {
 		for (const [configuredSymbol, actors] of rows) {
 			const quote = state.quotes.get(configuredSymbol);
-
 			if (!quote) {
+				if (failedSymbols?.has(configuredSymbol)) {
+					actors.nameLabel.text = 'Quote unavailable';
+				};
 				continue;
 			};
 
@@ -396,7 +301,7 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 
 	function scheduleRefresh(delaySeconds = REFRESH_SECONDS) {
 		if (state.timerId) {
-			GLib.source_remove(state.timerId);
+			GLib.Source.remove(state.timerId);
 		};
 
 		state.timerId = GLib.timeout_add_seconds(
@@ -404,85 +309,60 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 			Math.max(1, Math.ceil(delaySeconds)),
 			() => {
 				state.timerId = 0;
-				if (!active()) {
-					return GLib.SOURCE_REMOVE;
-				};
-				fetchQuotes();
+				if (!active()) return GLib.SOURCE_REMOVE;
+				fetchQuotes(symbols);
 				return GLib.SOURCE_REMOVE;
 			});
 	};
 
-	function finishFetch(generation, received, failures) {
+	function finishFetch(generation, received, failed, failures, preservedUpdatedAt = null) {
 		if (!active() || generation !== state.generation) return;
 
 		for (const [symbol, quote] of received) {
 			state.quotes.set(symbol, quote);
 		};
-		updateRows();
+		updateRows(failed);
 
+		const savedAt = preservedUpdatedAt ?? Date.now();
 		if (received.size > 0) {
-			const updatedAt = Date.now();
 			saveJsonToFile(cachePath, {
-				updatedAt,
+				updatedAt: savedAt,
 				quotes: Object.fromEntries(state.quotes),
 			});
-			setStatus(failures > 0 ? 'Updated partially' : `Updated ${new Date(updatedAt).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`);
+			setStatus(failures > 0
+				? 'Updated partially'
+				: `Updated ${new Date(Date.now()).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`);
+		} else if (preservedUpdatedAt !== null && state.quotes.size > 0) {
+			setStatus('Some quotes unavailable');
 		} else {
 			setStatus(state.quotes.size > 0 ? 'Offline — showing cached data' : 'Offline — quotes unavailable');
 		};
-		scheduleRefresh();
+
+		const nextDelay = preservedUpdatedAt !== null
+			? Math.max(5, (REFRESH_MS - Math.max(0, Date.now() - preservedUpdatedAt)) / 1000)
+			: REFRESH_SECONDS;
+		scheduleRefresh(nextDelay);
 	};
 
-	function fetchQuotes() {
-		if (!active()) return;
+	function fetchQuotes(targetSymbols = symbols, preservedUpdatedAt = null) {
+		if (!active() || !session) return;
 
 		const generation = ++state.generation;
-		const received = new Map();
-		let remaining = symbols.length;
-		let failures = 0;
-
 		setStatus(state.quotes.size > 0 ? 'Refreshing…' : 'Loading quotes…');
-
-		for (const symbol of symbols) {
-			const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=1mo`;
-			const message = Soup.Message.new('GET', url);
-
-			session.send_and_read_async(
-				message,
-				GLib.PRIORITY_DEFAULT,
-				state.cancellable,
-				(source, result) => {
-					try {
-						const bytes = source.send_and_read_finish(result);
-
-						if (!active() || generation !== state.generation) return;
-						if (message.get_status() !== HTTP_OK) {
-							throw new Error(`HTTP ${message.get_status()}`);
-						};
-
-						const payload = JSON.parse(decoder.decode(bytes.get_data()));
-						received.set(symbol, parseQuote(payload, symbol));
-					} catch (error) {
-						const cancelled = error instanceof GLib.Error && error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED);
-
-						if (!cancelled) {
-							failures++;
-						};
-					} finally {
-						remaining--;
-						if (remaining === 0) {
-							finishFetch(generation, received, failures);
-						};
-					};
-        }
-      );
-		};
+		fetchYahooQuotes({
+			session,
+			symbols: targetSymbols,
+			cancellable: state.cancellable,
+			isValid: () => active() && generation === state.generation,
+			onDone: (received, failed, failures) =>
+				finishFetch(generation, received, failed, failures, preservedUpdatedAt),
+		});
 	};
 
 	content.connectObject('destroy', () => {
 		state.generation++;
 		if (state.timerId) {
-			GLib.source_remove(state.timerId);
+			GLib.Source.remove(state.timerId);
 			state.timerId = 0;
 		};
 		state.cancellable.cancel();
@@ -493,21 +373,9 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 	}, content);
 
 	if (isPreview) {
-		const sampleQuotes = [
-			{price: 5984.2, changePercent: 0.64, currency: 'USD', name: 'S&P 500'},
-			{price: 19430.5, changePercent: 0.92, currency: 'USD', name: 'NASDAQ'},
-			{price: 234.15, changePercent: -0.35, currency: 'USD', name: 'Apple Inc.'},
-		];
-		symbols.forEach((symbol, index) => {
-			const sample = sampleQuotes[index % sampleQuotes.length];
-			state.quotes.set(symbol, {
-				symbol,
-				name: sample.name,
-				price: sample.price,
-				changePercent: sample.changePercent,
-				currency: sample.currency,
-			});
-		});
+		for (const [symbol, quote] of previewQuotesForSymbols(symbols)) {
+			state.quotes.set(symbol, quote);
+		};
 		updateRows();
 		setStatus('Market preview');
 		return;
@@ -529,12 +397,15 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 
 		const updatedAt = Number(cached?.updatedAt);
 		const age = Number.isFinite(updatedAt) ? Date.now() - updatedAt : REFRESH_MS;
+		const missing = missingSymbols(symbols, state.quotes);
 
-		if (state.quotes.size > 0 && age < REFRESH_MS) {
+		if (state.quotes.size === 0 || age >= REFRESH_MS) {
+			fetchQuotes(symbols);
+		} else if (missing.length > 0) {
+			fetchQuotes(missing, updatedAt);
+		} else {
 			setStatus('Cached — refresh scheduled');
 			scheduleRefresh((REFRESH_MS - Math.max(0, age)) / 1000);
-		} else {
-			fetchQuotes();
 		};
 	}, state.cancellable);
 };
