@@ -2,15 +2,30 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
-
 import Soup from 'gi://Soup?version=3.0';
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
-import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
+import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {getDataDir, loadJsonFromFileAsync, saveJsonToFile} from '../../utils/storage.js';
-import {parseCssColor, cssColorToRgba} from '../../utils/colors.js';
+import {cssColorToRgba} from '../../utils/colors.js';
+import {
+	profileUrlFor,
+	normalizeUsername,
+	isValidUsername,
+	storageId,
+	fetchGithubContributions,
+	loadGithubAvatar,
+} from './api.js';
+import {
+	EMPTY_CELL_COLOR,
+	formatCount,
+	computeStats,
+	computeGithubLayout,
+	createHeatmapView,
+	createStatsView,
+} from './heatmap.js';
 
 export const type = 'github';
 export const label = 'GitHub Activity';
@@ -18,17 +33,7 @@ export const stylesheet = 'widgets/github/stylesheet.css';
 export const defaultSize = '20:9';
 export const supportedSizes = SUPPORTED_RATIOS;
 
-const profileUrlFor = username => `https://github.com/${encodeURIComponent(username)}`;
-
-function normalizeUsername(value) {
-	return String(value ?? '').trim().replace(/^@/, '');
-};
-
-function isValidUsername(value) {
-	return value.length >= 1 && value.length <= 39 &&
-        /^[A-Za-z0-9-]+$/.test(value) && !value.startsWith('-') &&
-        !value.endsWith('-') && !value.includes('--');
-};
+const REFRESH_INTERVAL = 600;
 
 function settingBoolean(settings, key, fallback = false) {
 	return settings?.get_boolean(key) ?? fallback;
@@ -38,173 +43,27 @@ function settingString(settings, key) {
 	return settings?.get_string(key) ?? '';
 };
 
-function storageId(value) {
-	const safe = String(value ?? '').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80);
-	return safe || 'default';
-};
-
-
-const DAY_LABEL_ROWS = { 1: 'Mon', 3: 'Wed', 5: 'Fri' };
-const DAY_LABEL_ROWS_MINI = { 1: 'M', 3: 'W', 5: 'F' };
-const REFRESH_INTERVAL = 600;
-const HTTP_OK = 200;
-const WIDGET_PADDING = 16;
-const GITHUB_GREEN_COLORS = ['#39d353', '#26a641', '#006d32', '#0e4429'];
-
-const monthNames = () =>
-	[_('Jan'), _('Feb'), _('Mar'), _('Apr'), _('May'), _('Jun'),
-		_('Jul'), _('Aug'), _('Sep'), _('Oct'), _('Nov'), _('Dec')];
-
-const translateDayRows = rows => {
-	const labels = {
-		Mon: _('Mon'),
-		Wed: _('Wed'),
-		Fri: _('Fri'),
-		M: _('M'),
-		W: _('W'),
-		F: _('F'),
-	};
-	return Object.fromEntries(
-		Object.entries(rows).map(([day, label]) => [day, labels[label] ?? label]));
-};
-
-const decoder = new TextDecoder();
-
-function contributionLevel(count) {
-	if (count >= 10) {
-		return 4;
-	};
-	if (count >= 6) {
-		return 3;
-	};
-	if (count >= 3) {
-		return 2;
-	};
-	if (count >= 1) {
-		return 1;
-	};
-	return 0;
-};
-
-function formatCount(n) {
-	if (n >= 10000) {
-		return `${(n / 1000).toFixed(0)}k`;
-	};
-	if (n >= 1000) {
-		return `${(n / 1000).toFixed(1).replace('.0', '')}k`;
-	};
-	return String(n);
-};
-
 export function style(theme) {
 	return surfaceStyle(theme);
 };
 
-export function render({ body, widget, theme, sizeForWidget, settings, refresh, isPreview = false }) {
+export function render({body, widget, theme, sizeForWidget, settings, refresh, isPreview = false}) {
 	if (!isPreview) {
 		watchSettings(body, settings, ['github-username', 'github-use-green'], refresh);
 	};
-	const textColor = theme.text;
-	const accentHex = theme.accent || '#3584e4';
-	const textRgba = (a) => cssColorToRgba(textColor, a);
-
-	const emptyCellColor = '#454545';
 
 	const useGreen = settingBoolean(settings, 'github-use-green');
-	const levelColors = useGreen
-		? GITHUB_GREEN_COLORS
-		: [
-			cssColorToRgba(accentHex, 1.0),
-			cssColorToRgba(accentHex, 0.75),
-			cssColorToRgba(accentHex, 0.50),
-			cssColorToRgba(accentHex, 0.25),
-		];
-
 	const [refW, refH] = sizeForWidget ? sizeForWidget(widget) : [480, 216];
-	const pad = Math.min(refW, refH) < 140 ? 14 : WIDGET_PADDING * 2;
-	const contentW = Math.max(48, refW - pad - 2);
-	const contentH = Math.max(48, refH - pad - 2);
-	const isTiny = refW < 115 || refH < 125;
-	const isMini = isTiny || refW < 200;
-	const isLarge = refW >= 340 && refH >= 285;
-	const isWide = refW / Math.max(1, refH) >= 1.85;
-
-	const minSide = Math.min(refW, refH);
-	const typo = widgetTypography(refW, refH, theme);
-	const ghClamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-	const layout = isTiny
-		? {
-			avatar: ghClamp(Math.round(minSide * 0.17), 16, 22),
-			username: Math.min(typo.title, 14),
-			badge: typo.caption,
-			label: typo.caption,
-			entryWidth: ghClamp(Math.round(contentW * 0.62), 56, 90),
-			footer: 0, month: 0, spacing: 3, gap: 1, daysW: 0,
-			footerFont: 0, statFont: typo.body, statValueFont: typo.subheading, dayRows: {}, maxWeeks: 14,
-		}
-		: isMini
-			? {
-				avatar: ghClamp(Math.round(24 * typo.scale), 22, 32),
-				username: typo.title,
-				badge: typo.caption,
-				label: typo.caption,
-				entryWidth: ghClamp(Math.round(contentW * 0.6), 96, 150),
-				footer: 0, month: 0, spacing: 5, gap: 2, daysW: 24,
-				footerFont: typo.caption, statFont: typo.body, statValueFont: typo.subheading,
-				dayRows: translateDayRows(DAY_LABEL_ROWS_MINI), maxWeeks: 16,
-			}
-			: isLarge
-				? {
-					avatar: ghClamp(Math.round(30 * typo.scale), 30, 48),
-					username: typo.title,
-					badge: typo.caption,
-					label: typo.caption,
-					entryWidth: ghClamp(Math.round(minSide * 0.42), 160, 260),
-					footer: ghClamp(Math.round(typo.caption * 1.15), 14, 22),
-					month: typo.caption,
-					spacing: 8, gap: 3,
-					daysW: ghClamp(Math.round(minSide * 0.07), 28, 44),
-					footerFont: typo.caption,
-					statFont: typo.body,
-					statValueFont: typo.subheading,
-					dayRows: translateDayRows(DAY_LABEL_ROWS), maxWeeks: 30,
-				}
-				: {
-					avatar: ghClamp(Math.round(26 * typo.scale), 24, 34),
-					username: typo.title,
-					badge: typo.caption,
-					label: typo.caption,
-					entryWidth: ghClamp(Math.round(contentW * 0.55), 120, 180),
-					footer: typo.caption,
-					month: typo.caption,
-					spacing: 6, gap: 2, daysW: 28,
-					footerFont: typo.caption, statFont: typo.body, statValueFont: typo.subheading,
-					dayRows: translateDayRows(DAY_LABEL_ROWS), maxWeeks: isWide ? 40 : 24,
-				};
-
+	const metrics = computeGithubLayout(refW, refH, theme, useGreen);
+	const {textColor, levelColors, isMini, isLarge, layout} = metrics;
+	const textRgba = a => cssColorToRgba(textColor, a);
 	const avatarSize = layout.avatar;
-	const cellGap = layout.gap;
-	const dayLabelsWidth = layout.daysW;
-	const showFooter = !isMini && refH >= 155;
-	const showStats = isLarge;
-	const monthBottomMargin = isMini ? 0 : 4;
-	const childCount = 2 + (showStats ? 1 : 0) + (showFooter ? 1 : 0);
-	const mainGaps = Math.max(0, childCount - 1) * layout.spacing;
-	const statsBudget = showStats ? 68 : 0;
-	const matrixBudget = Math.max(28, contentH - layout.avatar - layout.month - layout.footer -
-        monthBottomMargin - mainGaps - statsBudget);
-	const cellMax = isLarge ? 20 : 16;
-	const cellSize = Math.max(3, Math.min(cellMax, Math.floor((matrixBudget - 6 * cellGap) / 7)));
-	const matrixBodyGap = isTiny ? 0 : isMini ? 6 : 0;
-	const availableGridWidth = Math.max(28, contentW - dayLabelsWidth - matrixBodyGap);
-	const weeks = Math.max(4, Math.min(layout.maxWeeks,
-		Math.floor((availableGridWidth + cellGap) / (cellSize + cellGap))));
 
 	const dataFilePath = GLib.build_filenamev([getDataDir('github'), `github-${storageId(widget?.id)}.json`]);
-
 	const configuredUsername = normalizeUsername(settingString(settings, 'github-username'));
 	const settingsUsername = isValidUsername(configuredUsername) ? configuredUsername : '';
 	let username = settingsUsername;
+
 	const state = {
 		timerId: null,
 		editing: false,
@@ -213,17 +72,8 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 	};
 	let session = isPreview ? null : new Soup.Session();
 	let latestByDate = new Map();
-	let lastSyncTime = null;
-	let currentStreak = 0;
-	let longestStreak = 0;
-	let todayCount = 0;
-
 
 	body.set_clip_to_allocation(true);
-
-	const setStatus = (text) => {
-		statusLabel.text = text;
-	};
 
 	const mainBox = new St.BoxLayout({
 		...VERTICAL,
@@ -258,7 +108,6 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 		x_expand: false,
 	});
 
-
 	const usernameLabel = new St.Label({
 		style_class: 'widget-github-bold',
 		text: _('Click to set username'),
@@ -275,8 +124,6 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 	});
 	usernameEntry.hide();
 
-	const headerSpacer = new St.Widget({ x_expand: true });
-
 	const badgeLabel = new St.Label({
 		style_class: 'widget-github-bold',
 		text: '',
@@ -291,64 +138,34 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 		y_align: Clutter.ActorAlign.CENTER,
 		style: `font-size: ${statusFont}px; color: ${textColor};`,
 	});
+	const setStatus = text => {
+		statusLabel.text = text;
+	};
 
 	headerBox.add_child(avatarWidget);
 	headerBox.add_child(usernameLabel);
 	headerBox.add_child(usernameEntry);
-	headerBox.add_child(headerSpacer);
+	headerBox.add_child(new St.Widget({x_expand: true}));
 	headerBox.add_child(badgeLabel);
 	mainBox.add_child(headerBox);
 
-	const matrixBox = new St.BoxLayout({
-		...VERTICAL,
-		x_expand: true,
-		y_expand: isLarge ? false : true,
+	const heatmap = createHeatmapView({
+		metrics,
+		useGreen,
+		bgColor: theme.background,
+		ownerActor: mainBox,
 	});
-	mainBox.add_child(matrixBox);
+	mainBox.add_child(heatmap.actor);
 
-	const monthLabelsRow = new St.Widget({ x_align: Clutter.ActorAlign.START });
-	matrixBox.add_child(monthLabelsRow);
+	const statsView = isLarge ? createStatsView(metrics) : null;
+	if (statsView) mainBox.add_child(statsView.actor);
 
-	const matrixBody = new St.BoxLayout({
-		...HORIZONTAL,
-		x_align: Clutter.ActorAlign.FILL,
-		x_expand: true,
-		y_expand: isLarge ? false : true,
-		style: `spacing: ${isMini ? 6 : 0}px;`,
-	});
-	matrixBox.add_child(matrixBody);
-
-	const dayLabelsColumn = new St.BoxLayout({
-		...VERTICAL,
-		style: `width: ${dayLabelsWidth}px;`,
-	});
-	matrixBody.add_child(dayLabelsColumn);
-
-	const gridCanvas = new St.DrawingArea({
-		x_expand: false,
-		style: `background-color: ${theme.background};`,
-	});
-	matrixBody.add_child(gridCanvas);
-
-	let statsBox = null;
-	if (isLarge) {
-		statsBox = new St.BoxLayout({
-			...VERTICAL,
-			x_expand: true,
-			style_class: 'widget-github-stats',
-		});
-		mainBox.add_child(statsBox);
-	};
-
-
-	let footerBox = null;
 	if (!isMini) {
-		footerBox = new St.BoxLayout({
+		const footerBox = new St.BoxLayout({
 			...HORIZONTAL,
 			x_align: Clutter.ActorAlign.FILL,
 			x_expand: true,
 		});
-
 		footerBox.add_child(statusLabel);
 
 		const legendBox = new St.BoxLayout({
@@ -357,375 +174,35 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 			x_expand: true,
 			style_class: 'widget-github-legend',
 		});
-
 		const legendFont = layout.footerFont || 12;
-		const lessLabel = new St.Label({
+		legendBox.add_child(new St.Label({
 			style_class: 'widget-github-secondary widget-github-legend-less',
 			text: _('Less'),
 			y_align: Clutter.ActorAlign.CENTER,
 			style: `font-size: ${legendFont}px; color: ${textColor};`,
-		});
-		legendBox.add_child(lessLabel);
-
-		const legendColors = [emptyCellColor, ...levelColors.slice().reverse()];
-		legendColors.forEach(color => {
-			const sq = new St.Widget({
+		}));
+		for (const color of [EMPTY_CELL_COLOR, ...levelColors.slice().reverse()]) {
+			legendBox.add_child(new St.Widget({
 				style_class: 'widget-github-legend-cell',
 				y_align: Clutter.ActorAlign.CENTER,
 				style: `background-color: ${color};`,
-			});
-			legendBox.add_child(sq);
-		});
-
-		const moreLabel = new St.Label({
+			}));
+		};
+		legendBox.add_child(new St.Label({
 			style_class: 'widget-github-secondary widget-github-legend-more',
 			text: _('More'),
 			y_align: Clutter.ActorAlign.CENTER,
 			style: `font-size: ${legendFont}px; color: ${textColor};`,
-		});
-		legendBox.add_child(moreLabel);
-
+		}));
 		footerBox.add_child(legendBox);
 		mainBox.add_child(footerBox);
 	};
 
-	const matrixGeometry = { size: 0, gap: 0, dataKey: '', cells: [] };
-
-	function traceRoundedRect(ctx, x, y, w, h, radius) {
-		ctx.newSubPath();
-		ctx.arc(x + radius, y + radius, radius, Math.PI, 1.5 * Math.PI);
-		ctx.arc(x + w - radius, y + radius, radius, 1.5 * Math.PI, 2 * Math.PI);
-		ctx.arc(x + w - radius, y + h - radius, radius, 2 * Math.PI, 2.5 * Math.PI);
-		ctx.arc(x + radius, y + h - radius, radius, 2.5 * Math.PI, 3 * Math.PI);
-		ctx.closePath();
+	const renderContributionStats = byDate => {
+		if (statsView) statsView.renderStats(computeStats(byDate));
 	};
 
-	gridCanvas.connectObject('repaint', canvas => {
-		const { size, cells } = matrixGeometry;
-		if (size <= 0) return;
-		const ctx = canvas.get_context();
-		const [cw, ch] = canvas.get_surface_size();
-		const radius = isMini ? 1.2 : 2.5;
-		for (const cell of cells) {
-			if (cell.x + size > cw || cell.y + size > ch) {
-				continue;
-			};
-			const c = parseCssColor(cell.color);
-			ctx.setSourceRGBA(c.r, c.g, c.b, c.a !== undefined ? c.a : 1);
-			traceRoundedRect(ctx, cell.x, cell.y, size, size, radius);
-			ctx.fill();
-		};
-		ctx.$dispose();
-	}, mainBox);
-
-	function renderMonthLabels(weeksToRender, startUnix) {
-		if (isMini) return;
-		const pitch = cellSize + cellGap;
-		monthLabelsRow.destroy_all_children();
-		monthLabelsRow.style = `margin-left: ${dayLabelsWidth}px; height: ${layout.month}px; margin-bottom: ${monthBottomMargin}px;`;
-
-		let curMonth = -1;
-		let lastLabelEnd = -50;
-		const minLabelSpacing = isLarge ? 20 : 30;
-
-		for (let w = 0; w < weeksToRender; w++) {
-			const weekStartUnix = startUnix + w * 7 * 86400;
-
-			for (let d = 0; d < 7; d++) {
-				const dayUnix = weekStartUnix + d * 86400;
-				const dt = GLib.DateTime.new_from_unix_local(dayUnix);
-				const month = dt.get_month() - 1;
-
-				if (month === curMonth) {
-					continue;
-				};
-
-				const columnIndex = w;
-				const xPos = columnIndex * pitch;
-
-				const effectiveXPos = xPos;
-
-				if (effectiveXPos < lastLabelEnd + minLabelSpacing) {
-					continue;
-				};
-
-				const estimatedLabelWidth = 30;
-				if (dayLabelsWidth + effectiveXPos + estimatedLabelWidth > contentW) {
-					break;
-				};
-
-				curMonth = month;
-
-				const lbl = new St.Label({
-					style_class: 'widget-github-secondary',
-					text: monthNames()[month],
-					x_align: Clutter.ActorAlign.START,
-					y_align: Clutter.ActorAlign.CENTER,
-					style: `font-size: ${layout.month}px; color: ${textColor};`,
-				});
-
-				lbl.translation_x = effectiveXPos;
-				monthLabelsRow.add_child(lbl);
-
-				lastLabelEnd = effectiveXPos + estimatedLabelWidth;
-				break;
-			};
-		};
-	};
-
-	function renderDayLabels() {
-		dayLabelsColumn.destroy_all_children();
-		dayLabelsColumn.style = `width: ${dayLabelsWidth}px; spacing: ${cellGap}px;`;
-		for (let row = 0; row < 7; row++) {
-			const slot = new St.Widget({
-				layout_manager: new Clutter.BinLayout(),
-				width: dayLabelsWidth,
-				height: cellSize,
-			});
-			if (layout.dayRows[row]) {
-				const lbl = new St.Label({
-					style_class: 'widget-github-secondary',
-					text: layout.dayRows[row],
-					y_align: Clutter.ActorAlign.CENTER,
-					style: `font-size: ${layout.label}px; color: ${textColor};`,
-				});
-				const clutterText = lbl.get_clutter_text();
-				if (clutterText) {
-					clutterText.ellipsize = Pango.EllipsizeMode.NONE;
-				};
-				slot.add_child(lbl);
-			};
-			dayLabelsColumn.add_child(slot);
-		};
-	};
-
-	function cellColorFor(level) {
-		if (level === 0) {
-			return emptyCellColor;
-		};
-		return levelColors[4 - level];
-	};
-
-	function renderMatrix(contributionsByDate) {
-		const byDate = contributionsByDate || latestByDate;
-		const dataKey = `${cellSize}|${cellGap}|${weeks}|${useGreen}|${contentW}`;
-		if (dataKey === matrixGeometry.dataKey && !contributionsByDate) return;
-
-		renderDayLabels();
-
-		const today = GLib.DateTime.new_now_local();
-		const daysInGrid = weeks * 7;
-		const gridEnd = today.add_days(6 - (today.get_day_of_week() % 7));
-		const alignedStart = gridEnd.add_days(-(daysInGrid - 1));
-
-		renderMonthLabels(weeks + 1, alignedStart.to_unix());
-
-		const cells = [];
-		for (let i = 0; i < daysInGrid; i++) {
-			const date = alignedStart.add_days(i);
-			if (date.compare(today) > 0) {
-				break;
-			};
-			const dateKey = date.format('%Y-%m-%d');
-			const col = Math.floor(i / 7);
-			const row = date.get_day_of_week() % 7;
-			const level = contributionLevel(byDate.get(dateKey) ?? 0);
-			cells.push({
-				x: col * (cellSize + cellGap),
-				y: row * (cellSize + cellGap),
-				color: cellColorFor(level),
-			});
-		};
-
-		matrixGeometry.size = cellSize;
-		matrixGeometry.gap = cellGap;
-		matrixGeometry.dataKey = dataKey;
-		matrixGeometry.cells = cells;
-
-		gridCanvas.set_width(Math.max(1, weeks * (cellSize + cellGap) - cellGap));
-		gridCanvas.set_height(Math.max(1, 7 * (cellSize + cellGap) - cellGap));
-		gridCanvas.queue_repaint();
-	};
-
-	function computeStats(byDate) {
-		const today = GLib.DateTime.new_now_local();
-		const todayKey = today.format('%Y-%m-%d');
-		todayCount = byDate.get(todayKey) ?? 0;
-
-		let streak = 0;
-		let longest = 0;
-		let tempStreak = 0;
-
-		const checkDate = GLib.DateTime.new_now_local();
-		for (let i = 0; i < 365; i++) {
-			const d = checkDate.add_days(-i);
-			const key = d.format('%Y-%m-%d');
-			const count = byDate.get(key) ?? 0;
-			if (count > 0) {
-				tempStreak++;
-				if (tempStreak > longest) {
-					longest = tempStreak;
-				};
-				if (i === 0 || streak === i) {
-					streak = tempStreak;
-				};
-			} else {
-				tempStreak = 0;
-			};
-		};
-
-		currentStreak = streak;
-		longestStreak = longest;
-	};
-
-	function renderStats() {
-		if (!statsBox) return;
-		statsBox.destroy_all_children();
-
-		const accentRgb = parseCssColor(accentHex);
-		const accentBytes = `${Math.round(accentRgb.r * 255)},${Math.round(accentRgb.g * 255)},${Math.round(accentRgb.b * 255)}`;
-		const statBg = `background-color: rgba(${accentBytes},0.08);`;
-
-		const statsData = [
-			{ icon: 'emoji-recent-symbolic', label: _('Today'), value: String(todayCount) },
-			{ icon: 'media-playlist-consecutive-symbolic', label: _('Current streak'), value: `${currentStreak}d` },
-			{ icon: 'starred-symbolic', label: _('Longest streak'), value: `${longestStreak}d` },
-		];
-
-		const statFont = layout.statFont || typo.body;
-		const statValueFont = layout.statValueFont || typo.subheading;
-		const statIconSize = Math.max(13, Math.round(statFont * 0.9));
-		for (const stat of statsData) {
-			const row = new St.BoxLayout({
-				...HORIZONTAL,
-				x_expand: true,
-				style_class: 'widget-github-stat-row',
-				style: statBg,
-			});
-
-			const icon = new St.Icon({
-				icon_name: stat.icon,
-				icon_size: statIconSize,
-				style: `color: ${accentHex};`,
-				y_align: Clutter.ActorAlign.CENTER,
-			});
-
-			const labelWidget = new St.Label({
-				style_class: 'widget-github-stat-label',
-				text: stat.label,
-				x_expand: true,
-				y_align: Clutter.ActorAlign.CENTER,
-				style: `color: ${textColor}; font-size: ${statFont}px;`,
-			});
-
-			const valueWidget = new St.Label({
-				style_class: 'widget-github-stat-value',
-				text: stat.value,
-				y_align: Clutter.ActorAlign.CENTER,
-				style: `color: ${textColor}; font-size: ${statValueFont}px;`,
-			});
-
-			row.add_child(icon);
-			row.add_child(labelWidget);
-			row.add_child(valueWidget);
-			statsBox.add_child(row);
-		};
-	};
-
-	function fetchContributions() {
-		if (state.cancellable.is_cancelled() || !isValidUsername(username)) return;
-		setStatus(isMini ? '…' : _('Fetching…'));
-
-		const requestedUsername = username;
-		const requestGeneration = ++state.requestGeneration;
-		const url = `https://github.com/users/${encodeURIComponent(requestedUsername)}/contributions`;
-		const message = Soup.Message.new('GET', url);
-		session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, state.cancellable, (s, res) => {
-			try {
-				const bytes = s.send_and_read_finish(res);
-
-				if (state.cancellable.is_cancelled() || requestGeneration !== state.requestGeneration ||
-                    requestedUsername !== username || mainBox.get_parent() !== body) return;
-				if (message.get_status() !== HTTP_OK) {
-					throw new Error(`HTTP ${message.get_status()}`);
-				};
-
-				const html = decoder.decode(bytes.get_data());
-
-				const byDate = new Map();
-				const tdRegex = /<td([^>]+)>/g;
-				let match;
-				const idToDate = new Map();
-				while ((match = tdRegex.exec(html)) !== null) {
-					const attr = match[1];
-					const idM = attr.match(/id="([^"]+)"/);
-					const dateM = attr.match(/data-date="([^"]+)"/);
-					if (idM && dateM) {
-						idToDate.set(idM[1], dateM[1]);
-					};
-				};
-
-				const tooltipRegex = /<tool-tip([^>]+)>([^<]+)<\/tool-tip>/g;
-				while ((match = tooltipRegex.exec(html)) !== null) {
-					const attr = match[1];
-					const text = match[2].trim();
-					const forM = attr.match(/for="([^"]+)"/);
-					if (!forM) {
-						continue;
-					};
-
-					const countMatch = text.match(/^([\d,]+|No)\s+contribution/);
-					if (!countMatch) {
-						continue;
-					};
-
-					const count = countMatch[1] === "No" ? 0 : parseInt(countMatch[1].replace(/,/g, ''), 10);
-					const dateStr = idToDate.get(forM[1]);
-					if (dateStr) {
-						byDate.set(dateStr, count);
-					};
-				};
-
-				if (byDate.size === 0) {
-					throw new Error('parse failed');
-				};
-
-				const h2Regex = /<h2[^>]*js-contribution-activity-description[^>]*>\s*([\d,]+)\s+contributions/i;
-				const h2Match = html.match(h2Regex);
-				const sumAll = [...byDate.values()].reduce((a, b) => a + b, 0);
-				const yearTotal = h2Match ? parseInt(h2Match[1].replace(/,/g, ''), 10) : sumAll;
-
-				badgeLabel.text = _('%s commits').format(formatCount(yearTotal));
-				lastSyncTime = GLib.DateTime.new_now_local();
-				setStatus(isMini
-					? lastSyncTime.format('%H:%M')
-					: _('Synced %s').format(lastSyncTime.format('%H:%M')));
-				latestByDate = byDate;
-				renderMatrix(byDate);
-
-				saveJsonToFile(dataFilePath, {
-					username: requestedUsername,
-					total: { "parsed": yearTotal },
-					contributions: [...byDate.entries()].map(([date, count]) => ({ date, count })),
-				});
-
-				if (isLarge) {
-					computeStats(byDate);
-					renderStats();
-				};
-			} catch (err) {
-				const cancelled = err instanceof GLib.Error && err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED);
-				if (!state.cancellable.is_cancelled() && requestGeneration === state.requestGeneration && !cancelled) {
-					const cached = latestByDate.size > 0;
-					setStatus(isMini
-						? (cached ? _('Cached') : _('Error'))
-						: (cached ? _('Offline — cached') : _('Error loading')));
-				};
-			};
-		});
-	};
-
-	function loadAvatar() {
+	const loadAvatar = () => {
 		if (state.cancellable.is_cancelled()) return;
 		if (!isValidUsername(username)) {
 			avatarInitialsLabel.text = '?';
@@ -736,57 +213,70 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 
 		const requestedUsername = username;
 		const avatarPath = GLib.build_filenamev([getDataDir('github'), `avatar-${requestedUsername}.png`]);
-		const avatarFile = Gio.File.new_for_path(avatarPath);
-
-		const applyAvatar = () => {
+		const applyAvatarUri = uri => {
 			avatarInitialsLabel.hide();
-			const uri = avatarFile.get_uri();
 			avatarWidget.set_style(`background-image: url("${uri}"); width: ${avatarSize}px; height: ${avatarSize}px;`);
 		};
-
-		if (avatarFile.query_exists(null)) {
-			applyAvatar();
-		} else {
-			avatarInitialsLabel.text = requestedUsername.slice(0, 2).toUpperCase();
+		const applyInitials = initials => {
+			avatarInitialsLabel.text = initials;
 			avatarInitialsLabel.show();
 			avatarWidget.set_style(`background-color: ${textRgba(0.15)}; width: ${avatarSize}px; height: ${avatarSize}px;`);
 		};
 
-		const url = `https://github.com/${encodeURIComponent(requestedUsername)}.png`;
-		const message = Soup.Message.new('GET', url);
-		session.send_and_read_async(message, GLib.PRIORITY_LOW, state.cancellable, (s, res) => {
-			try {
-				const bytes = s.send_and_read_finish(res);
+		if (!session) {
+			applyInitials(requestedUsername.slice(0, 2).toUpperCase());
+			return;
+		};
 
-				if (state.cancellable.is_cancelled() || requestedUsername !== username) return;
-				if (message.get_status() === HTTP_OK) {
-					avatarFile.replace_contents_bytes_async(
-						bytes, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, state.cancellable,
-						(f, res2) => {
-							try {
-								f.replace_contents_finish(res2);
-
-								if (state.cancellable.is_cancelled() || requestedUsername !== username) return;
-								applyAvatar();
-							} catch (error) {
-								if (!error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
-									console.warn(`Could not save GitHub avatar: ${error.message}`);
-								};
-							};
-						}
-					);
-				};
-			} catch (error) {
-				if (!error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
-					console.debug(`Could not load GitHub avatar: ${error.message}`);
-				};
-			};
+		loadGithubAvatar({
+			session,
+			username: requestedUsername,
+			avatarPath,
+			cancellable: state.cancellable,
+			isCurrentUser: () => requestedUsername === username,
+			onCachedOrSaved: applyAvatarUri,
+			onInitials: applyInitials,
 		});
 	};
 
-	function updateHeader() {
+	const updateHeader = () => {
 		usernameLabel.text = username || _('Click to set username');
 		loadAvatar();
+	};
+
+	const fetchContributions = () => {
+		if (!session || state.cancellable.is_cancelled() || !isValidUsername(username)) return;
+		setStatus(isMini ? '…' : _('Fetching…'));
+
+		const requestedUsername = username;
+		const requestGeneration = ++state.requestGeneration;
+
+		fetchGithubContributions(
+			session,
+			requestedUsername,
+			state.cancellable,
+			() => !state.cancellable.is_cancelled() && requestGeneration === state.requestGeneration &&
+				requestedUsername === username && mainBox.get_parent() === body,
+			({byDate, yearTotal}) => {
+				badgeLabel.text = _('%s commits').format(formatCount(yearTotal));
+				const now = GLib.DateTime.new_now_local();
+				setStatus(isMini ? now.format('%H:%M') : _('Synced %s').format(now.format('%H:%M')));
+				latestByDate = byDate;
+				heatmap.renderMatrix(byDate);
+				saveJsonToFile(dataFilePath, {
+					username: requestedUsername,
+					total: {parsed: yearTotal},
+					contributions: [...byDate.entries()].map(([date, count]) => ({date, count})),
+				});
+				renderContributionStats(byDate);
+			},
+			() => {
+				const cached = latestByDate.size > 0;
+				setStatus(isMini
+					? (cached ? _('Cached') : _('Error'))
+					: (cached ? _('Offline — cached') : _('Error loading')));
+			}
+		);
 	};
 
 	const startEdit = () => {
@@ -798,7 +288,7 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 		global.stage.set_key_focus(usernameEntry);
 	};
 
-	const endEdit = (commit) => {
+	const endEdit = commit => {
 		if (!state.editing) return;
 		state.editing = false;
 		const submitted = normalizeUsername(usernameEntry.get_text());
@@ -820,36 +310,22 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 		state.requestGeneration++;
 		latestByDate = new Map();
 		badgeLabel.text = '';
-		lastSyncTime = null;
-		if (isLarge) {
-			currentStreak = 0;
-			longestStreak = 0;
-			todayCount = 0;
-		};
-		saveJsonToFile(dataFilePath, { username });
+		saveJsonToFile(dataFilePath, {username});
 		updateHeader();
-		renderMatrix(new Map());
-		if (isLarge) {
-			renderStats();
-		};
+		heatmap.renderMatrix(new Map());
+		renderContributionStats(new Map());
 		fetchContributions();
 	};
 
 	usernameLabel.connectObject('button-press-event', (_actor, event) => {
-		if (event.get_button() !== 1) {
-			return Clutter.EVENT_PROPAGATE;
-		};
+		if (event.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
 		startEdit();
 		return Clutter.EVENT_STOP;
 	}, mainBox);
 
 	avatarWidget.connectObject('button-release-event', (_actor, event) => {
-		if (event.get_button() !== 1 || !isValidUsername(username)) {
-			return Clutter.EVENT_PROPAGATE;
-		};
-
-		const url = profileUrlFor(username);
-		Gio.AppInfo.launch_default_for_uri_async(url, null, null, (_source, result) => {
+		if (event.get_button() !== 1 || !isValidUsername(username)) return Clutter.EVENT_PROPAGATE;
+		Gio.AppInfo.launch_default_for_uri_async(profileUrlFor(username), null, null, (_source, result) => {
 			try {
 				Gio.AppInfo.launch_default_for_uri_finish(result);
 			} catch (error) {
@@ -873,11 +349,6 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 	}, mainBox);
 	usernameEntry.clutter_text.connectObject('key-focus-out', () => endEdit(false), mainBox);
 
-	if (state.timerId) {
-    GLib.Source.remove(state.timerId);
-    state.timerId = 0
-  };
-
 	if (!isPreview) {
 		state.timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, REFRESH_INTERVAL, () => {
 			if (state.cancellable.is_cancelled() || mainBox.get_parent() !== body) {
@@ -893,10 +364,10 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 		if (state.cancellable.is_cancelled()) return;
 		state.requestGeneration++;
 		if (state.timerId) {
-			GLib.source_remove(state.timerId);
+			GLib.Source.remove(state.timerId);
 			state.timerId = null;
 		};
-		gridCanvas.disconnectObject(mainBox);
+		heatmap.destroy();
 		usernameLabel.disconnectObject(mainBox);
 		avatarWidget.disconnectObject(mainBox);
 		usernameEntry.clutter_text.disconnectObject(mainBox);
@@ -904,39 +375,33 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 		session?.abort();
 		session = null;
 		latestByDate.clear();
-		matrixGeometry.cells = [];
 		if (global.stage.get_key_focus() === usernameEntry) {
 			global.stage.set_key_focus(null);
 		};
 	}, mainBox);
 
-	const loadContributionsCache = (data) => {
+	const loadContributionsCache = data => {
 		if (!data || !Array.isArray(data.contributions) || data.username !== username) return;
 		const cached = new Map();
-		data.contributions.forEach(d => {
+		for (const d of data.contributions) {
 			if (d && typeof d.date === 'string') {
 				cached.set(d.date, Number(d.count) || 0);
 			};
-		});
+		};
 		if (cached.size === 0) return;
-		latestByDate = cached;
-		renderMatrix(cached);
 
+		latestByDate = cached;
+		heatmap.renderMatrix(cached);
 		const yearKeys = Object.keys(data.total || {});
 		const latestYear = yearKeys.length ? yearKeys[yearKeys.length - 1] : null;
 		const sumAll = [...cached.values()].reduce((a, b) => a + b, 0);
 		const yearTotal = latestYear !== null ? (data.total[latestYear] ?? sumAll) : sumAll;
 		badgeLabel.text = _('%s commits').format(formatCount(yearTotal));
-		lastSyncTime = null;
 		setStatus(isMini ? _('Cached') : _('Cached offline'));
-
-		if (isLarge) {
-			computeStats(cached);
-			renderStats();
-		};
+		renderContributionStats(cached);
 	};
 
-	renderMatrix();
+	heatmap.renderMatrix(null);
 	updateHeader();
 
 	if (isPreview) {
@@ -949,7 +414,6 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 
 		if (!settingsUsername && savedData && typeof savedData.username === 'string') {
 			const savedUsername = normalizeUsername(savedData.username);
-
 			if (isValidUsername(savedUsername)) {
 				username = savedUsername;
 				updateHeader();
@@ -960,7 +424,7 @@ export function render({ body, widget, theme, sizeForWidget, settings, refresh, 
 			loadContributionsCache(savedData);
 			fetchContributions();
 		} else if (!loadError) {
-			saveJsonToFile(dataFilePath, { username });
+			saveJsonToFile(dataFilePath, {username});
 		};
 	}, state.cancellable);
 };

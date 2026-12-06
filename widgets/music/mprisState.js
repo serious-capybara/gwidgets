@@ -1,0 +1,255 @@
+import {
+	monotonicUs,
+	variantValue,
+	parseMetadata,
+	boundedPosition,
+	validPlayerPosition,
+} from './helpers.js';
+
+export function createDefaultPlayerFields() {
+	return {
+		_name: null,
+		_position: 0,
+		_posAt: 0,
+		_length: 0,
+		_lastRawPos: null,
+		_stalePosCount: 0,
+		_seekPollGuardUntil: 0,
+		_seekTarget: null,
+		_meta: {title: null, artist: null, artUrl: null, asText: null},
+		_playing: false,
+		_status: 'Stopped',
+		_canControl: false,
+		_canPrev: false,
+		_canNext: false,
+		_canPlay: false,
+		_canPause: false,
+		_canSeek: false,
+		_loop: 'None',
+		_rate: 1,
+		_trackId: null,
+		_lockedTrackId: null,
+		_acceptUntil: 0,
+		_loopSupport: null,
+		_optimisticUntil: 0,
+		_browser: false,
+		_remote: false,
+	};
+};
+
+export function applyPlaybackStatus(ctrl, status) {
+	const nowUs = monotonicUs();
+	const incomingPlaying = status === 'Playing';
+
+	if (nowUs < ctrl._optimisticUntil) {
+		if (incomingPlaying === ctrl._playing) {
+			ctrl._optimisticUntil = 0;
+		} else {
+			ctrl._status = status;
+			return;
+		};
+	};
+
+	if (ctrl._playing && !ctrl._controls?.seeking && ctrl._posAt > 0) {
+		ctrl._position = ctrl._livePosition(nowUs);
+	};
+	ctrl._posAt = nowUs;
+	ctrl._status = status;
+	ctrl._playing = incomingPlaying;
+
+	if (incomingPlaying) {
+		ctrl._acceptUntil = nowUs + 1500000;
+		if (!ctrl._browser) ctrl._lastPlayingAt[ctrl._name] = Date.now();
+		if (ctrl._browser) ctrl._refreshMeta();
+	};
+};
+
+export function applyMetadataChange(ctrl, meta) {
+	if (!meta.title && ctrl._status === 'Stopped' && !ctrl._remote) {
+		ctrl._meta = {title: null, artist: null, artUrl: null, asText: null};
+		ctrl._length = 0;
+		ctrl._position = 0;
+		ctrl._lockedTrackId = null;
+		return;
+	};
+
+	if (!meta.title) return;
+
+	const nowUs = monotonicUs();
+	const displayed = ctrl._meta;
+	const sameTrack = meta.title === displayed.title && meta.artist === displayed.artist &&
+		(!meta.trackId || !ctrl._trackId || meta.trackId === ctrl._trackId);
+
+	if (ctrl._browser) {
+		const pinned = Boolean(ctrl._lockedTrackId) && meta.trackId === ctrl._lockedTrackId;
+		const acceptNew = nowUs < ctrl._acceptUntil;
+		if (!(pinned && sameTrack) && !acceptNew) return;
+		if (!(pinned && sameTrack) && acceptNew) ctrl._acceptUntil = 0;
+	};
+
+	if (sameTrack) {
+		const hadZeroLength = ctrl._length === 0;
+		if (meta.artUrl !== displayed.artUrl) displayed.artUrl = meta.artUrl;
+		if (meta.asText && !displayed.asText) displayed.asText = meta.asText;
+		if (meta.length > 0) ctrl._length = meta.length;
+		if (meta.trackId && !ctrl._trackId) ctrl._trackId = meta.trackId;
+		if (ctrl._browser && !ctrl._lockedTrackId && meta.trackId) ctrl._lockedTrackId = meta.trackId;
+		if (hadZeroLength && meta.length > 0) {
+			ctrl._lyricsCtrl.reloadForLength(displayed);
+		};
+		return;
+	};
+
+	ctrl._meta = {title: meta.title, artist: meta.artist, artUrl: meta.artUrl, asText: meta.asText};
+	ctrl._positionRequestId++;
+	ctrl._length = meta.length;
+	if (ctrl._browser) ctrl._lockedTrackId = meta.trackId ?? null;
+
+	if (!sameTrack || meta.trackId !== ctrl._trackId) {
+		ctrl._trackId = meta.trackId;
+		ctrl._lastRawPos = null;
+		ctrl._stalePosCount = 0;
+		ctrl._seekPollGuardUntil = 0;
+		ctrl._seekTarget = null;
+		ctrl._clearTimer('_seekVerifyId');
+		ctrl._position = 0;
+		ctrl._posAt = nowUs;
+		ctrl._trustZeroUntil = nowUs + 4000000;
+		ctrl._syncPosition(true);
+	};
+};
+
+export function applyFullProps(ctrl, props) {
+	const status = variantValue(props.PlaybackStatus) ?? 'Stopped';
+	const meta = parseMetadata(variantValue(props.Metadata));
+	const position = Number(variantValue(props.Position) ?? 0);
+	const trackChanged = meta.trackId && meta.trackId !== ctrl._trackId;
+	const nowUs = monotonicUs();
+
+	applyPlaybackStatus(ctrl, status);
+
+	if (ctrl._status === 'Stopped' && !meta.title) {
+		ctrl._meta = {title: null, artist: null, artUrl: null, asText: null};
+		ctrl._length = 0;
+		ctrl._lockedTrackId = null;
+	} else {
+		ctrl._meta = {title: meta.title, artist: meta.artist, artUrl: meta.artUrl, asText: meta.asText};
+		ctrl._lockedTrackId = meta.trackId ?? null;
+		if (trackChanged || meta.length > 0) ctrl._length = meta.length;
+	};
+
+	ctrl._canControl = Boolean(variantValue(props.CanControl) ?? false);
+	ctrl._canPrev = Boolean(variantValue(props.CanGoPrevious) ?? false);
+	ctrl._canNext = Boolean(variantValue(props.CanGoNext) ?? false);
+	ctrl._canPlay = Boolean(variantValue(props.CanPlay) ?? false);
+	ctrl._canPause = Boolean(variantValue(props.CanPause) ?? false);
+	if (ctrl._remote) ctrl._canControl = ctrl._canControl || ctrl._canPlay || ctrl._canPause;
+	ctrl._canSeek = Boolean(variantValue(props.CanSeek) ?? false);
+	ctrl._loop = variantValue(props.LoopStatus) ?? 'None';
+	ctrl._loopSupport = ctrl._remote ? false : (props.LoopStatus !== undefined ? null : false);
+	ctrl._rate = Number(variantValue(props.Rate) ?? 1) || 1;
+
+	if (trackChanged) {
+		ctrl._positionRequestId++;
+		ctrl._trackId = meta.trackId;
+		ctrl._position = boundedPosition(position, ctrl._length);
+		ctrl._trustZeroUntil = nowUs + 2000000;
+	} else if (meta.title) {
+		if (meta.trackId && !ctrl._trackId) ctrl._trackId = meta.trackId;
+		if (position > 0) ctrl._position = boundedPosition(position, ctrl._length);
+	};
+
+	ctrl._posAt = nowUs;
+	ctrl._lastPosSync = nowUs;
+	ctrl._lastRawPos = null;
+	ctrl._stalePosCount = 0;
+	ctrl._seekPollGuardUntil = 0;
+	ctrl._seekTarget = null;
+	ctrl._clearTimer('_seekVerifyId');
+	ctrl._render();
+
+	if (trackChanged || ctrl._playing) {
+		ctrl._syncPosition(true);
+	};
+};
+
+export function applyPropertiesChanged(ctrl, changed) {
+	const wasPlaying = ctrl._playing;
+	if (changed.Metadata !== undefined) {
+		applyMetadataChange(ctrl, parseMetadata(changed.Metadata));
+	};
+
+	if (changed.PlaybackStatus !== undefined) {
+		applyPlaybackStatus(ctrl, variantValue(changed.PlaybackStatus));
+		if (ctrl._playing) {
+			ctrl._syncPosition(true);
+			if (!wasPlaying && !ctrl._remote) ctrl._schedulePostSeekSync(450);
+		};
+	};
+
+	if (changed.Rate !== undefined) {
+		const nowUs = monotonicUs();
+		if (ctrl._playing && !ctrl._controls?.seeking && ctrl._posAt > 0) {
+			ctrl._position = ctrl._livePosition(nowUs);
+			ctrl._posAt = nowUs;
+		};
+		ctrl._rate = Number(variantValue(changed.Rate)) || 1;
+	};
+
+	if (changed.Position !== undefined) {
+		const value = Number(variantValue(changed.Position));
+		const nowUs = monotonicUs();
+		const ignoreBounce = nowUs < ctrl._seekPollGuardUntil && ctrl._seekTarget !== null &&
+			Math.abs(ctrl._seekTarget - ctrl._positionBeforeSeek) >= 1000000 &&
+			Math.abs(value - ctrl._positionBeforeSeek) < 600000 &&
+			Math.abs(value - ctrl._seekTarget) > 800000;
+		if (!ignoreBounce) {
+			const trustZero = nowUs < ctrl._trustZeroUntil;
+			ctrl._lastRawPos = value;
+			ctrl._stalePosCount = 0;
+			if (validPlayerPosition(value, ctrl._livePosition(nowUs), ctrl._length, ctrl._status, trustZero)) {
+				ctrl._positionRequestId++;
+				ctrl._position = boundedPosition(value, ctrl._length);
+				ctrl._posAt = nowUs;
+				ctrl._lastPosSync = nowUs;
+				ctrl._seekPollGuardUntil = 0;
+				ctrl._clearTimer('_seekVerifyId');
+			};
+		};
+	};
+
+	if (changed.CanControl !== undefined) ctrl._canControl = Boolean(variantValue(changed.CanControl));
+	if (changed.CanGoPrevious !== undefined) ctrl._canPrev = Boolean(variantValue(changed.CanGoPrevious));
+	if (changed.CanGoNext !== undefined) ctrl._canNext = Boolean(variantValue(changed.CanGoNext));
+	if (changed.CanPlay !== undefined) ctrl._canPlay = Boolean(variantValue(changed.CanPlay));
+	if (changed.CanPause !== undefined) ctrl._canPause = Boolean(variantValue(changed.CanPause));
+	if (ctrl._remote && (changed.CanPlay !== undefined || changed.CanPause !== undefined) && changed.CanControl === undefined) {
+		ctrl._canControl = ctrl._canControl || ctrl._canPlay || ctrl._canPause;
+	};
+	if (changed.CanSeek !== undefined) ctrl._canSeek = Boolean(variantValue(changed.CanSeek));
+	if (changed.LoopStatus !== undefined) {
+		ctrl._loop = variantValue(changed.LoopStatus);
+		if (ctrl._loopSupport === false) ctrl._loopSupport = null;
+	};
+
+	ctrl._ensureTimer();
+	ctrl._render();
+};
+
+export function applySeekedSignal(ctrl, position) {
+	const nowUs = monotonicUs();
+	ctrl._positionRequestId++;
+	ctrl._lastRawPos = position;
+	ctrl._stalePosCount = 0;
+	ctrl._position = boundedPosition(position, ctrl._length);
+	ctrl._posAt = nowUs;
+	ctrl._lastPosSync = nowUs;
+	ctrl._seekPollGuardUntil = 0;
+	ctrl._seekTarget = null;
+	ctrl._clearTimer('_seekVerifyId');
+	ctrl._trustZeroUntil = nowUs + 1500000;
+	if (ctrl._browser && ctrl._playing && position < 500000) {
+		ctrl._acceptUntil = nowUs + 1500000;
+	};
+	ctrl._render();
+};
