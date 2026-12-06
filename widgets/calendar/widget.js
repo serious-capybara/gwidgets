@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -140,23 +141,83 @@ export function render(context) {
 	renderCalendar(context);
 };
 
+function secondsUntilMidnight(now = new Date()) {
+	const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+	return Math.max(1, Math.ceil((next.getTime() - now.getTime()) / 1000));
+};
+
 function watchCalendarDay(body, refresh) {
 	let renderedDate = new Date().toDateString();
-	let timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 30, () => {
+	let timerId = 0;
+	let sleepSubId = 0;
+	let destroyed = false;
+
+	const checkDate = (reschedule = false) => {
+		if (destroyed) return;
 		const today = new Date().toDateString();
 		if (today !== renderedDate) {
 			renderedDate = today;
-			timerId = 0;
+			if (timerId) {
+				GLib.Source.remove(timerId);
+				timerId = 0;
+			};
 			refresh?.();
-			return GLib.SOURCE_REMOVE;
+			return;
 		};
-		return GLib.SOURCE_CONTINUE;
-	});
-	body.connectObject('destroy', () => {
+		if (reschedule || !timerId) {
+			scheduleMidnight();
+		};
+	};
+
+	const scheduleMidnight = () => {
+		if (destroyed) return;
 		if (timerId) {
 			GLib.Source.remove(timerId);
 		};
-		timerId = 0;
+		timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, secondsUntilMidnight(), () => {
+			timerId = 0;
+			checkDate(true);
+			return GLib.SOURCE_REMOVE;
+		});
+	};
+
+	scheduleMidnight();
+
+	body.connectObject('notify::mapped', () => {
+		if (body.mapped) {
+			checkDate(false);
+		};
+	}, body);
+
+	try {
+		sleepSubId = Gio.DBus.system.signal_subscribe(
+			'org.freedesktop.login1', 'org.freedesktop.login1.Manager', 'PrepareForSleep',
+			'/org/freedesktop/login1', null, Gio.DBusSignalFlags.NONE,
+			(_conn, _sender, _path, _iface, _signal, params) => {
+				const [goingToSleep] = params.deep_unpack();
+				if (!goingToSleep) {
+					checkDate(true);
+				};
+			}
+		);
+	} catch {
+		sleepSubId = 0;
+	};
+
+	body.connectObject('destroy', () => {
+		destroyed = true;
+		if (timerId) {
+			GLib.Source.remove(timerId);
+			timerId = 0;
+		};
+		if (sleepSubId) {
+			try {
+				Gio.DBus.system.signal_unsubscribe(sleepSubId);
+			} catch {
+				// System bus may already be unavailable during shutdown
+			};
+			sleepSubId = 0;
+		};
 	}, body);
 };
 

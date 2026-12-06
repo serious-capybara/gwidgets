@@ -258,9 +258,16 @@ async function readDevices(cancellable) {
 	return mergeDevices([...upower, ...bluez]);
 };
 
+function devicesSignature(devices) {
+	return devices
+		.map(d => `${d.source ?? ''}:${d.kind}:${d.powerSupply ? 1 : 0}:${d.percentage}:${d.iconName ?? ''}:${d.name ?? ''}`)
+		.join('|');
+};
+
 export const batteryService = {
 	listeners: new Set(),
 	devices: [],
+	lastSignature: null,
 	signalIds: [],
 	timerId: 0,
 	cancellable: null,
@@ -307,7 +314,7 @@ export const batteryService = {
       this.timerId = 0
     };
 
-		this.timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 30, () => {
+		this.timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 120, () => {
 			this.refresh();
 			return GLib.SOURCE_CONTINUE;
 		});
@@ -325,6 +332,9 @@ export const batteryService = {
 		try {
 			const devices = await readDevices(cancellable);
 			if (cancellable.is_cancelled()) return;
+			const nextSignature = devicesSignature(devices);
+			if (nextSignature === this.lastSignature) return;
+			this.lastSignature = nextSignature;
 			this.devices = devices;
 			for (const callback of [...this.listeners]) {
 				if (this.listeners.has(callback)) {
@@ -357,6 +367,7 @@ export const batteryService = {
 		this.signalIds = [];
 		this.updating = false;
 		this.refreshAgain = false;
+		this.lastSignature = null;
 	},
 };
 
@@ -364,6 +375,7 @@ export function cleanup() {
 	batteryService.stop();
 	batteryService.listeners.clear();
 	batteryService.devices = [];
+	batteryService.lastSignature = null;
 };
 
 const BatteryRing = GObject.registerClass(
