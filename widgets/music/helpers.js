@@ -87,32 +87,50 @@ export function resolvePolledPosition({
 	length,
 	status,
 	lastRawPos,
+	staleCount = 0,
 	predicted,
 	nowUs,
 	trustZeroUntil,
+	seekGuardUntil = 0,
+	seekTarget = null,
+	beforeSeek = null,
 	remote,
 	playing,
 	rate,
 	force,
 }) {
-	const staleUnchanged = lastRawPos !== null && Math.abs(value - lastRawPos) < 50000;
-	if (staleUnchanged && playing && current > value + 200000) {
-		return {accepted: false, nextRawPos: value, position: current};
+	if (!force && nowUs < seekGuardUntil && beforeSeek !== null && seekTarget !== null &&
+		Math.abs(seekTarget - beforeSeek) >= 1000000 &&
+		Math.abs(value - beforeSeek) < 600000 && Math.abs(value - seekTarget) > 800000) {
+		return {accepted: false, nextRawPos: lastRawPos, nextStaleCount: staleCount, position: current};
 	};
 
-	const trustZero = force || nowUs < trustZeroUntil;
+	const sameAsLast = lastRawPos !== null && Math.abs(value - lastRawPos) < 50000;
+	const nextStaleCount = sameAsLast ? staleCount + 1 : 0;
+	if (sameAsLast && playing && current > value + 200000) {
+		const allowCoarseSkip = !remote && value >= 250000 && (current - value) < 1050000 && nextStaleCount < 2;
+		if (remote || allowCoarseSkip) {
+			return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
+		};
+	};
+
+	const repeatedLocalZero = !remote && sameAsLast && playing && nextStaleCount >= 2 &&
+		lastRawPos !== null && lastRawPos < 500000 && value < 500000;
+	const trustZero = force || nowUs < trustZeroUntil || repeatedLocalZero;
 	if (!validPlayerPosition(value, current, length, status, trustZero)) {
-		return {accepted: false, nextRawPos: value, position: current};
+		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
 	};
 
 	const bounded = boundedPosition(value, length);
 	const drift = Math.abs(bounded - predicted);
 	if (!force && remote && playing && bounded < predicted && (predicted - bounded) < 2500000) {
-		return {accepted: false, nextRawPos: value, position: current};
+		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
 	};
-	if (!force && playing && rate === 1 && drift < 180000) {
-		return {accepted: false, nextRawPos: value, position: current};
+	const minDriftUs = remote ? 180000 : 45000;
+	const localStallRecovery = !remote && sameAsLast && playing && current > value + 200000;
+	if (!force && playing && rate === 1 && drift < minDriftUs && !localStallRecovery) {
+		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
 	};
 
-	return {accepted: true, nextRawPos: value, position: bounded};
+	return {accepted: true, nextRawPos: value, nextStaleCount, position: bounded};
 };

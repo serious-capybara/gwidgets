@@ -41,8 +41,10 @@ export class Controller {
 		this._timerInterval = 0;
 		this._retryTimer = 0;
 		this._remoteSyncId = 0;
+		this._seekVerifyId = 0;
 		this._positionBeforeSeek = 0;
-		this._seekLockUntil = 0;
+		this._seekTarget = null;
+		this._seekPollGuardUntil = 0;
 		this._trustZeroUntil = 0;
 		this._lastPosSync = 0;
 		this._positionRequestId = 0;
@@ -88,9 +90,8 @@ export class Controller {
 	};
 
 	_livePosition(nowUs = monotonicUs()) {
-		const settle = this._controls?.seeking || nowUs < this._seekLockUntil;
 		let pos = this._position;
-		if (this._playing && !settle && this._posAt > 0) {
+		if (this._playing && !this._controls?.seeking && this._posAt > 0) {
 			const rate = Math.max(0.1, Number(this._rate) || 1);
 			pos = this._position + rate * Math.max(0, nowUs - this._posAt);
 		};
@@ -126,7 +127,7 @@ export class Controller {
 		if (this._ownerWatchId || !this._bus || typeof this._bus.signal_subscribe !== 'function') return;
 		try {
 			this._ownerWatchId = this._bus.signal_subscribe(
-				DBUS_IFACE, DBUS_IFACE, 'NameOwnerChanged', '/org/freedesktop/DBus', null,
+				'org.freedesktop.DBus', 'org.freedesktop.DBus', 'NameOwnerChanged', '/org/freedesktop/DBus', null,
 				Gio.DBusSignalFlags.NONE,
 				(_conn, _sender, _path, _iface, _signal, params) => {
 					if (this._cancellable.is_cancelled() || !this._card) return;
@@ -160,6 +161,7 @@ export class Controller {
 
 		this._generation++;
 		this._clearTimer('_remoteSyncId');
+		this._clearTimer('_seekVerifyId');
 		for (const id of this._subIds) this._bus.signal_unsubscribe(id);
 		this._subIds = [];
 
@@ -169,6 +171,9 @@ export class Controller {
 		this._acceptUntil = 0;
 		this._optimisticUntil = 0;
 		this._lastRawPos = null;
+		this._stalePosCount = 0;
+		this._seekPollGuardUntil = 0;
+		this._seekTarget = null;
 		this._loopSupport = null;
 
 		this._subIds.push(this._bus.signal_subscribe(name, DBUS_IFACE, 'PropertiesChanged', PLAYER_PATH, null,
@@ -178,21 +183,47 @@ export class Controller {
 				const [changedInterface, changed] = parameters.deep_unpack();
 				if (changedInterface !== PLAYER_IFACE) return;
 
+				const wasPlaying = this._playing;
+				if (changed.Metadata !== undefined) {
+					this._handleMetaChange(parseMetadata(changed.Metadata));
+				};
+
 				if (changed.PlaybackStatus !== undefined) {
 					this._applyStatus(variantValue(changed.PlaybackStatus));
-					if (this._playing) this._syncPosition(true);
+					if (this._playing) {
+						this._syncPosition(true);
+						if (!wasPlaying && !this._remote) this._schedulePostSeekSync(450);
+					};
+				};
+
+				if (changed.Rate !== undefined) {
+					const nowUs = monotonicUs();
+					if (this._playing && !this._controls?.seeking && this._posAt > 0) {
+						this._position = this._livePosition(nowUs);
+						this._posAt = nowUs;
+					};
+					this._rate = Number(variantValue(changed.Rate)) || 1;
 				};
 
 				if (changed.Position !== undefined) {
 					const value = Number(variantValue(changed.Position));
 					const nowUs = monotonicUs();
-					const trustZero = nowUs < this._trustZeroUntil;
-					this._lastRawPos = value;
-					if (validPlayerPosition(value, this._position, this._length, this._status, trustZero)) {
-						this._positionRequestId++;
-						this._position = boundedPosition(value, this._length);
-						this._posAt = nowUs;
-						this._lastPosSync = nowUs;
+					const ignoreBounce = nowUs < this._seekPollGuardUntil && this._seekTarget !== null &&
+						Math.abs(this._seekTarget - this._positionBeforeSeek) >= 1000000 &&
+						Math.abs(value - this._positionBeforeSeek) < 600000 &&
+						Math.abs(value - this._seekTarget) > 800000;
+					if (!ignoreBounce) {
+						const trustZero = nowUs < this._trustZeroUntil;
+						this._lastRawPos = value;
+						this._stalePosCount = 0;
+						if (validPlayerPosition(value, this._livePosition(nowUs), this._length, this._status, trustZero)) {
+							this._positionRequestId++;
+							this._position = boundedPosition(value, this._length);
+							this._posAt = nowUs;
+							this._lastPosSync = nowUs;
+							this._seekPollGuardUntil = 0;
+							this._clearTimer('_seekVerifyId');
+						};
 					};
 				};
 
@@ -205,13 +236,9 @@ export class Controller {
 					this._canControl = this._canControl || this._canPlay || this._canPause;
 				};
 				if (changed.CanSeek !== undefined) this._canSeek = Boolean(variantValue(changed.CanSeek));
-				if (changed.Rate !== undefined) this._rate = Number(variantValue(changed.Rate)) || 1;
 				if (changed.LoopStatus !== undefined) {
 					this._loop = variantValue(changed.LoopStatus);
 					if (this._loopSupport === false) this._loopSupport = null;
-				};
-				if (changed.Metadata !== undefined) {
-					this._handleMetaChange(parseMetadata(changed.Metadata));
 				};
 
 				this._ensureTimer();
@@ -227,10 +254,13 @@ export class Controller {
 					const nowUs = monotonicUs();
 					this._positionRequestId++;
 					this._lastRawPos = position;
+					this._stalePosCount = 0;
 					this._position = boundedPosition(position, this._length);
 					this._posAt = nowUs;
 					this._lastPosSync = nowUs;
-					this._seekLockUntil = 0;
+					this._seekPollGuardUntil = 0;
+					this._seekTarget = null;
+					this._clearTimer('_seekVerifyId');
 					this._trustZeroUntil = nowUs + 1500000;
 					if (this._browser && this._playing && position < 500000) {
 						this._acceptUntil = nowUs + 1500000;
@@ -264,6 +294,9 @@ export class Controller {
 		this._posAt = 0;
 		this._length = 0;
 		this._lastRawPos = null;
+		this._stalePosCount = 0;
+		this._seekPollGuardUntil = 0;
+		this._seekTarget = null;
 		this._meta = {title: null, artist: null, artUrl: null, asText: null};
 		this._playing = false;
 		this._status = 'Stopped';
@@ -287,6 +320,7 @@ export class Controller {
 	_resetPlayerState() {
 		this._generation++;
 		this._clearTimer('_remoteSyncId');
+		this._clearTimer('_seekVerifyId');
 		this._resetFields();
 	};
 
@@ -303,7 +337,7 @@ export class Controller {
 			};
 		};
 
-		if (this._playing && nowUs >= this._seekLockUntil && !this._controls?.seeking && this._posAt > 0) {
+		if (this._playing && !this._controls?.seeking && this._posAt > 0) {
 			this._position = this._livePosition(nowUs);
 		};
 		this._posAt = nowUs;
@@ -352,11 +386,15 @@ export class Controller {
 		};
 
 		if (sameTrack) {
+			const hadZeroLength = this._length === 0;
 			if (meta.artUrl !== displayed.artUrl) displayed.artUrl = meta.artUrl;
 			if (meta.asText && !displayed.asText) displayed.asText = meta.asText;
 			if (meta.length > 0) this._length = meta.length;
 			if (meta.trackId && !this._trackId) this._trackId = meta.trackId;
 			if (this._browser && !this._lockedTrackId && meta.trackId) this._lockedTrackId = meta.trackId;
+			if (hadZeroLength && meta.length > 0 && displayed.title && !this._lyrics?.synced) {
+				this._loadLyrics(lyricsKey(displayed.artist, displayed.title), displayed.title, displayed.artist, displayed.asText);
+			};
 			return;
 		};
 
@@ -368,9 +406,13 @@ export class Controller {
 		if (!sameTrack || meta.trackId !== this._trackId) {
 			this._trackId = meta.trackId;
 			this._lastRawPos = null;
+			this._stalePosCount = 0;
+			this._seekPollGuardUntil = 0;
+			this._seekTarget = null;
+			this._clearTimer('_seekVerifyId');
 			this._position = 0;
 			this._posAt = nowUs;
-			this._trustZeroUntil = nowUs + 2000000;
+			this._trustZeroUntil = nowUs + 4000000;
 			this._syncPosition(true);
 		};
 	};
@@ -418,6 +460,10 @@ export class Controller {
 		this._posAt = nowUs;
 		this._lastPosSync = nowUs;
 		this._lastRawPos = null;
+		this._stalePosCount = 0;
+		this._seekPollGuardUntil = 0;
+		this._seekTarget = null;
+		this._clearTimer('_seekVerifyId');
 		this._render();
 
 		if (trackChanged || this._playing) {
@@ -442,10 +488,6 @@ export class Controller {
 			const syncIntervalUs = this._card.isLyricsMode() && this._lyrics?.synced ? 1000000 : 1600000;
 
 			if (this._playing) {
-				if (nowUs >= this._seekLockUntil && !this._controls?.seeking) {
-					this._position = this._livePosition(nowUs);
-					this._posAt = nowUs;
-				};
 				if (nowUs - this._lastPosSync > syncIntervalUs) {
 					this._lastPosSync = nowUs;
 					this._syncPosition();
@@ -569,8 +611,11 @@ export class Controller {
 		if (!this._card) return;
 		let resolved = entry;
 
-		if ((!resolved || resolved.lines.length === 0) && embeddedText) {
-			resolved = parseEmbeddedLyrics(embeddedText, Math.round(this._length / 1000));
+		if (embeddedText && (!resolved || !resolved.synced || resolved.lines.length === 0)) {
+			const embedded = parseEmbeddedLyrics(embeddedText, Math.round(this._length / 1000));
+			if (embedded.synced || !resolved || resolved.lines.length === 0) {
+				resolved = embedded;
+			};
 		};
 
 		this._lyrics = resolved;
@@ -582,10 +627,7 @@ export class Controller {
 
 		this._card.setLyrics(resolved.lines, resolved.synced);
 		this._ensureTimer();
-
-		if (this._playing || this._position > 0) {
-			this._syncLyrics(this._livePosition());
-		};
+		this._syncLyrics(this._livePosition());
 	};
 
 	_toggleLyricsMode(enabled) {
@@ -631,12 +673,15 @@ export class Controller {
 
 		this._positionBeforeSeek = this._livePosition(nowUs);
 		this._lastRawPos = null;
+		this._stalePosCount = 0;
+		this._seekTarget = target;
 		this._position = target;
 		this._positionRequestId++;
 		this._posAt = nowUs;
 		this._lastPosSync = nowUs;
-		this._seekLockUntil = nowUs + 2000000;
-		this._trustZeroUntil = nowUs + 2500000;
+		this._seekPollGuardUntil = nowUs + 800000;
+		this._trustZeroUntil = nowUs + 3500000;
+		this._clearTimer('_seekVerifyId');
 		this._render();
 
 		const freshMeta = await this._transport.readMetadata(player);
@@ -651,41 +696,55 @@ export class Controller {
 		});
 		if (this._cancellable.is_cancelled() || !this._card || player !== this._name ||
 			generation !== this._generation || previousTrack !== this._trackId) return;
-		if (reply === null) warn('music-seek-failed', 'SetPosition and Seek both failed');
+		if (reply === null) {
+			warn('music-seek-failed', 'SetPosition and Seek both failed');
+		} else if (!this._remote && this._seekPollGuardUntil > 0) {
+			this._schedulePostSeekSync(350);
+		};
 	};
 
 	async _syncPosition(force = false) {
 		if (!this._name || this._cancellable.is_cancelled()) return;
-		if (!force && monotonicUs() < this._seekLockUntil) return;
 		const player = this._name;
 		const generation = this._generation;
 		const trackId = this._trackId;
 		const requestId = ++this._positionRequestId;
+		const reqUs = monotonicUs();
 		const value = await this._transport.readPosition(player);
 
 		if (this._cancellable.is_cancelled() || !this._card || value === null || player !== this._name ||
 			generation !== this._generation || trackId !== this._trackId || requestId !== this._positionRequestId) return;
 
-		const nowUs = monotonicUs();
+		const recvUs = monotonicUs();
+		const rttUs = Math.max(0, recvUs - reqUs);
+		const sampleUs = (!this._remote && rttUs < 250000) ? reqUs + Math.round(rttUs / 2) : recvUs;
+		const live = this._livePosition(sampleUs);
 		const res = resolvePolledPosition({
 			value,
-			current: this._position,
+			current: live,
 			length: this._length,
 			status: this._status,
 			lastRawPos: this._lastRawPos,
-			predicted: this._livePosition(nowUs),
-			nowUs,
+			staleCount: this._stalePosCount,
+			predicted: live,
+			nowUs: recvUs,
 			trustZeroUntil: this._trustZeroUntil,
+			seekGuardUntil: this._seekPollGuardUntil,
+			seekTarget: this._seekTarget,
+			beforeSeek: this._positionBeforeSeek,
 			remote: this._remote,
 			playing: this._playing,
 			rate: this._rate,
 			force,
 		});
 		this._lastRawPos = res.nextRawPos;
+		this._stalePosCount = res.nextStaleCount ?? 0;
 		if (!res.accepted) return;
 
+		this._seekPollGuardUntil = 0;
+		this._seekTarget = null;
 		this._position = res.position;
-		this._posAt = nowUs;
+		this._posAt = sampleUs;
 		this._render();
 	};
 
@@ -726,7 +785,7 @@ export class Controller {
 		if (!this._name || this._cancellable.is_cancelled()) return;
 		const nowUs = monotonicUs();
 		const wasPlaying = this._playing;
-		if (wasPlaying && nowUs >= this._seekLockUntil && !this._controls?.seeking && this._posAt > 0) {
+		if (wasPlaying && !this._controls?.seeking && this._posAt > 0) {
 			this._position = this._livePosition(nowUs);
 		};
 		this._playing = !wasPlaying;
@@ -745,7 +804,11 @@ export class Controller {
 			remote: this._remote,
 		});
 		if (this._cancellable.is_cancelled() || !this._card || player !== this._name || generation !== this._generation) return;
-		if (this._remote) this._scheduleRemoteSync(450);
+		if (this._remote) {
+			this._scheduleRemoteSync(450);
+		} else if (this._playing) {
+			this._schedulePostSeekSync(450);
+		};
 	};
 
 	async _callMethod(method, quiet = false) {
@@ -769,6 +832,21 @@ export class Controller {
 			GLib.Source.remove(this[field]);
 			this[field] = 0;
 		};
+	};
+
+	_schedulePostSeekSync(delayMs = 350) {
+		this._clearTimer('_seekVerifyId');
+		if (this._cancellable.is_cancelled() || !this._name) return;
+		const player = this._name;
+		const generation = this._generation;
+		this._seekVerifyId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+			this._seekVerifyId = 0;
+			if (!this._cancellable.is_cancelled() && this._card && player === this._name && generation === this._generation) {
+				this._seekPollGuardUntil = 0;
+				this._syncPosition(true);
+			};
+			return GLib.SOURCE_REMOVE;
+		});
 	};
 
 	_scheduleRemoteSync(delayMs = 450) {
@@ -802,6 +880,7 @@ export class Controller {
 	destroy() {
 		this._generation++;
 		this._clearTimer('_remoteSyncId');
+		this._clearTimer('_seekVerifyId');
 		this._clearTimer('_timerId');
 		this._clearTimer('_retryTimer');
 		this._controls?.destroy();

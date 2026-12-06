@@ -33,6 +33,16 @@ function parseStampMs(minStr, secStr, fracStr) {
 	return (Number(minStr) * 60 + Number(secStr)) * 1000 + fraction;
 };
 
+const WORD_STAMP_TEST_RE = /<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/;
+const WORD_GROUP_SPAN_FALLBACK_MS = 280;
+
+function primaryArtistName(artist) {
+	const raw = String(artist ?? '').trim();
+	if (!raw) return '';
+	const parts = raw.split(/\s*(?:\/|;|,|&|\b(?:feat\.?|ft\.?|featuring|with|x)\b)\s*/i);
+	return (parts[0] ?? '').replace(/\s+/g, ' ').trim();
+};
+
 function normalizeTrackQuery(artist, title) {
 	let cleanArtist = String(artist ?? '').replace(/\s*-\s*Topic$/i, '').replace(/\s+/g, ' ').trim();
 	let cleanTitle = String(title ?? '')
@@ -55,11 +65,181 @@ function normalizeTrackQuery(artist, title) {
 	};
 };
 
+function parseYamlScalar(raw) {
+	const value = String(raw ?? '').trim();
+	if (!value || value === 'null' || value === '~') return '';
+	if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
+		return value.slice(1, -1).replace(/''/g, "'");
+	};
+	if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
+		return value.slice(1, -1)
+			.replace(/\\u([0-9a-fA-F]{4})/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
+			.replace(/\\n/g, '\n')
+			.replace(/\\r/g, '\r')
+			.replace(/\\t/g, '\t')
+			.replace(/\\"/g, '"')
+			.replace(/\\\\/g, '\\');
+	};
+	return value;
+};
+
+export function parseLyricsfile(source, durationMs = 0) {
+	if (typeof source !== 'string' || !source.includes('lines:')) return [];
+
+	const rawLines = [];
+	let inLines = false;
+	let inWords = false;
+	let currentLine = null;
+	let currentWord = null;
+
+	const flushWord = () => {
+		if (currentLine && currentWord && Number.isFinite(currentWord.startMs)) {
+			currentLine.words.push(currentWord);
+		};
+		currentWord = null;
+	};
+
+	const flushLine = () => {
+		flushWord();
+		if (currentLine && Number.isFinite(currentLine.timeMs)) {
+			rawLines.push(currentLine);
+		};
+		currentLine = null;
+		inWords = false;
+	};
+
+	for (const raw of source.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+		if (!raw.trim() || raw.trimStart().startsWith('#')) continue;
+		const indent = raw.length - raw.trimStart().length;
+		const trimmed = raw.trim();
+
+		if (!inLines) {
+			if (indent === 0 && /^lines:\s*$/.test(trimmed)) {
+				inLines = true;
+			};
+			continue;
+		};
+
+		if (indent === 0 && !trimmed.startsWith('-')) {
+			break;
+		};
+
+		if (inWords && indent >= 2 && trimmed.startsWith('- ')) {
+			flushWord();
+			const rest = trimmed.slice(2).trim();
+			currentWord = {text: '', startMs: NaN, endMs: null};
+			const kv = rest.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+			if (kv) {
+				if (kv[1] === 'text') currentWord.text = parseYamlScalar(kv[2]);
+				else if (kv[1] === 'start_ms') currentWord.startMs = Number(kv[2]);
+				else if (kv[1] === 'end_ms') currentWord.endMs = Number(kv[2]);
+			};
+			continue;
+		};
+
+		if (trimmed.startsWith('- ') && (!inWords || indent <= 1)) {
+			flushLine();
+			inWords = false;
+			currentLine = {text: '', timeMs: NaN, endMs: null, words: [], hasWords: false};
+			const rest = trimmed.slice(2).trim();
+			const kv = rest.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+			if (kv) {
+				if (kv[1] === 'text') currentLine.text = parseYamlScalar(kv[2]);
+				else if (kv[1] === 'start_ms') currentLine.timeMs = Number(kv[2]);
+				else if (kv[1] === 'end_ms') currentLine.endMs = Number(kv[2]);
+			};
+			continue;
+		};
+
+		const kv = trimmed.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+		if (!kv || !currentLine) continue;
+
+		const [, key, val] = kv;
+		if (inWords && currentWord && indent >= 4) {
+			if (key === 'text') currentWord.text = parseYamlScalar(val);
+			else if (key === 'start_ms') currentWord.startMs = Number(val);
+			else if (key === 'end_ms') currentWord.endMs = Number(val);
+			continue;
+		};
+
+		inWords = false;
+		if (key === 'words' && val === '') {
+			inWords = true;
+		} else if (key === 'text') {
+			currentLine.text = parseYamlScalar(val);
+		} else if (key === 'start_ms') {
+			currentLine.timeMs = Number(val);
+		} else if (key === 'end_ms') {
+			currentLine.endMs = Number(val);
+		};
+	};
+	flushLine();
+
+	if (rawLines.length === 0) return [];
+	rawLines.sort((a, b) => a.timeMs - b.timeMs);
+
+	const fallbackQueue = [];
+	const resolved = rawLines.map((line, i) => {
+		const nextLineStart = i + 1 < rawLines.length
+			? rawLines[i + 1].timeMs
+			: (durationMs > line.timeMs ? Math.min(durationMs, line.timeMs + 6500) : line.timeMs + 4200);
+		const lineEndMs = Number.isFinite(line.endMs) && line.endMs > line.timeMs ? line.endMs : null;
+
+		if (line.words.length > 0) {
+			const words = line.words.map((w, idx) => {
+				const startMs = Math.max(0, Math.round(w.startMs));
+				const nextWordStart = idx + 1 < line.words.length ? Math.round(line.words[idx + 1].startMs) : null;
+				let endMs = Number.isFinite(w.endMs) ? Math.round(w.endMs) : null;
+				if (endMs === null || endMs <= startMs) {
+					if (nextWordStart !== null && nextWordStart > startMs) {
+						endMs = nextWordStart;
+					} else if (lineEndMs !== null && lineEndMs > startMs) {
+						endMs = lineEndMs;
+					} else {
+						endMs = Math.min(nextLineStart, startMs + WORD_GROUP_SPAN_FALLBACK_MS);
+					};
+				};
+				return {
+					text: String(w.text ?? ''),
+					startMs,
+					endMs: Math.max(startMs + 85, endMs),
+				};
+			}).filter(w => w.text.length > 0);
+			const cleanText = line.text.trim() || words.map(w => w.text).join('').trim() || '\u266a';
+			return {
+				timeMs: Math.max(0, Math.round(line.timeMs)),
+				endMs: lineEndMs,
+				text: cleanText,
+				words,
+				wordJoiner: '',
+				hasExplicitWords: true,
+			};
+		};
+
+		const entry = {
+			timeMs: Math.max(0, Math.round(line.timeMs)),
+			endMs: lineEndMs,
+			text: line.text.trim() || '\u266a',
+			words: null,
+			wordJoiner: ' ',
+			hasExplicitWords: false,
+		};
+		fallbackQueue.push(entry);
+		return entry;
+	});
+
+	if (fallbackQueue.length > 0) {
+		attachWordTimings(resolved, durationMs);
+	};
+
+	return resolved;
+};
+
 function extractEnhancedTokens(rawBody, offset) {
 	const matches = [...rawBody.matchAll(WORD_STAMP_RE)];
 	if (matches.length === 0) return null;
 
-	const tokens = [];
+	const groups = [];
 	for (let i = 0; i < matches.length; i++) {
 		const m = matches[i];
 		const startMs = Math.max(0, parseStampMs(m[1], m[2], m[3]) - offset);
@@ -68,33 +248,42 @@ function extractEnhancedTokens(rawBody, offset) {
 		const chunk = rawBody.slice(sliceStart, sliceEnd).replace(/\s+/g, ' ').trim();
 		if (!chunk) continue;
 
-		for (const word of chunk.split(' ')) {
-			tokens.push({text: word, startMs, endMs: null});
-		};
+		const words = chunk.split(' ');
+		groups.push({startMs, words});
 	};
 
-	return tokens.length > 0 ? tokens : null;
+	return groups.length > 0 ? groups : null;
 };
 
 function attachWordTimings(lines, durationMs = 0) {
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
+		if (Array.isArray(line.words) && line.words.length > 0) continue;
+
 		const nextTimeMs = i + 1 < lines.length
 			? lines[i + 1].timeMs
 			: (durationMs > line.timeMs ? Math.min(durationMs, line.timeMs + 6500) : line.timeMs + 4200);
 		const gapMs = Math.max(320, nextTimeMs - line.timeMs);
 
 		if (line.enhancedTokens) {
-			const words = line.enhancedTokens.map((tok, idx) => {
-				const nextTokStart = idx + 1 < line.enhancedTokens.length
-					? line.enhancedTokens[idx + 1].startMs
-					: Math.min(nextTimeMs, Math.max(tok.startMs + 280, line.timeMs + gapMs * 0.94));
-				return {
-					text: tok.text,
-					startMs: tok.startMs,
-					endMs: Math.max(tok.startMs + 90, nextTokStart),
+			const words = [];
+			for (let gIdx = 0; gIdx < line.enhancedTokens.length; gIdx++) {
+				const group = line.enhancedTokens[gIdx];
+				const nextGroupStart = gIdx + 1 < line.enhancedTokens.length
+					? line.enhancedTokens[gIdx + 1].startMs
+					: Math.min(nextTimeMs, Math.max(group.startMs + WORD_GROUP_SPAN_FALLBACK_MS * group.words.length, line.timeMs + gapMs * 0.94));
+				const spanMs = Math.max(85 * group.words.length, nextGroupStart - group.startMs);
+				const step = spanMs / group.words.length;
+				for (let wIdx = 0; wIdx < group.words.length; wIdx++) {
+					const startMs = Math.round(group.startMs + step * wIdx);
+					const endMs = Math.round(group.startMs + step * (wIdx + 1));
+					words.push({
+						text: group.words[wIdx],
+						startMs,
+						endMs: Math.max(startMs + 85, endMs),
+					});
 				};
-			});
+			};
 			delete line.enhancedTokens;
 			line.words = words;
 			continue;
@@ -106,10 +295,16 @@ function attachWordTimings(lines, durationMs = 0) {
 			continue;
 		};
 
-		const estimatedVocalMs = Math.max(700, Math.min(9000, rawWords.length * 340 + line.text.length * 46));
-		const vocalSpan = gapMs <= 4800
-			? gapMs * 0.92
-			: Math.min(gapMs * 0.88, Math.max(estimatedVocalMs, Math.min(gapMs * 0.6, 5200)));
+		const explicitEnd = Number.isFinite(line.endMs) && line.endMs > line.timeMs ? Math.min(nextTimeMs, line.endMs) : null;
+		let vocalSpan;
+		if (explicitEnd !== null) {
+			vocalSpan = Math.max(240, explicitEnd - line.timeMs);
+		} else {
+			const estimatedVocalMs = Math.max(480, Math.min(9000, rawWords.length * 320 + line.text.length * 42));
+			vocalSpan = gapMs <= 4800
+				? Math.min(gapMs * 0.92, Math.max(estimatedVocalMs * 1.15, gapMs * 0.62))
+				: Math.min(gapMs * 0.88, Math.max(estimatedVocalMs, Math.min(gapMs * 0.6, 5200)));
+		};
 
 		const weights = rawWords.map(w => Math.max(2, w.replace(/[^\p{L}\p{N}]/gu, '').length + 1));
 		const totalWeight = weights.reduce((sum, w) => sum + w, 0) || rawWords.length;
@@ -183,7 +378,15 @@ export function parseEmbeddedLyrics(source, durationMs = 0) {
 
 function lyricsFromPayload(payload) {
 	const durationMs = Number.isFinite(payload?.duration) ? Math.round(payload.duration * 1000) : 0;
-	const synced = typeof payload?.syncedLyrics === 'string' ? parseSyncedLyrics(payload.syncedLyrics, durationMs) : [];
+	const rawSynced = typeof payload?.syncedLyrics === 'string' ? payload.syncedLyrics : '';
+	const syncedHasEnhanced = WORD_STAMP_TEST_RE.test(rawSynced);
+	const synced = rawSynced ? parseSyncedLyrics(rawSynced, durationMs) : [];
+	const rich = typeof payload?.lyricsfile === 'string' ? parseLyricsfile(payload.lyricsfile, durationMs) : [];
+
+	const richHasWordSync = rich.some(line => line.hasExplicitWords);
+	if (rich.length > 0 && (richHasWordSync || (!syncedHasEnhanced && (payload?.hasWordSync || synced.length === 0 || rich.length >= Math.floor(synced.length * 0.8))))) {
+		return {synced: true, lines: rich};
+	};
 
 	if (synced.length > 0) {
 		return {synced: true, lines: synced};
@@ -202,6 +405,10 @@ function parseLyricsText(text) {
 	};
 };
 
+function hasWordTimingPayload(item) {
+	return Boolean(item?.hasWordSync || (typeof item?.syncedLyrics === 'string' && WORD_STAMP_TEST_RE.test(item.syncedLyrics)));
+};
+
 function pickLyricsPayload(text, seconds) {
 	let list = null;
 	try {
@@ -214,13 +421,23 @@ function pickLyricsPayload(text, seconds) {
 
 	const usable = list.filter(item =>
 		(typeof item?.syncedLyrics === 'string' && item.syncedLyrics.trim() !== '')
+		|| (typeof item?.lyricsfile === 'string' && item.lyricsfile.includes('lines:'))
 		|| (typeof item?.plainLyrics === 'string' && item.plainLyrics.trim() !== ''));
 	const distance = item => (seconds > 0 && Number.isFinite(item?.duration) ? Math.abs(item.duration - seconds) : 0);
 
 	usable.sort((a, b) => {
-		const syncedA = typeof a.syncedLyrics === 'string' && a.syncedLyrics.trim() !== '' ? 0 : 1;
-		const syncedB = typeof b.syncedLyrics === 'string' && b.syncedLyrics.trim() !== '' ? 0 : 1;
-		return syncedA - syncedB || distance(a) - distance(b);
+		const hasSyncA = (typeof a?.syncedLyrics === 'string' && a.syncedLyrics.trim() !== '') || (typeof a?.lyricsfile === 'string' && a.lyricsfile.includes('lines:'));
+		const hasSyncB = (typeof b?.syncedLyrics === 'string' && b.syncedLyrics.trim() !== '') || (typeof b?.lyricsfile === 'string' && b.lyricsfile.includes('lines:'));
+		const syncedDiff = (hasSyncA ? 0 : 1) - (hasSyncB ? 0 : 1);
+		if (syncedDiff !== 0) return syncedDiff;
+
+		const distA = distance(a);
+		const distB = distance(b);
+		if (Math.abs(distA - distB) <= 2) {
+			const wordDiff = (hasWordTimingPayload(a) ? 0 : 1) - (hasWordTimingPayload(b) ? 0 : 1);
+			if (wordDiff !== 0) return wordDiff;
+		};
+		return distA - distB;
 	});
 
 	return usable.length > 0 ? lyricsFromPayload(usable[0]) : EMPTY_ENTRY;
@@ -307,21 +524,28 @@ export class LyricsProvider {
 		this._cancellable = cancellable;
 
 		try {
-			const first = await this._queryPair(artist, title, seconds, cancellable, stale);
-			if (stale()) return null;
-			entry = first.entry ?? EMPTY_ENTRY;
-			reliable = first.reliable;
-
-			if (!entry.synced) {
-				const cleaned = normalizeTrackQuery(artist, title);
-				if (cleaned.artist !== String(artist ?? '').trim() || cleaned.title !== String(title ?? '').trim()) {
-					const second = await this._queryPair(cleaned.artist, cleaned.title, seconds, cancellable, stale);
-					if (stale()) return null;
-					if (second.entry && (second.entry.synced || (entry.lines.length === 0 && second.entry.lines.length > 0))) {
-						entry = second.entry;
-						reliable = reliable || second.reliable;
-					};
+			const cleaned = normalizeTrackQuery(artist, title);
+			const primary = primaryArtistName(cleaned.artist);
+			const rawArtist = String(artist ?? '').trim();
+			const rawTitle = String(title ?? '').trim();
+			const candidates = [{artist: rawArtist, title: rawTitle}];
+			const addCandidate = (candArtist, candTitle) => {
+				if (!candTitle) return;
+				if (!candidates.some(c => c.artist === candArtist && c.title === candTitle)) {
+					candidates.push({artist: candArtist, title: candTitle});
 				};
+			};
+			addCandidate(cleaned.artist, cleaned.title);
+			if (primary) addCandidate(primary, cleaned.title);
+
+			for (const cand of candidates) {
+				const res = await this._queryPair(cand.artist, cand.title, seconds, cancellable, stale);
+				if (stale()) return null;
+				reliable = reliable || res.reliable;
+				if (res.entry && (res.entry.synced || (entry.lines.length === 0 && res.entry.lines.length > 0))) {
+					entry = res.entry;
+				};
+				if (entry.synced) break;
 			};
 		} catch (error) {
 			if (stale()) return null;

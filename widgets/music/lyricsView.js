@@ -34,9 +34,10 @@ function formatWordAnimatedMarkup(row, positionMs, brightRgb, dimRgb, brightHex,
 		return row?.plainMarkup ?? '';
 	};
 
-	if (positionMs <= words[0].startMs) return row.allDimMarkup;
+	if (positionMs < words[0].startMs) return row.allDimMarkup;
 	if (positionMs >= words[words.length - 1].endMs) return row.allBrightMarkup;
 
+	const joiner = row.wordJoiner ?? ' ';
 	return words.map(word => {
 		const progress = Math.max(0, Math.min(1, (positionMs - word.startMs) / word.duration));
 		if (progress <= 0) {
@@ -47,7 +48,7 @@ function formatWordAnimatedMarkup(row, positionMs, brightRgb, dimRgb, brightHex,
 		};
 		const stepHex = mixRgbHex(dimRgb, brightRgb, 0.25 + progress * 0.75);
 		return `<span foreground="${stepHex}">${word.escaped}</span>`;
-	}).join(' ');
+	}).join(joiner);
 };
 
 function stateForOffset(offset) {
@@ -109,7 +110,9 @@ export function createLyricsView({
 	const [fgR, fgG, fgB] = canonicalRgb(colors.foreground);
 	const fgRgba = alpha => `rgba(${fgR}, ${fgG}, ${fgB}, ${alpha})`;
 	const brightRgb = parseCssColor(colors.foreground);
-	const dimRgb = parseCssColor(mixRgbHex(parseCssColor(colors.backdrop === 'transparent' ? '#202630' : colors.backdrop), brightRgb, 0.44));
+	const brightLuma = 0.299 * brightRgb.r + 0.587 * brightRgb.g + 0.114 * brightRgb.b;
+	const fallbackBackdrop = brightLuma < 0.5 ? '#ebedf2' : '#202630';
+	const dimRgb = parseCssColor(mixRgbHex(parseCssColor(colors.backdrop === 'transparent' ? fallbackBackdrop : colors.backdrop), brightRgb, 0.56));
 	const brightHex = colorToHex(brightRgb);
 	const dimHex = colorToHex(dimRgb);
 
@@ -214,7 +217,10 @@ export function createLyricsView({
 	view.seekable = true;
 	view.mode = false;
 	view.activeIndex = -1;
-	view._centerPending = true;
+	view._snapPending = true;
+	view._needsCenter = false;
+	view._relayoutPending = false;
+	view._boundAdjustment = null;
 	view._retryCenterId = 0;
 	view._manualScrollUntil = 0;
 	view._editMode = false;
@@ -250,15 +256,49 @@ export function createLyricsView({
 			: view.scroll.get_vscroll_bar().get_adjustment();
 	};
 
+	const scheduleCenter = () => {
+		if (view._retryCenterId || !view.mode) return;
+		view._retryCenterId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+			view._retryCenterId = 0;
+			view._relayoutPending = false;
+			if (view.mode && view._needsCenter) view.centerActive();
+			return GLib.SOURCE_REMOVE;
+		});
+	};
+
+	const bindAdjustment = () => {
+		const adj = view.adjustment();
+		if (!adj || adj === view._boundAdjustment) return adj;
+		view._boundAdjustment?.disconnectObject(view.scroll);
+		view._boundAdjustment = adj;
+		adj.connectObject(
+			'notify::page-size', () => {
+				if (view.mode && view._needsCenter && adj.page_size > 0) scheduleCenter();
+			},
+			'notify::upper', () => {
+				if (view.mode && view._needsCenter && adj.page_size > 0) scheduleCenter();
+			},
+			view.scroll
+		);
+		return adj;
+	};
+
+	view.list.connectObject('notify::allocation', () => {
+		view._relayoutPending = false;
+		if (view.mode && view._needsCenter) view.centerActive();
+	}, view.list);
+
 	const styleLineState = (index, stateKind) => {
 		const row = view.lines[index];
-		if (!row) return;
+		if (!row) return false;
 		const {button, label} = row;
 		row.stateKind = stateKind;
 		label.opacity = 255;
 
+		let heightChanged = false;
 		const applyHeight = textH => {
 			if (row.appliedHeight === textH) return;
+			heightChanged = true;
 			row.appliedHeight = textH;
 			label.set_height(textH);
 			button.set_height(textH + vPad * 2 + 2);
@@ -269,7 +309,7 @@ export function createLyricsView({
 			label.add_style_class_name('widget-music-lyric-active');
 			applyHeight(row.activeHeight);
 			label.style = `font-size: ${activeFont}px; font-weight: 800; color: ${colors.foreground};`;
-			return;
+			return heightChanged;
 		};
 
 		button.remove_style_class_name('widget-music-lyric-active');
@@ -294,6 +334,7 @@ export function createLyricsView({
 			row.lastMarkup = row.plainMarkup;
 			label.clutter_text.set_markup(row.plainMarkup);
 		};
+		return heightChanged;
 	};
 
 	const createRow = (lineData, index, isMessage) => {
@@ -339,6 +380,7 @@ export function createLyricsView({
 
 		button.add_child(label);
 
+		const wordJoiner = lineData?.wordJoiner ?? ' ';
 		const preparedWords = Array.isArray(lineData?.words) && lineData.words.length > 0
 			? lineData.words.map(w => ({
 				escaped: GLib.markup_escape_text(w.text, -1),
@@ -354,12 +396,13 @@ export function createLyricsView({
 			data: lineData,
 			plainMarkup,
 			lastMarkup: plainMarkup,
+			wordJoiner,
 			preparedWords,
 			allDimMarkup: preparedWords
-				? preparedWords.map(w => `<span foreground="${dimHex}">${w.escaped}</span>`).join(' ')
+				? preparedWords.map(w => `<span foreground="${dimHex}">${w.escaped}</span>`).join(wordJoiner)
 				: plainMarkup,
 			allBrightMarkup: preparedWords
-				? preparedWords.map(w => `<span foreground="${brightHex}">${w.escaped}</span>`).join(' ')
+				? preparedWords.map(w => `<span foreground="${brightHex}">${w.escaped}</span>`).join(wordJoiner)
 				: plainMarkup,
 			baseHeight,
 			boldHeight,
@@ -373,7 +416,7 @@ export function createLyricsView({
 			const activate = () => {
 				if (view._editMode) return;
 				view._manualScrollUntil = 0;
-				view._centerPending = false;
+				view._snapPending = false;
 				view._onLyricClicked?.(index);
 			};
 
@@ -420,7 +463,9 @@ export function createLyricsView({
 		view.synced = Boolean(synced);
 		view.isMessage = Boolean(isMessage);
 		view.activeIndex = -1;
-		view._centerPending = true;
+		view._snapPending = true;
+		view._needsCenter = true;
+		view._relayoutPending = false;
 		view._manualScrollUntil = 0;
 
 		const viewportH = Math.max(60, height - pad * 2 - headerBtnSize - (view.footer.visible ? footerFont + 14 : 8));
@@ -444,8 +489,9 @@ export function createLyricsView({
 			view.list.add_child(new St.Widget({height: Math.max(36, Math.round(viewportH * 0.68))}));
 		};
 
-		const adjustment = view.adjustment();
+		const adjustment = bindAdjustment();
 		if (adjustment) {
+			adjustment.remove_transition?.('value');
 			adjustment.value = 0;
 		};
 	};
@@ -460,28 +506,27 @@ export function createLyricsView({
 	};
 
 	view.centerActive = function () {
-		const adjustment = view.adjustment();
+		const adjustment = bindAdjustment();
 		if (!adjustment || adjustment.page_size <= 0) {
-			view._centerPending = true;
+			view._needsCenter = true;
+			scheduleCenter();
 			return;
 		};
 
-		if (GLib.get_monotonic_time() < view._manualScrollUntil) return;
+		if (GLib.get_monotonic_time() < view._manualScrollUntil) {
+			view._snapPending = false;
+			view._needsCenter = false;
+			return;
+		};
 
 		const row = view.lines[view.activeIndex];
 		let target = 0;
 
 		if (row) {
 			const box = row.button.get_allocation_box();
-			if (box.y2 <= box.y1) {
-				view._centerPending = true;
-				if (!view._retryCenterId) {
-					view._retryCenterId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-						view._retryCenterId = 0;
-						if (view.mode) view.centerActive();
-						return GLib.SOURCE_REMOVE;
-					});
-				};
+			if (box.y2 <= box.y1 || view._relayoutPending) {
+				view._needsCenter = true;
+				scheduleCenter();
 				return;
 			};
 
@@ -490,13 +535,15 @@ export function createLyricsView({
 		};
 
 		target = Math.max(0, Math.min(target, Math.max(0, adjustment.upper - adjustment.page_size)));
-		const snap = view._centerPending;
-		view._centerPending = false;
+		const snap = view._snapPending;
+		view._snapPending = false;
+		view._needsCenter = false;
 
 		if (snap) {
+			adjustment.remove_transition?.('value');
 			adjustment.value = target;
-		} else {
-			adjustment.ease(target, {duration: 300, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+		} else if (Math.abs(adjustment.value - target) >= 1) {
+			adjustment.ease(target, {duration: 280, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
 		};
 	};
 
@@ -516,14 +563,24 @@ export function createLyricsView({
 			for (let k = index - 6; k <= index + 7; k++) {
 				if (k >= 0 && k < view.lines.length) touched.add(k);
 			};
+			let resized = false;
 			for (const i of touched) {
-				styleLineState(i, stateForOffset(i - index));
+				if (styleLineState(i, stateForOffset(i - index))) resized = true;
 			};
 
-			if (view.mode) {
-				view.centerActive();
+			view._needsCenter = true;
+			if (resized) {
+				view._relayoutPending = true;
+				view.list.queue_relayout();
 			};
-		} else if (view._centerPending && view.mode) {
+			if (view.mode) {
+				if (resized) {
+					scheduleCenter();
+				} else {
+					view.centerActive();
+				};
+			};
+		} else if (view._needsCenter && view.mode) {
 			view.centerActive();
 		};
 
@@ -544,7 +601,8 @@ export function createLyricsView({
 		view.actor.visible = next;
 		if (next) {
 			view._manualScrollUntil = 0;
-			view._centerPending = true;
+			view._snapPending = true;
+			view._needsCenter = true;
 			view.actor.queue_relayout();
 			view.centerActive();
 		};
@@ -556,6 +614,9 @@ export function createLyricsView({
 			GLib.Source.remove(view._retryCenterId);
 			view._retryCenterId = 0;
 		};
+		view._boundAdjustment?.disconnectObject(view.scroll);
+		view._boundAdjustment = null;
+		view.list?.disconnectObject(view.list);
 		view.scroll?.disconnectObject(view.scroll);
 		view._onLyricClicked = null;
 	};
