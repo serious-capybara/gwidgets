@@ -6,6 +6,60 @@ import {
 	validPlayerPosition,
 } from './helpers.js';
 
+const REBUILD_SNAPSHOT_TTL_US = 15000000;
+const PLAYBACK_SNAPSHOTS = new Map();
+const LYRICS_MODE_SNAPSHOTS = new Map();
+
+export function clearPlaybackSnapshots() {
+	PLAYBACK_SNAPSHOTS.clear();
+	LYRICS_MODE_SNAPSHOTS.clear();
+};
+
+export function clearPlayerSnapshot(name) {
+	if (name) PLAYBACK_SNAPSHOTS.delete(name);
+};
+
+export function savePlaybackSnapshot(ctrl, nowUs = monotonicUs()) {
+	if (ctrl?._widgetId && ctrl._card?.isLyricsMode) {
+		if (ctrl._card.isLyricsMode()) {
+			LYRICS_MODE_SNAPSHOTS.set(ctrl._widgetId, true);
+		} else {
+			LYRICS_MODE_SNAPSHOTS.delete(ctrl._widgetId);
+		};
+	};
+	if (!ctrl?._name || !ctrl._meta?.title || typeof ctrl._livePosition !== 'function') return;
+	PLAYBACK_SNAPSHOTS.set(ctrl._name, {
+		name: ctrl._name,
+		trackId: ctrl._trackId ?? null,
+		title: ctrl._meta.title,
+		artist: ctrl._meta.artist ?? null,
+		length: ctrl._length,
+		position: ctrl._livePosition(nowUs),
+		savedAtUs: nowUs,
+		playing: Boolean(ctrl._playing),
+		status: ctrl._status,
+		rate: Math.max(0.1, Number(ctrl._rate) || 1),
+		lastRawPos: ctrl._lastRawPos,
+		stalePosCount: ctrl._stalePosCount ?? 0,
+	});
+};
+
+export function getPlaybackSnapshot(name, nowUs = monotonicUs()) {
+	const snap = name ? PLAYBACK_SNAPSHOTS.get(name) : null;
+	if (!snap) return null;
+	if (nowUs - snap.savedAtUs > REBUILD_SNAPSHOT_TTL_US) {
+		PLAYBACK_SNAPSHOTS.delete(name);
+		return null;
+	};
+	return snap;
+};
+
+export function takeLyricsModeSnapshot(widgetId) {
+	if (!widgetId || !LYRICS_MODE_SNAPSHOTS.has(widgetId)) return false;
+	LYRICS_MODE_SNAPSHOTS.delete(widgetId);
+	return true;
+};
+
 export function createDefaultPlayerFields() {
 	return {
 		_name: null,
@@ -149,26 +203,49 @@ export function applyFullProps(ctrl, props) {
 	ctrl._loopSupport = ctrl._remote ? false : (props.LoopStatus !== undefined ? null : false);
 	ctrl._rate = Number(variantValue(props.Rate) ?? 1) || 1;
 
-	if (trackChanged) {
-		ctrl._positionRequestId++;
-		ctrl._trackId = meta.trackId;
-		ctrl._position = boundedPosition(position, ctrl._length);
-		ctrl._trustZeroUntil = nowUs + 2000000;
-	} else if (meta.title) {
-		if (meta.trackId && !ctrl._trackId) ctrl._trackId = meta.trackId;
-		if (position > 0) ctrl._position = boundedPosition(position, ctrl._length);
+	const snap = getPlaybackSnapshot(ctrl._name, nowUs);
+	const sameTrackSnap = Boolean(snap &&
+		meta.title === snap.title &&
+		(meta.artist ?? null) === (snap.artist ?? null) &&
+		(!meta.trackId || !snap.trackId || meta.trackId === snap.trackId));
+	const staleSnapshotPos = sameTrackSnap && (
+		(snap.lastRawPos !== null && Math.abs(position - snap.lastRawPos) < 50000) ||
+		(position === 0 && snap.position > 200000)
+	);
+
+	let restoredFromSnapshot = false;
+	if (staleSnapshotPos) {
+		const elapsedUs = (status === 'Playing' && snap.playing)
+			? Math.max(0, nowUs - snap.savedAtUs) * (ctrl._rate || snap.rate)
+			: 0;
+		ctrl._trackId = meta.trackId ?? snap.trackId ?? null;
+		ctrl._position = boundedPosition(snap.position + elapsedUs, ctrl._length);
+		ctrl._lastRawPos = snap.lastRawPos;
+		ctrl._stalePosCount = snap.stalePosCount;
+		ctrl._trustZeroUntil = 0;
+		restoredFromSnapshot = true;
+	} else {
+		if (trackChanged) {
+			ctrl._positionRequestId++;
+			ctrl._trackId = meta.trackId;
+			ctrl._position = boundedPosition(position, ctrl._length);
+			ctrl._trustZeroUntil = nowUs + 2000000;
+		} else if (meta.title) {
+			if (meta.trackId && !ctrl._trackId) ctrl._trackId = meta.trackId;
+			if (position > 0) ctrl._position = boundedPosition(position, ctrl._length);
+		};
+		ctrl._lastRawPos = null;
+		ctrl._stalePosCount = 0;
 	};
 
 	ctrl._posAt = nowUs;
 	ctrl._lastPosSync = nowUs;
-	ctrl._lastRawPos = null;
-	ctrl._stalePosCount = 0;
 	ctrl._seekPollGuardUntil = 0;
 	ctrl._seekTarget = null;
 	ctrl._clearTimer('_seekVerifyId');
 	ctrl._render();
 
-	if (trackChanged || (ctrl._playing && ctrl._position === 0)) {
+	if (!restoredFromSnapshot && (trackChanged || (ctrl._playing && ctrl._position === 0))) {
 		ctrl._syncPosition(true);
 	} else if (ctrl._playing) {
 		ctrl._syncPosition(false);

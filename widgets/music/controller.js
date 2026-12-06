@@ -18,6 +18,9 @@ import {
 	applyFullProps,
 	applyPropertiesChanged,
 	applySeekedSignal,
+	savePlaybackSnapshot,
+	takeLyricsModeSnapshot,
+	clearPlayerSnapshot,
 } from './mprisState.js';
 import {LyricsController} from './lyricsController.js';
 
@@ -28,11 +31,12 @@ const IDLE_PLAYER_SCAN_US = 12000000;
 const LOOP_CYCLE = ['None', 'Playlist', 'Track'];
 
 export class Controller {
-	constructor(card, bus, settings, editMode = false) {
+	constructor(card, bus, settings, editMode = false, widgetId = null) {
 		this._card = card;
 		this._bus = bus;
 		this._settings = settings;
 		this._editMode = Boolean(editMode);
+		this._widgetId = widgetId ?? 'default';
 		if (this._card?.lyricsView) {
 			this._card.lyricsView._editMode = this._editMode;
 		};
@@ -77,6 +81,9 @@ export class Controller {
 			onSeekCommit: target => this._seekToPosition(target),
 		});
 		this._bindBackgroundSetting();
+		if (takeLyricsModeSnapshot(this._widgetId)) {
+			this._card?.setLyricsMode?.(true);
+		};
 	};
 
 	get _lyrics() {
@@ -182,6 +189,7 @@ export class Controller {
 			onSeeked: position => applySeekedSignal(this, position),
 			onVanished: () => {
 				const wasRemote = this._remote;
+				clearPlayerSnapshot(name);
 				this._resetPlayerState();
 				this._renderEmpty();
 				this._ensureTimer();
@@ -551,6 +559,7 @@ export class Controller {
 	};
 
 	destroy() {
+		savePlaybackSnapshot(this);
 		this._generation++;
 		this._clearTimer('_remoteSyncId');
 		this._clearTimer('_seekVerifyId');

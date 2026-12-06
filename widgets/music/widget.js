@@ -2,6 +2,7 @@ import {watchSettings} from '../../utils/widget.js';
 import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {createCard} from './card.js';
 import {Controller} from './controller.js';
+import {clearPlaybackSnapshots} from './mprisState.js';
 import {sessionBus, resetSessionBus} from './transport.js';
 import {SystemMediaControls} from './systemMediaControls.js';
 
@@ -24,6 +25,7 @@ export function initialize({settings}) {
 export function cleanup() {
 	systemMediaControls?.destroy();
 	systemMediaControls = null;
+	clearPlaybackSnapshots();
 	resetSessionBus();
 };
 
@@ -39,7 +41,7 @@ export function render({body, createLabel, theme, sizeForWidget, widget, setting
 		card.container.connectObject('destroy', () => card.destroy?.(), card.container);
 		return;
 	};
-	const controller = new Controller(card, sessionBus(), settings, editMode);
+	const controller = new Controller(card, sessionBus(), settings, editMode, widget?.id ?? 'default');
 
 	card.container.connectObject('destroy', () => controller.destroy(), card.container);
 	controller.start();
