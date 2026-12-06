@@ -168,8 +168,10 @@ export function applyFullProps(ctrl, props) {
 	ctrl._clearTimer('_seekVerifyId');
 	ctrl._render();
 
-	if (trackChanged || ctrl._playing) {
+	if (trackChanged || (ctrl._playing && ctrl._position === 0)) {
 		ctrl._syncPosition(true);
+	} else if (ctrl._playing) {
+		ctrl._syncPosition(false);
 	};
 };
 
@@ -182,7 +184,7 @@ export function applyPropertiesChanged(ctrl, changed) {
 	if (changed.PlaybackStatus !== undefined) {
 		applyPlaybackStatus(ctrl, variantValue(changed.PlaybackStatus));
 		if (ctrl._playing) {
-			ctrl._syncPosition(true);
+			ctrl._syncPosition(false);
 			if (!wasPlaying && !ctrl._remote) ctrl._schedulePostSeekSync(450);
 		};
 	};

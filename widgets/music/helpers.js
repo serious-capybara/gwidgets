@@ -108,15 +108,10 @@ export function resolvePolledPosition({
 	const sameAsLast = lastRawPos !== null && Math.abs(value - lastRawPos) < 50000;
 	const nextStaleCount = sameAsLast ? staleCount + 1 : 0;
 	if (sameAsLast && playing && current > value + 200000) {
-		const allowCoarseSkip = !remote && value >= 250000 && (current - value) < 1050000 && nextStaleCount < 2;
-		if (remote || allowCoarseSkip) {
-			return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
-		};
+		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
 	};
 
-	const repeatedLocalZero = !remote && sameAsLast && playing && nextStaleCount >= 2 &&
-		lastRawPos !== null && lastRawPos < 500000 && value < 500000;
-	const trustZero = force || nowUs < trustZeroUntil || repeatedLocalZero;
+	const trustZero = force || nowUs < trustZeroUntil;
 	if (!validPlayerPosition(value, current, length, status, trustZero)) {
 		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
 	};
@@ -127,8 +122,7 @@ export function resolvePolledPosition({
 		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
 	};
 	const minDriftUs = remote ? 180000 : 45000;
-	const localStallRecovery = !remote && sameAsLast && playing && current > value + 200000;
-	if (!force && playing && rate === 1 && drift < minDriftUs && !localStallRecovery) {
+	if (!force && playing && rate === 1 && drift < minDriftUs) {
 		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
 	};
 

@@ -89,6 +89,8 @@ export function parseLyricsfile(source, durationMs = 0) {
 	const rawLines = [];
 	let inLines = false;
 	let inWords = false;
+	let lineIndent = -1;
+	let wordsKeyIndent = -1;
 	let currentLine = null;
 	let currentWord = null;
 
@@ -106,6 +108,13 @@ export function parseLyricsfile(source, durationMs = 0) {
 		};
 		currentLine = null;
 		inWords = false;
+		wordsKeyIndent = -1;
+	};
+
+	const applyField = (target, key, val, isLineItem) => {
+		if (key === 'text') target.text = parseYamlScalar(val);
+		else if (key === 'start_ms') target[isLineItem ? 'timeMs' : 'startMs'] = Number(val);
+		else if (key === 'end_ms') target.endMs = Number(val);
 	};
 
 	for (const raw of source.replace(/^\uFEFF/, '').split(/\r?\n/)) {
@@ -124,30 +133,14 @@ export function parseLyricsfile(source, durationMs = 0) {
 			break;
 		};
 
-		if (inWords && indent >= 2 && trimmed.startsWith('- ')) {
-			flushWord();
-			const rest = trimmed.slice(2).trim();
-			currentWord = {text: '', startMs: NaN, endMs: null};
-			const kv = rest.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
-			if (kv) {
-				if (kv[1] === 'text') currentWord.text = parseYamlScalar(kv[2]);
-				else if (kv[1] === 'start_ms') currentWord.startMs = Number(kv[2]);
-				else if (kv[1] === 'end_ms') currentWord.endMs = Number(kv[2]);
-			};
-			continue;
-		};
-
-		if (trimmed.startsWith('- ') && (!inWords || indent <= 1)) {
-			flushLine();
-			inWords = false;
-			currentLine = {text: '', timeMs: NaN, endMs: null, words: [], hasWords: false};
-			const rest = trimmed.slice(2).trim();
-			const kv = rest.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
-			if (kv) {
-				if (kv[1] === 'text') currentLine.text = parseYamlScalar(kv[2]);
-				else if (kv[1] === 'start_ms') currentLine.timeMs = Number(kv[2]);
-				else if (kv[1] === 'end_ms') currentLine.endMs = Number(kv[2]);
-			};
+		if (trimmed.startsWith('- ')) {
+			if (lineIndent === -1) lineIndent = indent;
+			const isNewLine = !inWords || indent <= lineIndent;
+			const target = isNewLine
+				? (flushLine(), currentLine = {text: '', timeMs: NaN, endMs: null, words: [], hasWords: false})
+				: (flushWord(), currentWord = {text: '', startMs: NaN, endMs: null});
+			const kv = trimmed.slice(2).trim().match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+			if (kv) applyField(target, kv[1], kv[2], isNewLine);
 			continue;
 		};
 
@@ -155,22 +148,18 @@ export function parseLyricsfile(source, durationMs = 0) {
 		if (!kv || !currentLine) continue;
 
 		const [, key, val] = kv;
-		if (inWords && currentWord && indent >= 4) {
-			if (key === 'text') currentWord.text = parseYamlScalar(val);
-			else if (key === 'start_ms') currentWord.startMs = Number(val);
-			else if (key === 'end_ms') currentWord.endMs = Number(val);
+		if (inWords && currentWord && indent > wordsKeyIndent) {
+			applyField(currentWord, key, val, false);
 			continue;
 		};
 
 		inWords = false;
+		wordsKeyIndent = -1;
 		if (key === 'words' && val === '') {
 			inWords = true;
-		} else if (key === 'text') {
-			currentLine.text = parseYamlScalar(val);
-		} else if (key === 'start_ms') {
-			currentLine.timeMs = Number(val);
-		} else if (key === 'end_ms') {
-			currentLine.endMs = Number(val);
+			wordsKeyIndent = indent;
+		} else {
+			applyField(currentLine, key, val, true);
 		};
 	};
 	flushLine();

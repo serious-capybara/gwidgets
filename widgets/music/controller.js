@@ -117,6 +117,7 @@ export class Controller {
 		};
 
 		const generation = ++this._generation;
+		this._lastPlayerScan = monotonicUs();
 		this._installNameOwnerWatch();
 		const bestRow = await this._pickActive();
 		if (this._cancellable.is_cancelled() || generation !== this._generation) return;
@@ -160,6 +161,7 @@ export class Controller {
 		if (this._cancellable.is_cancelled() || typeof name !== 'string' || !name) return;
 
 		this._generation++;
+		this._lastPlayerScan = monotonicUs();
 		this._clearTimer('_remoteSyncId');
 		this._clearTimer('_seekVerifyId');
 
@@ -339,15 +341,19 @@ export class Controller {
 			: Math.max(0, Math.floor(targetUs));
 
 		this._positionBeforeSeek = this._livePosition(nowUs);
-		this._lastRawPos = null;
-		this._stalePosCount = 0;
+		if (target < 1000000) {
+			this._lastRawPos = null;
+			this._stalePosCount = 0;
+			this._trustZeroUntil = nowUs + 3500000;
+		} else {
+			this._trustZeroUntil = 0;
+		};
 		this._seekTarget = target;
 		this._position = target;
 		this._positionRequestId++;
 		this._posAt = nowUs;
 		this._lastPosSync = nowUs;
 		this._seekPollGuardUntil = nowUs + 800000;
-		this._trustZeroUntil = nowUs + 3500000;
 		this._clearTimer('_seekVerifyId');
 		this._render();
 
@@ -510,7 +516,7 @@ export class Controller {
 			this._seekVerifyId = 0;
 			if (!this._cancellable.is_cancelled() && this._card && player === this._name && generation === this._generation) {
 				this._seekPollGuardUntil = 0;
-				this._syncPosition(true);
+				this._syncPosition(false);
 			};
 			return GLib.SOURCE_REMOVE;
 		});
