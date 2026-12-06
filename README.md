@@ -72,12 +72,6 @@ mkdir -p ~/.local/share/gnome-shell/extensions/gwidgets@serious-capybara.com
 cp -r compatibility.js desktop extension.js gallery LICENSE locale logger.js metadata.json preferences prefs.js schemas stylesheet.css utils widgetGallery.js widgets workspaceIntegration.js ~/.local/share/gnome-shell/extensions/gwidgets@serious-capybara.com/
 ```
 
-Or run the included local dev installer after cloning:
-
-```bash
-./local/install.sh
-```
-
 Log out and back in (on Wayland) if enabling for the first time, then enable **gWidgets** via GNOME **Extensions** (`gnome-extensions enable gwidgets@serious-capybara.com`).
 
 ---
