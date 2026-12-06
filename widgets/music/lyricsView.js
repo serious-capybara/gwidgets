@@ -60,6 +60,7 @@ function stateForOffset(offset) {
 export function createLyricsView({
 	width,
 	height,
+	borderInset = 2,
 	pad,
 	compact,
 	tiny,
@@ -120,7 +121,7 @@ export function createLyricsView({
 		visible: false,
 		style: `spacing: ${lyricsGap}px; padding: ${pad}px ${padH}px;`,
 	});
-	view.actor.set_size(width - 2, height - 2);
+	view.actor.set_size(Math.max(1, width - borderInset), Math.max(1, height - borderInset));
 
 	view.header = new St.BoxLayout({
 		...HORIZONTAL,

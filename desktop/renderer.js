@@ -329,13 +329,18 @@ export class DesktopRenderer {
 
 		if (blurredSurface) {
 			try {
+				const strokeInset = theme.stroke !== false ? 1 : 0;
 				const blurredBackground = createBlurredSurface(actor, {
 					radius: theme.bms?.enabled ? theme.bms.radius : 18,
 					brightness: theme.bms?.enabled ? theme.bms.brightness : 1,
+					cornerRadius: Math.max(0, theme.radius - strokeInset),
+					stroke: theme.stroke !== false,
 					attachPipeline: theme.bms?.attachPipeline ?? null,
 				});
 				actor.add_child(blurredBackground);
-				clipRounded(blurredBackground, theme.radius, 1);
+				if (strokeInset > 0) {
+					clipRounded(blurredBackground, theme.radius, strokeInset);
+				};
 			} catch (error) {
 				warn('widget-background-blur', `Could not enable widget background blur: ${error.message}`);
 			};

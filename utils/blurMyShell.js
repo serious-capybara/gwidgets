@@ -130,3 +130,29 @@ export function parseBmsPipelineStyle(rootSettings, pipelineId) {
 		return defaults;
 	}
 }
+
+/** Synchronizes widget corner radius and outer edge-shadow visibility onto Blur My Shell pipeline effects. */
+export function configurePipelineEffects(pipeline, {cornerRadius = null, stroke = true} = {}) {
+	const hideStroke = stroke === false;
+	const resolvedRadius = Number.isFinite(cornerRadius) ? Math.max(0, cornerRadius) : null;
+
+	for (const effect of pipeline?.effects ?? []) {
+		if (effect._bms_effect_type === 'refraction' && effect._bms_pixelize_role !== 'refraction-blur') {
+			if (resolvedRadius !== null && 'corner_radius' in effect)
+				effect.corner_radius = resolvedRadius;
+			if ('corners_top' in effect)
+				effect.corners_top = true;
+			if ('corners_bottom' in effect)
+				effect.corners_bottom = true;
+			if ('edge_shadow' in effect) {
+				const configuredShadow = effect._bms_effect_params?.edge_shadow
+					?? effect.constructor?.default_params?.edge_shadow
+					?? 0.7;
+				effect.edge_shadow = hideStroke ? 0 : configuredShadow;
+			}
+		} else if (effect._bms_effect_type === 'corner') {
+			if (resolvedRadius !== null && 'radius' in effect)
+				effect.radius = resolvedRadius;
+		}
+	}
+}

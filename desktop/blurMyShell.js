@@ -6,6 +6,7 @@ import {
 	BMS_ROOT_SCHEMA,
 	BMS_WATCHED_WINDOW_LIST_KEYS,
 	BMS_WINDOW_LIST_SCHEMA,
+	configurePipelineEffects,
 	createBmsSettings,
 	parseBmsPipelineStyle,
 	resolveBmsPipelineId,
@@ -132,17 +133,45 @@ export class BlurMyShellBridge {
 		};
 	}
 
-	attachPipeline(targetActor, pipelineId) {
+	attachPipeline(targetActor, pipelineId, options = {}) {
 		const bms = global.blur_my_shell;
 		if (!this._pipelineClass || !bms?._effects_manager || !bms?._pipelines_manager)
 			return null;
 
-		return new this._pipelineClass(
+		let destroyed = false;
+		let pipeline = null;
+		const applyOptions = () => {
+			if (!destroyed && pipeline)
+				configurePipelineEffects(pipeline, options);
+		};
+
+		pipeline = new this._pipelineClass(
 			bms._effects_manager,
 			bms._pipelines_manager,
 			pipelineId,
-			targetActor
+			targetActor,
+			{on_effect_updated: applyOptions}
 		);
+		applyOptions();
+
+		const observedId = pipeline.pipeline_id;
+		const signalId = observedId && typeof bms._pipelines_manager.connect === 'function'
+			? bms._pipelines_manager.connect(`${observedId}::pipeline-updated`, applyOptions)
+			: 0;
+
+		return {
+			destroy() {
+				destroyed = true;
+				if (signalId) {
+					try {
+						bms._pipelines_manager?.disconnect(signalId);
+					} catch {
+						// PipelinesManager may already be torn down during shell shutdown
+					}
+				}
+				pipeline.destroy();
+			},
+		};
 	}
 
 	destroy() {

@@ -495,7 +495,7 @@ export function createAppearancePage({settings, _}) {
 
 	const group = new Adw.PreferencesGroup({
 		title: _('Widget Surfaces'),
-		description: _('Customize widget transparency, blur, and corner roundness.'),
+		description: _('Customize widget transparency, blur, outer stroke, and corner roundness.'),
 	});
 
 	const blurRow = createSwitchRow(
@@ -518,6 +518,15 @@ export function createAppearancePage({settings, _}) {
 			settings.disconnect(syncChangedId);
 	});
 	group.add(blurRow);
+
+	if (!settings.settings_schema || settings.settings_schema.has_key('style-widget-stroke')) {
+		group.add(createSwitchRow(
+			settings,
+			'style-widget-stroke',
+			_('Widget stroke'),
+			_('Show an outer border stroke around desktop widgets')
+		));
+	};
 
 	group.add(createSpinRow(
 		settings,

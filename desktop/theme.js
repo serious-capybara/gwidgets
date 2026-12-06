@@ -68,6 +68,9 @@ export class DesktopTheme {
 			'changed::style-theme-mode', scheduleChange,
 			'changed::style-blur-my-shell-sync', scheduleChange,
 			this);
+		if (hasSetting(this._layoutSettings, 'style-widget-stroke')) {
+			this._layoutSettings.connectObject('changed::style-widget-stroke', scheduleChange, this);
+		};
 		this._bmsBridge.enable(() => {
 			if (this._isBmsSyncEnabled())
 				scheduleChange();
@@ -115,6 +118,10 @@ export class DesktopTheme {
 			? bmsState.blur
 			: this._layoutSettings.get_boolean('style-background-blur');
 
+		const stroke = hasSetting(this._layoutSettings, 'style-widget-stroke')
+			? this._layoutSettings.get_boolean('style-widget-stroke')
+			: true;
+
 		let background = dark ? '#242424' : '#ffffff';
 		if (blur) {
 			if (bmsState?.pipelineAvailable) {
@@ -131,6 +138,7 @@ export class DesktopTheme {
 		return {
 			dark,
 			blur,
+			stroke,
 			bms: {
 				enabled: syncBms,
 				installed: bmsState?.installed ?? false,
@@ -140,7 +148,7 @@ export class DesktopTheme {
 				brightness: bmsState?.brightness ?? 1.0,
 				tint: bmsState?.tint ?? null,
 				attachPipeline: bmsState?.pipelineAvailable
-					? targetActor => this._bmsBridge.attachPipeline(targetActor, bmsState.pipelineId)
+					? (targetActor, options) => this._bmsBridge.attachPipeline(targetActor, bmsState.pipelineId, options)
 					: null,
 			},
 			accent: accentColor(this._interfaceSettings),

@@ -1,9 +1,10 @@
 export function surfaceStyle(theme, {
 	background = theme.background, color = theme.text, padding = null, border = true,
 } = {}) {
+	const showBorder = border && theme?.stroke !== false;
 	return [
 		background !== null ? `background-color: ${background}` : null,
-		border ? `border-color: ${theme.border}` : null,
+		showBorder ? `border-color: ${theme.border}` : 'border: 0; border-width: 0px; border-color: transparent',
 		`color: ${color}`,
 		`border-radius: ${theme.radius}px`,
 		padding !== null ? `padding: ${padding}` : null,

@@ -74,7 +74,7 @@ class BlurredSurface {
 				}));
 				contentActor.add_child(clone);
 				this._surface.add_child(contentActor);
-				this._pipeline = this._options.attachPipeline(contentActor);
+				this._pipeline = this._options.attachPipeline(contentActor, this._options);
 				if (!this._pipeline) {
 					this._surface.add_effect(createBlurEffect({
 						brightness: this._options.brightness ?? 1,

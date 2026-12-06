@@ -622,7 +622,7 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 		renderDynamic();
 	};
 
-	const borderInset = 1;
+	const borderInset = theme?.stroke !== false ? 1 : 0;
 	const contentWidth = () => Math.max(1, (actor ? actor.width : widgetWidth) - borderInset * 2);
 	const contentHeight = () => Math.max(1, (actor ? actor.height : widgetHeight) - borderInset * 2);
 

@@ -207,6 +207,9 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 
 	const card = {};
 	const radius = theme.radius ?? 24;
+	const borderInset = theme?.stroke !== false ? 2 : 0;
+	const innerWidth = Math.max(1, width - borderInset);
+	const innerHeight = Math.max(1, height - borderInset);
 	const backdropInset = 48;
 
 	card.container = new St.Widget({
@@ -219,7 +222,7 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		clip_to_allocation: true,
 		style: `border-radius: ${radius}px;`,
 	});
-	card.container.set_size(width - 2, height - 2);
+	card.container.set_size(innerWidth, innerHeight);
 
 	card.backdrop = new St.Widget({
 		style_class: 'widget-music-backdrop',
@@ -231,7 +234,7 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		clip_to_allocation: true,
 		style: `background-color: ${colors.backdrop}; border-radius: ${radius}px;`,
 	});
-	card.backdrop.set_size(width - 2, height - 2);
+	card.backdrop.set_size(innerWidth, innerHeight);
 	card.backdropArt = null;
 	card._backgroundEnabled = blurredBackground;
 
@@ -543,6 +546,7 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	card.lyricsView = createLyricsView({
 		width,
 		height,
+		borderInset,
 		pad,
 		compact: availableHeight < 170,
 		tiny,

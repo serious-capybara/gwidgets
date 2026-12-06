@@ -120,6 +120,11 @@
 			<summary>Widget border radius</summary>
 			<description>Corner radius of widgets in pixels.</description>
 		</key>
+		<key name="style-widget-stroke" type="b">
+			<default>true</default>
+			<summary>Widget outer stroke</summary>
+			<description>Show a subtle outer border stroke around desktop widgets.</description>
+		</key>
 		<key name="style-theme-mode" type="s">
 			<choices>
 				<choice value="system" />
