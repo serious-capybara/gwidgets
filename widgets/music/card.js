@@ -413,14 +413,26 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		return Math.max(0, Math.min(1, fraction));
 	};
 
+	let lastFillWidth = -1;
+	let lastThumbX = -1;
+	let pendingFraction = 0;
+
 	const renderTrackProgress = fraction => {
 		const f = Math.max(0, Math.min(1, fraction ?? 0));
+		pendingFraction = f;
+		if (card._lyricsMode) return;
 		const tw = card.track.get_width() > 0 ? card.track.get_width() : card._trackWidth;
 		const fillWidth = Math.max(0, Math.min(tw, Math.round(tw * f)));
 		const maxThumbX = Math.max(thumbSize / 2, tw - thumbSize / 2);
-		const thumbX = Math.max(thumbSize / 2, Math.min(maxThumbX, fillWidth));
-		card.fill.set_size(fillWidth, barHeight);
-		card.thumb.set_position(Math.round(thumbX - thumbSize / 2), Math.round((barHeight - thumbSize) / 2));
+		const thumbX = Math.round(Math.max(thumbSize / 2, Math.min(maxThumbX, fillWidth)) - thumbSize / 2);
+		if (fillWidth !== lastFillWidth) {
+			lastFillWidth = fillWidth;
+			card.fill.set_size(fillWidth, barHeight);
+		};
+		if (thumbX !== lastThumbX) {
+			lastThumbX = thumbX;
+			card.thumb.set_position(thumbX, Math.round((barHeight - thumbSize) / 2));
+		};
 	};
 
 	card.preview = function (fraction) {
@@ -581,10 +593,29 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		if (!changed) return;
 		card._lyricsMode = card.lyricsView.mode;
 		card.content.visible = !card._lyricsMode;
+		if (!card._lyricsMode) {
+			renderTrackProgress(pendingFraction);
+		};
 	};
 
 	card.destroy = () => {
 		card.lyricsView?.destroy();
+	};
+
+	card._ui = {};
+
+	const setLabelText = (key, labelWidget, value) => {
+		if (card._ui[key] === value) return;
+		card._ui[key] = value;
+		labelWidget.text = value;
+	};
+
+	const setButtonState = (key, target, reactive, opacity) => {
+		const cacheKey = `${key}:${reactive}:${opacity}`;
+		if (card._ui[key] === cacheKey) return;
+		card._ui[key] = cacheKey;
+		target.button.reactive = reactive;
+		target.button.opacity = opacity;
 	};
 
 	card.update = function ({
@@ -597,29 +628,35 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		const control = canControl !== false || canPlay || canPause || canPrev || canNext || canSeek;
 
 		if (hasTrack) {
-			card.title.text = hasTitle ? title : _('Connected device');
-			card.artist.text = artist || (hasTitle ? _('Unknown artist') : _('Playing on phone'));
+			setLabelText('title', card.title, hasTitle ? title : _('Connected device'));
+			setLabelText('artist', card.artist, artist || (hasTitle ? _('Unknown artist') : _('Playing on phone')));
 			card.showArt(artUrl);
 		} else {
-			card.title.text = _('Nothing playing');
-			card.artist.text = _('Start playback in a media app');
+			setLabelText('title', card.title, _('Nothing playing'));
+			setLabelText('artist', card.artist, _('Start playback in a media app'));
 			card.showArt(null);
-			card.timeElapsed.text = '0:00';
-			card.timeTotal.text = '0:00';
-			card.fill.set_size(0, barHeight);
-			card.thumb.set_position(0, Math.round((barHeight - thumbSize) / 2));
-			card.thumb.opacity = 0;
+			setLabelText('elapsed', card.timeElapsed, '0:00');
+			setLabelText('total', card.timeTotal, '0:00');
+			renderTrackProgress(0);
+			if (card._ui.thumbOp !== 0) {
+				card._ui.thumbOp = 0;
+				card.thumb.opacity = 0;
+			};
 		};
 
 		const displayLength = hasTrack ? length : 0;
 		const displayPosition = boundedPosition(position, displayLength);
 		card._lastLength = displayLength;
-		card.timeTotal.text = displayLength > 0 ? formatUs(displayLength) : '0:00';
+		setLabelText('total', card.timeTotal, displayLength > 0 ? formatUs(displayLength) : '0:00');
 
 		if (!seekPreview) {
-			card.timeElapsed.text = hasTrack ? formatUs(displayPosition) : '0:00';
+			setLabelText('elapsed', card.timeElapsed, hasTrack ? formatUs(displayPosition) : '0:00');
 			renderTrackProgress(displayLength > 0 ? displayPosition / displayLength : 0);
-			card.thumb.opacity = hasTrack && displayLength > 0 ? 255 : 0;
+			const nextThumbOp = hasTrack && displayLength > 0 ? 255 : 0;
+			if (card._ui.thumbOp !== nextThumbOp) {
+				card._ui.thumbOp = nextThumbOp;
+				card.thumb.opacity = nextThumbOp;
+			};
 		};
 
 		const loopOk = loopSupported !== false;
@@ -627,44 +664,42 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		const nextEnabled = hasTrack && control && (!!canNext || forceNext);
 		const playEnabled = hasTrack && control && (playing ? (!!canPause || canControl !== false) : (!!canPlay || canControl !== false));
 
-		card.btnLoop.button.reactive = hasTrack && control && loopOk;
-		card.btnLoop.button.opacity = !hasTrack ? 120 : loopOk ? (control ? 255 : 110) : 70;
-		card.btnPrev.button.reactive = prevEnabled;
-		card.btnPrev.button.opacity = prevEnabled ? 255 : 110;
-		card.btnPlay.button.reactive = playEnabled;
-		card.btnPlay.button.opacity = playEnabled ? 255 : 130;
-		card.btnNext.button.reactive = nextEnabled;
-		card.btnNext.button.opacity = nextEnabled ? 255 : 110;
+		setButtonState('loop', card.btnLoop, hasTrack && control && loopOk, !hasTrack ? 120 : loopOk ? (control ? 255 : 110) : 70);
+		setButtonState('prev', card.btnPrev, prevEnabled, prevEnabled ? 255 : 110);
+		setButtonState('play', card.btnPlay, playEnabled, playEnabled ? 255 : 130);
+		setButtonState('next', card.btnNext, nextEnabled, nextEnabled ? 255 : 110);
 
-		card.lyricsTitle.text = hasTitle ? title : (hasTrack ? _('Connected device') : _('Lyrics'));
-		card.btnLyrics.button.reactive = true;
-		card.btnLyrics.button.opacity = hasTrack ? 255 : 210;
+		setLabelText('lyricsTitle', card.lyricsTitle, hasTitle ? title : (hasTrack ? _('Connected device') : _('Lyrics')));
+		setButtonState('lyrics', card.btnLyrics, true, hasTrack ? 255 : 210);
 		recolorIcon(card.btnLyrics, hasTrack ? colors.foreground : colors.secondary, hasTrack ? 1 : 0.92);
 
 		const playKind = playing ? 'pause' : 'play';
 		card.btnPlay.icon.setGlyph(playKind, colors.foreground, 1);
 		card.lyricsView.btnPlay.icon.setGlyph(playKind, colors.foreground, 1);
-		card.lyricsView.btnPlay.button.reactive = playEnabled;
-		card.lyricsView.btnPlay.button.opacity = playEnabled ? 255 : 110;
-
-		recolorIcon(card.btnPrev, colors.foreground, 1);
-		recolorIcon(card.btnNext, colors.foreground, 1);
-		recolorIcon(card.btnBack, colors.foreground, 1);
+		setButtonState('lyricsPlay', card.lyricsView.btnPlay, playEnabled, playEnabled ? 255 : 110);
 
 		const seekable = hasTrack && control && (length > 0 || playing) && (canSeek || canPlay || canPause) && lyricSeekable !== false;
-		card.slider.reactive = seekable;
-		card.slider.opacity = hasTrack ? 255 : 95;
+		const sliderState = `${seekable}:${hasTrack ? 255 : 95}`;
+		if (card._ui.slider !== sliderState) {
+			card._ui.slider = sliderState;
+			card.slider.reactive = seekable;
+			card.slider.opacity = hasTrack ? 255 : 95;
+		};
 		card.lyricsView.setSeekable(Boolean(lyricSeekable));
 
-		if (loop === 'Track') {
-			card.btnLoop.icon.setGlyph('repeat-one', colors.accent, 1);
-			card.btnLoop.button.add_style_pseudo_class('checked');
-		} else if (loop === 'Playlist') {
-			card.btnLoop.icon.setGlyph('repeat', colors.accent, 1);
-			card.btnLoop.button.add_style_pseudo_class('checked');
-		} else {
-			card.btnLoop.icon.setGlyph('repeat', control ? colors.foreground : colors.secondary, control ? 0.95 : 0.65);
-			card.btnLoop.button.remove_style_pseudo_class('checked');
+		const loopState = `${loop}:${control}`;
+		if (card._ui.loopStyle !== loopState) {
+			card._ui.loopStyle = loopState;
+			if (loop === 'Track') {
+				card.btnLoop.icon.setGlyph('repeat-one', colors.accent, 1);
+				card.btnLoop.button.add_style_pseudo_class('checked');
+			} else if (loop === 'Playlist') {
+				card.btnLoop.icon.setGlyph('repeat', colors.accent, 1);
+				card.btnLoop.button.add_style_pseudo_class('checked');
+			} else {
+				card.btnLoop.icon.setGlyph('repeat', control ? colors.foreground : colors.secondary, control ? 0.95 : 0.65);
+				card.btnLoop.button.remove_style_pseudo_class('checked');
+			};
 		};
 	};
 

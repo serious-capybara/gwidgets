@@ -17,36 +17,36 @@ function canonicalRgb(cssColor) {
 	];
 };
 
-function mixHexColor(cssColorA, cssColorB, t) {
-	const a = parseCssColor(cssColorA);
-	const b = parseCssColor(cssColorB);
+function colorToHex(rgb) {
+	const hex = n => Math.round(Math.max(0, Math.min(255, n * 255))).toString(16).padStart(2, '0');
+	return `#${hex(rgb.r)}${hex(rgb.g)}${hex(rgb.b)}`;
+};
+
+function mixRgbHex(a, b, t) {
 	const clamped = Math.max(0, Math.min(1, t));
 	const hex = n => Math.round(Math.max(0, Math.min(255, n * 255))).toString(16).padStart(2, '0');
 	return `#${hex(a.r + (b.r - a.r) * clamped)}${hex(a.g + (b.g - a.g) * clamped)}${hex(a.b + (b.b - a.b) * clamped)}`;
 };
 
-function formatWordAnimatedMarkup(line, positionMs, activeColor, dimColor) {
-	if (!Array.isArray(line?.words) || line.words.length === 0) {
-		return GLib.markup_escape_text(String(line?.text ?? ''), -1);
+function formatWordAnimatedMarkup(row, positionMs, brightRgb, dimRgb, brightHex, dimHex) {
+	const words = row?.preparedWords;
+	if (!words || words.length === 0) {
+		return row?.plainMarkup ?? '';
 	};
 
-	const brightHex = mixHexColor(activeColor, activeColor, 1);
-	const mutedHex = mixHexColor(dimColor, dimColor, 1);
+	if (positionMs <= words[0].startMs) return row.allDimMarkup;
+	if (positionMs >= words[words.length - 1].endMs) return row.allBrightMarkup;
 
-	return line.words.map(word => {
-		const escaped = GLib.markup_escape_text(word.text, -1);
-		const duration = Math.max(80, word.endMs - word.startMs);
-		const progress = Math.max(0, Math.min(1, (positionMs - word.startMs) / duration));
-
+	return words.map(word => {
+		const progress = Math.max(0, Math.min(1, (positionMs - word.startMs) / word.duration));
 		if (progress <= 0) {
-			return `<span foreground="${mutedHex}">${escaped}</span>`;
+			return `<span foreground="${dimHex}">${word.escaped}</span>`;
 		};
 		if (progress >= 1) {
-			return `<span foreground="${brightHex}">${escaped}</span>`;
+			return `<span foreground="${brightHex}">${word.escaped}</span>`;
 		};
-
-		const stepHex = mixHexColor(mutedHex, brightHex, 0.25 + progress * 0.75);
-		return `<span foreground="${stepHex}">${escaped}</span>`;
+		const stepHex = mixRgbHex(dimRgb, brightRgb, 0.25 + progress * 0.75);
+		return `<span foreground="${stepHex}">${word.escaped}</span>`;
 	}).join(' ');
 };
 
@@ -108,7 +108,10 @@ export function createLyricsView({
 
 	const [fgR, fgG, fgB] = canonicalRgb(colors.foreground);
 	const fgRgba = alpha => `rgba(${fgR}, ${fgG}, ${fgB}, ${alpha})`;
-	const activeDimColor = mixHexColor(colors.backdrop === 'transparent' ? '#202630' : colors.backdrop, colors.foreground, 0.44);
+	const brightRgb = parseCssColor(colors.foreground);
+	const dimRgb = parseCssColor(mixRgbHex(parseCssColor(colors.backdrop === 'transparent' ? '#202630' : colors.backdrop), brightRgb, 0.44));
+	const brightHex = colorToHex(brightRgb);
+	const dimHex = colorToHex(dimRgb);
 
 	view.actor = new St.BoxLayout({
 		...VERTICAL,
@@ -336,12 +339,28 @@ export function createLyricsView({
 
 		button.add_child(label);
 
+		const preparedWords = Array.isArray(lineData?.words) && lineData.words.length > 0
+			? lineData.words.map(w => ({
+				escaped: GLib.markup_escape_text(w.text, -1),
+				startMs: w.startMs,
+				endMs: w.endMs,
+				duration: Math.max(80, w.endMs - w.startMs),
+			}))
+			: null;
+
 		const row = {
 			button,
 			label,
 			data: lineData,
 			plainMarkup,
 			lastMarkup: plainMarkup,
+			preparedWords,
+			allDimMarkup: preparedWords
+				? preparedWords.map(w => `<span foreground="${dimHex}">${w.escaped}</span>`).join(' ')
+				: plainMarkup,
+			allBrightMarkup: preparedWords
+				? preparedWords.map(w => `<span foreground="${brightHex}">${w.escaped}</span>`).join(' ')
+				: plainMarkup,
 			baseHeight,
 			boldHeight,
 			activeHeight,
@@ -510,7 +529,7 @@ export function createLyricsView({
 
 		if (view.mode && view.synced && index >= 0 && index < view.lines.length) {
 			const activeRow = view.lines[index];
-			const markup = formatWordAnimatedMarkup(activeRow.data, positionMs, colors.foreground, activeDimColor);
+			const markup = formatWordAnimatedMarkup(activeRow, positionMs, brightRgb, dimRgb, brightHex, dimHex);
 			if (activeRow.lastMarkup !== markup) {
 				activeRow.lastMarkup = markup;
 				activeRow.label.clutter_text.set_markup(markup);

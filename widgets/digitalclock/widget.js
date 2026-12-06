@@ -80,10 +80,19 @@ const DigitalClockFace = GObject.registerClass(
 			this._vertical = options?.vertical ?? false;
 			this._sizeKey = options?.sizeKey ?? 'small';
 			this._dark = this._theme.dark ?? false;
+			this._textColor = colorFromHex(this._theme.text, this._dark ? [1, 1, 1] : [0.1, 0.09, 0.16]);
+			this._tickColor = colorFromHex(this._theme.muted, this._dark ? [1, 1, 1] : [0.1, 0.09, 0.16]);
+			this._tickAlpha = this._dark ? 0.34 : 0.2;
+			this._dpi = PangoCairo.font_map_get_default()?.get_resolution() || 96;
 			this._repaintTimeoutId = 0;
 
 			if (!options?.isPreview) {
 				this._scheduleRepaint();
+				this.connectObject('notify::mapped', () => {
+					if (this.mapped) {
+						this.queue_repaint();
+					};
+				}, this);
 			};
 			this.connectObject('destroy', this._onDestroy.bind(this), this);
 			this.connectObject('notify::width', this._onSizeChange.bind(this), this);
@@ -102,14 +111,18 @@ const DigitalClockFace = GObject.registerClass(
 		};
 
 		_scheduleRepaint() {
-			const delay = 1000 - (Date.now() % 1000);
+			const nowMs = Date.now();
+			const stepMs = this._showSeconds ? 1000 : 60000;
+			const delay = Math.max(50, stepMs - (nowMs % stepMs) + 30);
 
 			this._repaintTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
 				this._repaintTimeoutId = 0;
 
 				if (!this.get_parent()) return GLib.SOURCE_REMOVE;
 
-				this.queue_repaint();
+				if (this.mapped) {
+					this.queue_repaint();
+				};
 				this._scheduleRepaint();
 				return GLib.SOURCE_REMOVE;
 			});
@@ -224,26 +237,25 @@ const DigitalClockFace = GObject.registerClass(
 			const gap = dash * 1.5;
 			const lineWidth = clamp(minSide * 3.5 / 180, 1.6, 5);
 			const frameRadius = clamp(this._radius, 0, Math.floor(minSide / 2));
-			const textColor = colorFromHex(this._theme.text, this._dark ? [1, 1, 1] : [0.1, 0.09, 0.16]);
-			const tickColor = colorFromHex(this._theme.muted, this._dark ? [1, 1, 1] : [0.1, 0.09, 0.16]);
+			const textColor = this._textColor;
+			const tickColor = this._tickColor;
 
 			roundedRectangle(cr, inset, inset, width - inset * 2, height - inset * 2, frameRadius);
 			cr.setLineWidth(lineWidth);
 			cr.setDash([dash, gap], 0);
-			cr.setSourceRGBA(tickColor[0], tickColor[1], tickColor[2], this._dark ? 0.34 : 0.2);
+			cr.setSourceRGBA(tickColor[0], tickColor[1], tickColor[2], this._tickAlpha);
 			cr.stroke();
 			cr.setDash([], 0);
 
 			const availWidth = Math.max(10, width - inset * 2 - 6);
 			const availHeight = Math.max(10, height - inset * 2);
-			const dpi = PangoCairo.font_map_get_default()?.get_resolution() || 96;
 			const opts = {
 				width,
 				height,
 				inset,
 				availWidth,
 				availHeight,
-				dpi,
+				dpi: this._dpi,
 				textColor,
 			};
 

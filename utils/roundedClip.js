@@ -28,6 +28,16 @@ function setFloat(effect, name, value) {
 
 let RoundedClip;
 
+let cachedSnippet = null;
+
+function getSharedRoundedSnippet() {
+	if (!cachedSnippet) {
+		cachedSnippet = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT,
+			UNIFORMS, `${MASK} cogl_color_out *= coverage;`);
+	};
+	return cachedSnippet;
+};
+
 if (typeof Clutter.ShaderEffect.prototype.set_shader_source === 'function') {
 	RoundedClip = GObject.registerClass(class RoundedClipLegacy extends Clutter.ShaderEffect {
 		_init(radius, inset) {
@@ -54,18 +64,24 @@ if (typeof Clutter.ShaderEffect.prototype.set_shader_source === 'function') {
 		};
 
 		vfunc_get_static_snippet() {
-			return Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT,
-				UNIFORMS, `${MASK} cogl_color_out *= coverage;`);
+			return getSharedRoundedSnippet();
 		};
 	});
 };
 
 export function clipRounded(actor, radius, inset = 0) {
 	const effect = new RoundedClip(radius, inset);
+	let lastW = -1;
+	let lastH = -1;
 	const update = () => {
 		if (!actor.get_stage()) return;
-		setFloat(effect, 'width', Math.max(1, actor.width));
-		setFloat(effect, 'height', Math.max(1, actor.height));
+		const w = Math.max(1, actor.width);
+		const h = Math.max(1, actor.height);
+		if (w === lastW && h === lastH) return;
+		lastW = w;
+		lastH = h;
+		setFloat(effect, 'width', w);
+		setFloat(effect, 'height', h);
 	};
 	let attached = false;
 	const mappedOwner = {};

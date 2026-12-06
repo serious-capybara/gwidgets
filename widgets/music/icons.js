@@ -141,6 +141,7 @@ export const MusicGlyph = GObject.registerClass(
 			});
 			this._kind = kind;
 			this._glyphSize = size;
+			this._colorSpec = color;
 			this._rgba = parseCssColor(color);
 			this._alpha = alpha;
 			this.set_size(size, size);
@@ -152,7 +153,8 @@ export const MusicGlyph = GObject.registerClass(
 				this._kind = kind;
 				dirty = true;
 			};
-			if (color !== null) {
+			if (color !== null && color !== this._colorSpec) {
+				this._colorSpec = color;
 				this._rgba = parseCssColor(color);
 				dirty = true;
 			};

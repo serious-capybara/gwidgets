@@ -20,7 +20,8 @@ import {LyricsProvider, lyricIndexAt, lyricsKey, parseEmbeddedLyrics} from './ly
 
 const LYRICS_TICK_MS = 70;
 const PLAYBACK_TICK_MS = 250;
-const IDLE_TICK_MS = 1000;
+const IDLE_TICK_MS = 4000;
+const IDLE_PLAYER_SCAN_US = 12000000;
 const LOOP_CYCLE = ['None', 'Playlist', 'Track'];
 
 export class Controller {
@@ -34,6 +35,7 @@ export class Controller {
 		};
 		this._name = null;
 		this._subIds = [];
+		this._ownerWatchId = 0;
 		this._watchId = 0;
 		this._timerId = 0;
 		this._timerInterval = 0;
@@ -103,6 +105,7 @@ export class Controller {
 		};
 
 		const generation = ++this._generation;
+		this._installNameOwnerWatch();
 		const bestRow = await this._pickActive();
 		if (this._cancellable.is_cancelled() || generation !== this._generation) return;
 
@@ -116,7 +119,28 @@ export class Controller {
 
 		this._renderEmpty();
 		this._ensureTimer();
-		this._scheduleRelisten();
+		this._scheduleRelisten(5000);
+	};
+
+	_installNameOwnerWatch() {
+		if (this._ownerWatchId || !this._bus || typeof this._bus.signal_subscribe !== 'function') return;
+		try {
+			this._ownerWatchId = this._bus.signal_subscribe(
+				DBUS_IFACE, DBUS_IFACE, 'NameOwnerChanged', '/org/freedesktop/DBus', null,
+				Gio.DBusSignalFlags.NONE,
+				(_conn, _sender, _path, _iface, _signal, params) => {
+					if (this._cancellable.is_cancelled() || !this._card) return;
+					const [ownerName, _oldOwner, newOwner] = params.deep_unpack();
+					if (typeof ownerName !== 'string' || !ownerName.startsWith('org.mpris.MediaPlayer2.')) return;
+					if (newOwner && ownerName !== this._name) {
+						this._lastPlayerScan = monotonicUs();
+						this._reconsider();
+					};
+				}
+			);
+		} catch {
+			this._ownerWatchId = 0;
+		};
 	};
 
 	_renderEmpty() {
@@ -215,8 +239,12 @@ export class Controller {
 				};
 			}));
 
+		if (this._ownerWatchId) {
+			this._bus?.signal_unsubscribe(this._ownerWatchId);
+			this._ownerWatchId = 0;
+		};
 		if (this._watchId) {
-			this._bus.unwatch_name(this._watchId);
+			this._bus?.unwatch_name(this._watchId);
 			this._watchId = 0;
 		};
 
@@ -424,17 +452,21 @@ export class Controller {
 				};
 			};
 
+			let optimisticCleared = false;
 			if (this._optimisticUntil > 0 && nowUs >= this._optimisticUntil) {
 				this._optimisticUntil = 0;
+				optimisticCleared = true;
 				this._syncStatus();
 			};
 
-			if (nowUs - this._lastPlayerScan > 3000000) {
+			if (nowUs - this._lastPlayerScan > IDLE_PLAYER_SCAN_US) {
 				this._lastPlayerScan = nowUs;
 				this._reconsider();
 			};
 
-			this._render();
+			if (this._playing || optimisticCleared) {
+				this._render();
+			};
 			return GLib.SOURCE_CONTINUE;
 		});
 	};
@@ -776,8 +808,12 @@ export class Controller {
 		this._controls = null;
 		for (const id of this._subIds) this._bus.signal_unsubscribe(id);
 		this._subIds = [];
+		if (this._ownerWatchId) {
+			this._bus?.signal_unsubscribe(this._ownerWatchId);
+			this._ownerWatchId = 0;
+		};
 		if (this._watchId) {
-			this._bus.unwatch_name(this._watchId);
+			this._bus?.unwatch_name(this._watchId);
 			this._watchId = 0;
 		};
 		this._settings?.disconnectObject(this);
