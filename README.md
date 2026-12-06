@@ -1,4 +1,4 @@
-# gWidgets (V0.1.0)
+# gWidgets (V0.1.1)
 
 <img src="./icon.svg" width="128" height="128" alt="gWidgets icon" align="right" onerror="this.style.display='none'"/>
 
