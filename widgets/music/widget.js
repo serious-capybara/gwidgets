@@ -36,6 +36,7 @@ export function render({body, createLabel, theme, sizeForWidget, widget, setting
 		isPreview ? false : settings.get_boolean('music-blurred-background'));
 	body.add_child(card.container);
 	if (isPreview) {
+		card.container.connectObject('destroy', () => card.destroy?.(), card.container);
 		return;
 	};
 	const controller = new Controller(card, sessionBus(), settings, editMode);

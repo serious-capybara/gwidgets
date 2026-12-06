@@ -1,6 +1,15 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {PLAYER_IFACE, PLAYER_PATH, DBUS_IFACE, isBrowserName, variantValue, parseMetadata} from './helpers.js';
+import {
+	PLAYER_IFACE,
+	PLAYER_PATH,
+	DBUS_IFACE,
+	isBrowserName,
+	isRemoteBridge,
+	variantValue,
+	parseMetadata,
+	safeTrackObjectPath,
+} from './helpers.js';
 import {warn} from '../../logger.js';
 
 let cachedBus = null;
@@ -30,7 +39,7 @@ export class MprisTransport {
 
 	_report(error, iface, method, quiet) {
 		if (this._cancellable.is_cancelled() ||
-					(error instanceof GLib.Error && error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))) return;
+			(error instanceof GLib.Error && error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))) return;
 
 		const remote = error instanceof GLib.Error ? Gio.DBusError.get_remote_error(error) : null;
 		if (['org.freedesktop.DBus.Error.NameHasNoOwner', 'org.freedesktop.DBus.Error.ServiceUnknown'].includes(remote)) return;
@@ -41,7 +50,7 @@ export class MprisTransport {
 	};
 
 	call(busName, path, iface, method, params, type, quiet = false) {
-		if (this._cancellable.is_cancelled() || !this._bus) {
+		if (this._cancellable.is_cancelled() || !this._bus || !busName) {
 			return Promise.resolve(null);
 		};
 
@@ -77,57 +86,53 @@ export class MprisTransport {
 		const rows = [];
 
 		for (const candidate of await this.listCandidates()) {
-			if (this._cancellable.is_cancelled()) {
-				return null;
-			};
+			if (this._cancellable.is_cancelled()) return null;
 			const props = await this._readProps(candidate);
-
-			if (this._cancellable.is_cancelled()) {
-				return null;
-			};
-
-			if (!props) {
-				continue;
-			};
+			if (this._cancellable.is_cancelled()) return null;
+			if (!props) continue;
 
 			const status = variantValue(props.PlaybackStatus);
 			const meta = parseMetadata(variantValue(props.Metadata));
 			const hasTitle = Boolean(meta.title && meta.title.length);
 			const isBrowser = isBrowserName(candidate);
-			
-			if (ignoreBrowsers && isBrowser) {
-				continue;
-			};
+
+			if (ignoreBrowsers && isBrowser) continue;
 
 			const isProxy = candidate.toLowerCase().includes('playerctld');
+			const isRemote = isRemoteBridge(candidate);
 			let value = 0;
 
-			if (status === 'Playing' && hasTitle) {
-				value = 500;
-
+			if (status === 'Playing' && (hasTitle || isRemote)) {
+				value = hasTitle ? 500 : 250;
 				if (!isBrowser) {
 					lastPlayingAt[candidate] = Date.now();
 				};
-			} else if (status === 'Paused' && hasTitle) {
+			} else if ((status === 'Paused' || (isRemote && status === 'Stopped')) && hasTitle) {
 				value = 100;
 			} else if (hasTitle) {
 				value = 50;
 			};
 
-			rows.push({name: candidate, props, status, hasTitle, value,
-				recency: lastPlayingAt[candidate] ?? 0, isBrowser, isProxy});
+			rows.push({
+				name: candidate,
+				props,
+				status,
+				hasTitle,
+				value,
+				recency: lastPlayingAt[candidate] ?? 0,
+				isBrowser,
+				isProxy,
+				isRemote,
+			});
 		};
 
 		let bestNonBrowser = null;
 		let bestBrowser = null;
 
 		for (const row of rows) {
-			if (row.value <= 0) {
-				continue;
-			};
+			if (row.value <= 0) continue;
 
 			const current = row.isBrowser ? bestBrowser : bestNonBrowser;
-
 			if (!current || row.value > current.value ||
 				(row.value === current.value && row.recency > current.recency)) {
 				if (row.isBrowser) {
@@ -151,6 +156,67 @@ export class MprisTransport {
 		const props = result ? result.deep_unpack()[0] : null;
 
 		return props && typeof props === 'object' ? props : null;
+	};
+
+	async readMetadata(player) {
+		const reply = await this.call(player, PLAYER_PATH, DBUS_IFACE, 'Get',
+			GLib.Variant.new('(ss)', [PLAYER_IFACE, 'Metadata']), null, true);
+		return parseMetadata(reply ? reply.deep_unpack()[0] : null);
+	};
+
+	async readPosition(player) {
+		const reply = await this.call(player, PLAYER_PATH, DBUS_IFACE, 'Get',
+			GLib.Variant.new('(ss)', [PLAYER_IFACE, 'Position']), null, true);
+		if (!reply) return null;
+		return Number(variantValue(reply.deep_unpack()[0]));
+	};
+
+	async readPlaybackStatus(player) {
+		const reply = await this.call(player, PLAYER_PATH, DBUS_IFACE, 'Get',
+			GLib.Variant.new('(ss)', [PLAYER_IFACE, 'PlaybackStatus']), null, true);
+		return reply ? variantValue(reply.deep_unpack()[0]) : null;
+	};
+
+	async setPosition(player, trackId, targetUs) {
+		const path = safeTrackObjectPath(trackId);
+		const pos = Math.max(0, Math.round(targetUs));
+		return this.call(player, PLAYER_PATH, PLAYER_IFACE, 'SetPosition',
+			GLib.Variant.new('(ox)', [path, pos]), null, true);
+	};
+
+	async seek(player, offsetUs) {
+		return this.call(player, PLAYER_PATH, PLAYER_IFACE, 'Seek',
+			GLib.Variant.new('(x)', [Math.round(offsetUs)]), null, true);
+	};
+
+	async setLoopStatus(player, next) {
+		return this.call(player, PLAYER_PATH, DBUS_IFACE, 'Set',
+			GLib.Variant.new('(ssv)', [PLAYER_IFACE, 'LoopStatus', new GLib.Variant('s', next)]), null, true);
+	};
+
+	async callPlayer(player, method, quiet = false) {
+		return this.call(player, PLAYER_PATH, PLAYER_IFACE, method, null, null, quiet);
+	};
+
+	async togglePlayback(player, {wasPlaying, canPlay, canPause, remote}) {
+		const fallback = wasPlaying ? 'Pause' : 'Play';
+		const preferred = remote
+			? 'PlayPause'
+			: (wasPlaying ? (canPause ? 'Pause' : 'PlayPause') : (canPlay ? 'Play' : 'PlayPause'));
+		const reply = await this.callPlayer(player, preferred, true);
+		if (reply !== null || this._cancellable.is_cancelled()) return reply;
+		return this.callPlayer(player, preferred === 'PlayPause' ? fallback : 'PlayPause', true);
+	};
+
+	async seekTo(player, {trackId, targetUs, offsetUs, remote}) {
+		const preferSeek = !remote && !trackId;
+		const primary = preferSeek
+			? await this.seek(player, offsetUs)
+			: await this.setPosition(player, trackId, targetUs);
+		if (primary !== null || this._cancellable.is_cancelled()) return primary;
+		return preferSeek
+			? this.setPosition(player, trackId, targetUs)
+			: this.seek(player, offsetUs);
 	};
 
 	destroy() {

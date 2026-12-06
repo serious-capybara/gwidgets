@@ -1,102 +1,131 @@
-import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {warn} from '../../logger.js';
-import {PLAYER_IFACE, PLAYER_PATH, DBUS_IFACE, isBrowserName, variantValue, parseMetadata, boundedPosition, validPlayerPosition} from './helpers.js';
+import {
+	PLAYER_IFACE,
+	PLAYER_PATH,
+	DBUS_IFACE,
+	isBrowserName,
+	isRemoteBridge,
+	monotonicUs,
+	variantValue,
+	parseMetadata,
+	boundedPosition,
+	validPlayerPosition,
+	resolvePolledPosition,
+} from './helpers.js';
 import {MprisTransport} from './transport.js';
-import {LyricsProvider, lyricIndexAt, lyricsKey} from './lyricsProvider.js';
+import {MusicControls} from './controls.js';
+import {LyricsProvider, lyricIndexAt, lyricsKey, parseEmbeddedLyrics} from './lyricsProvider.js';
 
-const TICK_MS = 500;
-const LOOP_CYCLE = ['None', 'Track', 'Playlist'];
+const LYRICS_TICK_MS = 70;
+const PLAYBACK_TICK_MS = 250;
+const IDLE_TICK_MS = 1000;
+const LOOP_CYCLE = ['None', 'Playlist', 'Track'];
+
 export class Controller {
 	constructor(card, bus, settings, editMode = false) {
 		this._card = card;
 		this._bus = bus;
 		this._settings = settings;
 		this._editMode = Boolean(editMode);
+		if (this._card?.lyricsView) {
+			this._card.lyricsView._editMode = this._editMode;
+		};
 		this._name = null;
 		this._subIds = [];
 		this._watchId = 0;
 		this._timerId = 0;
+		this._timerInterval = 0;
 		this._retryTimer = 0;
-		this._status = 'Stopped';
-		this._position = 0;
-		this._posAt = 0;
-		this._length = 0;
-		this._playing = false;
-		this._canControl = false;
-		this._canPrev = false;
-		this._canNext = false;
-		this._canPlay = false;
-		this._canPause = false;
-		this._canSeek = false;
-		this._loop = 'None';
-		this._rate = 1;
-		this._trackId = null;
-		this._seekActive = false;
-		this._seekFrac = null;
+		this._remoteSyncId = 0;
 		this._positionBeforeSeek = 0;
 		this._seekLockUntil = 0;
+		this._trustZeroUntil = 0;
 		this._lastPosSync = 0;
 		this._positionRequestId = 0;
 		this._lastPlayerScan = 0;
-		this._seekCapture = false;
-		this._meta = {title: null, artist: null, artUrl: null};
 		this._scanPending = false;
 		this._generation = 0;
+		this._resetFields();
 		this._cancellable = new Gio.Cancellable();
 		this._transport = new MprisTransport(bus, this._cancellable);
 		this._lastPlayingAt = {};
-		this._browser = false;
-		this._lockedTrackId = null;
-		this._acceptUntil = 0;
-		this._loopSupport = null;
-		this._controlEmitters = new Set();
 		this._lyrics = null;
 		this._lyricsKey = null;
 		this._lyricsToken = 0;
 		this._lyricsProvider = new LyricsProvider();
-		this._bindControls();
+		this._controls = new MusicControls(card, {
+			isEditMode: () => this._editMode,
+			hasPlayer: () => Boolean(this._name),
+			getLength: () => this._length,
+			getLivePosition: () => this._livePosition(),
+			onLoop: () => this._cycleLoop(),
+			onPrev: () => this._callMethod('Previous', true),
+			onPlayPause: () => this._togglePlayPause(),
+			onNext: () => this._callMethod('Next', true),
+			onOpenLyrics: () => this._toggleLyricsMode(true),
+			onCloseLyrics: () => this._toggleLyricsMode(false),
+			onLyricClicked: index => this._onLyricClicked(index),
+			onSeekCommit: target => this._seekToPosition(target),
+		});
 		this._bindBackgroundSetting();
 	};
 
 	_bindBackgroundSetting() {
 		this._card.setBlurredBackground(this._settings.get_boolean('music-blurred-background'));
-
 		this._settings.connectObject('changed::music-blurred-background', () => {
 			this._card.setBlurredBackground(this._settings.get_boolean('music-blurred-background'));
 		}, this);
 	};
 
+	_desiredTickMs() {
+		if (!this._playing) return IDLE_TICK_MS;
+		if (this._card?.isLyricsMode() && this._lyrics?.synced) return LYRICS_TICK_MS;
+		return PLAYBACK_TICK_MS;
+	};
+
+	_livePosition(nowUs = monotonicUs()) {
+		const settle = this._controls?.seeking || nowUs < this._seekLockUntil;
+		let pos = this._position;
+		if (this._playing && !settle && this._posAt > 0) {
+			const rate = Math.max(0.1, Number(this._rate) || 1);
+			pos = this._position + rate * Math.max(0, nowUs - this._posAt);
+		};
+		return boundedPosition(pos, this._length);
+	};
+
 	async start() {
 		if (this._cancellable.is_cancelled() || !this._card) return;
-		const bus = this._bus;
-
-		if (!bus) {
-			this._card.update({title: null, artist: null, artUrl: null, playing: false, position: 0, length: 0,
-				canControl: false, canPrev: false, canNext: false, canPlay: false, canPause: false});
+		if (!this._bus) {
+			this._renderEmpty();
 			return;
 		};
 
 		const generation = ++this._generation;
 		const bestRow = await this._pickActive();
-
 		if (this._cancellable.is_cancelled() || generation !== this._generation) return;
 
 		if (bestRow && typeof bestRow.name === 'string' && bestRow.name) {
 			this._name = bestRow.name;
 			this._wire(bestRow.name);
 			this._applyProps(bestRow.props);
-			this._startTimer();
+			this._ensureTimer();
 			return;
 		};
 
-		this._card.update({title: null, artist: null, artUrl: null, playing: false, position: 0, length: 0,
-			canControl: false, canPrev: false, canNext: false, canPlay: false, canPause: false});
-		this._startTimer();
+		this._renderEmpty();
+		this._ensureTimer();
 		this._scheduleRelisten();
 	};
 
+	_renderEmpty() {
+		this._card?.update({
+			title: null, artist: null, artUrl: null, playing: false, position: 0, length: 0,
+			canControl: false, canPrev: false, canNext: false, canPlay: false, canPause: false, canSeek: false,
+		});
+		this._syncLyrics(0);
+	};
 
 	_pickActive() {
 		return this._transport.pickActive(this._settings.get_boolean('music-ignore-browsers'), this._lastPlayingAt);
@@ -106,87 +135,62 @@ export class Controller {
 		if (this._cancellable.is_cancelled() || typeof name !== 'string' || !name) return;
 
 		this._generation++;
-
-		for (const id of this._subIds) {
-			this._bus.signal_unsubscribe(id);
-		};
-
+		this._clearTimer('_remoteSyncId');
+		for (const id of this._subIds) this._bus.signal_unsubscribe(id);
 		this._subIds = [];
 
 		this._browser = isBrowserName(name);
+		this._remote = isRemoteBridge(name);
 		this._lockedTrackId = null;
 		this._acceptUntil = 0;
+		this._optimisticUntil = 0;
+		this._lastRawPos = null;
 		this._loopSupport = null;
 
 		this._subIds.push(this._bus.signal_subscribe(name, DBUS_IFACE, 'PropertiesChanged', PLAYER_PATH, null,
 			Gio.DBusSignalFlags.NONE,
 			(_connection, _sender, _objectPath, _iface, _signal, parameters) => {
 				if (this._cancellable.is_cancelled() || !this._card || name !== this._name) return;
-
-				const [changedInterface, changed, _invalidated] = parameters.deep_unpack();
-
+				const [changedInterface, changed] = parameters.deep_unpack();
 				if (changedInterface !== PLAYER_IFACE) return;
 
-				const statusChanged = changed.PlaybackStatus !== undefined;
-
-				if (statusChanged) {
+				if (changed.PlaybackStatus !== undefined) {
 					this._applyStatus(variantValue(changed.PlaybackStatus));
-
-					if (this._playing) {
-						this._syncPosition();
-					};
+					if (this._playing) this._syncPosition(true);
 				};
 
 				if (changed.Position !== undefined) {
 					const value = Number(variantValue(changed.Position));
-					if (validPlayerPosition(value, this._position, this._length, this._status)) {
+					const nowUs = monotonicUs();
+					const trustZero = nowUs < this._trustZeroUntil;
+					this._lastRawPos = value;
+					if (validPlayerPosition(value, this._position, this._length, this._status, trustZero)) {
 						this._positionRequestId++;
 						this._position = boundedPosition(value, this._length);
-						this._posAt = Date.now();
-						this._lastPosSync = Date.now();
+						this._posAt = nowUs;
+						this._lastPosSync = nowUs;
 					};
 				};
 
-				if (changed.CanControl !== undefined) {
-					this._canControl = Boolean(variantValue(changed.CanControl));
+				if (changed.CanControl !== undefined) this._canControl = Boolean(variantValue(changed.CanControl));
+				if (changed.CanGoPrevious !== undefined) this._canPrev = Boolean(variantValue(changed.CanGoPrevious));
+				if (changed.CanGoNext !== undefined) this._canNext = Boolean(variantValue(changed.CanGoNext));
+				if (changed.CanPlay !== undefined) this._canPlay = Boolean(variantValue(changed.CanPlay));
+				if (changed.CanPause !== undefined) this._canPause = Boolean(variantValue(changed.CanPause));
+				if (this._remote && (changed.CanPlay !== undefined || changed.CanPause !== undefined) && changed.CanControl === undefined) {
+					this._canControl = this._canControl || this._canPlay || this._canPause;
 				};
-
-				if (changed.CanGoPrevious !== undefined) {
-					this._canPrev = Boolean(variantValue(changed.CanGoPrevious));
-				};
-
-				if (changed.CanGoNext !== undefined) {
-					this._canNext = Boolean(variantValue(changed.CanGoNext));
-				};
-
-				if (changed.CanPlay !== undefined) {
-					this._canPlay = Boolean(variantValue(changed.CanPlay));
-				};
-
-				if (changed.CanPause !== undefined) {
-					this._canPause = Boolean(variantValue(changed.CanPause));
-				};
-
-				if (changed.CanSeek !== undefined) {
-					this._canSeek = Boolean(variantValue(changed.CanSeek));
-				};
-
+				if (changed.CanSeek !== undefined) this._canSeek = Boolean(variantValue(changed.CanSeek));
+				if (changed.Rate !== undefined) this._rate = Number(variantValue(changed.Rate)) || 1;
 				if (changed.LoopStatus !== undefined) {
 					this._loop = variantValue(changed.LoopStatus);
-
-					if (this._loopSupport === false) {
-						this._loopSupport = null;
-					};
+					if (this._loopSupport === false) this._loopSupport = null;
 				};
-
-				if (changed.Rate !== undefined) {
-					this._rate = Number(variantValue(changed.Rate)) || 1;
-				};
-
 				if (changed.Metadata !== undefined) {
 					this._handleMetaChange(parseMetadata(changed.Metadata));
 				};
 
+				this._ensureTimer();
 				this._render();
 			}));
 
@@ -194,18 +198,18 @@ export class Controller {
 			Gio.DBusSignalFlags.NONE,
 			(_connection, _sender, _objectPath, _iface, _signal, parameters) => {
 				if (this._cancellable.is_cancelled() || !this._card || name !== this._name) return;
-
 				const [position] = parameters.deep_unpack();
-
 				if (typeof position === 'number' && position >= 0) {
+					const nowUs = monotonicUs();
 					this._positionRequestId++;
+					this._lastRawPos = position;
 					this._position = boundedPosition(position, this._length);
-					this._posAt = Date.now();
-					this._lastPosSync = Date.now();
+					this._posAt = nowUs;
+					this._lastPosSync = nowUs;
 					this._seekLockUntil = 0;
-
+					this._trustZeroUntil = nowUs + 1500000;
 					if (this._browser && this._playing && position < 500000) {
-						this._acceptUntil = Date.now() + 1500;
+						this._acceptUntil = nowUs + 1500000;
 					};
 					this._render();
 				};
@@ -216,133 +220,130 @@ export class Controller {
 			this._watchId = 0;
 		};
 
-		this._watchId = this._bus.watch_name(name, Gio.BusNameWatcherFlags.NONE,
-			() => {},
-			() => {
-				if (this._cancellable.is_cancelled() || !this._card || name !== this._name) return;
+		this._watchId = this._bus.watch_name(name, Gio.BusNameWatcherFlags.NONE, () => {}, () => {
+			if (this._cancellable.is_cancelled() || !this._card || name !== this._name) return;
+			const wasRemote = this._remote;
+			this._resetPlayerState();
+			this._renderEmpty();
+			this._ensureTimer();
+			this._scheduleRelisten(wasRemote ? 350 : 2000);
+		});
+	};
 
-				this._generation++;
-				this._position = 0;
-				this._posAt = 0;
-				this._meta = {title: null, artist: null, artUrl: null};
-				this._playing = false;
-				this._canControl = false;
-				this._canPrev = false;
-				this._canNext = false;
-				this._canPlay = false;
-				this._canPause = false;
-				this._canSeek = false;
-				this._loop = 'None';
-				this._rate = 1;
-				this._trackId = null;
-				this._lockedTrackId = null;
-				this._acceptUntil = 0;
-				this._loopSupport = null;
-				this._browser = false;
+	_resetFields() {
+		this._name = null;
+		this._position = 0;
+		this._posAt = 0;
+		this._length = 0;
+		this._lastRawPos = null;
+		this._meta = {title: null, artist: null, artUrl: null, asText: null};
+		this._playing = false;
+		this._status = 'Stopped';
+		this._canControl = false;
+		this._canPrev = false;
+		this._canNext = false;
+		this._canPlay = false;
+		this._canPause = false;
+		this._canSeek = false;
+		this._loop = 'None';
+		this._rate = 1;
+		this._trackId = null;
+		this._lockedTrackId = null;
+		this._acceptUntil = 0;
+		this._loopSupport = null;
+		this._optimisticUntil = 0;
+		this._browser = false;
+		this._remote = false;
+	};
 
-				this._card.update({title: null, artist: null, artUrl: null, playing: false, position: 0, length: 0,
-					canControl: false, canPrev: false, canNext: false, canPlay: false, canPause: false, canSeek: false});
-				this._scheduleRelisten();
-			});
+	_resetPlayerState() {
+		this._generation++;
+		this._clearTimer('_remoteSyncId');
+		this._resetFields();
 	};
 
 	_applyStatus(status) {
-		const now = Date.now();
-		if (this._playing && now >= this._seekLockUntil && !this._seekActive) {
-			this._position = boundedPosition(this._position + (Math.max(0, this._rate) || 1) * (now - this._posAt) * 1000, this._length);
-		};
-		this._posAt = now;
-		this._status = status;
-		this._playing = status === 'Playing';
+		const nowUs = monotonicUs();
+		const incomingPlaying = status === 'Playing';
 
-		if (status === 'Playing') {
-			this._acceptUntil = Date.now() + 1500;
-
-			if (this._browser) {
-				this._refreshMeta();
+		if (nowUs < this._optimisticUntil) {
+			if (incomingPlaying === this._playing) {
+				this._optimisticUntil = 0;
+			} else {
+				this._status = status;
+				return;
 			};
 		};
 
-		if (status === 'Stopped') {
-			this._positionRequestId++;
-			this._meta = {title: null, artist: null, artUrl: null};
-			this._length = 0;
-			this._position = 0;
-			this._posAt = Date.now();
-			this._seekLockUntil = 0;
-			this._seekActive = false;
-			this._seekFrac = null;
-			this._lockedTrackId = null;
+		if (this._playing && nowUs >= this._seekLockUntil && !this._controls?.seeking && this._posAt > 0) {
+			this._position = this._livePosition(nowUs);
+		};
+		this._posAt = nowUs;
+		this._status = status;
+		this._playing = incomingPlaying;
+
+		if (incomingPlaying) {
+			this._acceptUntil = nowUs + 1500000;
+			if (!this._browser) this._lastPlayingAt[this._name] = Date.now();
+			if (this._browser) this._refreshMeta();
 		};
 	};
 
 	async _refreshMeta() {
 		if (!this._name || this._cancellable.is_cancelled()) return;
-
 		const player = this._name;
 		const generation = this._generation;
-		const requestId = this._positionRequestId;
-		const reply = await this._transport.call(player, PLAYER_PATH, DBUS_IFACE, 'Get',
-			GLib.Variant.new('(ss)', [PLAYER_IFACE, 'Metadata']), null);
-
-		if (this._cancellable.is_cancelled() || !this._card || !reply || player !== this._name ||
-			generation !== this._generation || requestId !== this._positionRequestId) return;
-
-		this._handleMetaChange(parseMetadata(reply.deep_unpack()[0]));
+		const meta = await this._transport.readMetadata(player);
+		if (this._cancellable.is_cancelled() || !this._card || !meta || player !== this._name ||
+			generation !== this._generation) return;
+		this._handleMetaChange(meta);
 		this._render();
 	};
 
 	_handleMetaChange(meta) {
-		if (this._status === 'Stopped') return;
+		if (!meta.title && this._status === 'Stopped' && !this._remote) {
+			this._meta = {title: null, artist: null, artUrl: null, asText: null};
+			this._length = 0;
+			this._position = 0;
+			this._lockedTrackId = null;
+			return;
+		};
 
+		if (!meta.title) return;
+
+		const nowUs = monotonicUs();
 		const displayed = this._meta;
 		const sameTrack = meta.title === displayed.title && meta.artist === displayed.artist &&
 			(!meta.trackId || !this._trackId || meta.trackId === this._trackId);
 
 		if (this._browser) {
 			const pinned = Boolean(this._lockedTrackId) && meta.trackId === this._lockedTrackId;
-			const acceptNew = Date.now() < this._acceptUntil;
-
+			const acceptNew = nowUs < this._acceptUntil;
 			if (!(pinned && sameTrack) && !acceptNew) return;
-
-			if (!(pinned && sameTrack) && acceptNew) {
-				this._acceptUntil = 0;
-			};
+			if (!(pinned && sameTrack) && acceptNew) this._acceptUntil = 0;
 		};
 
 		if (sameTrack) {
-			if (meta.artUrl !== displayed.artUrl) {
-				displayed.artUrl = meta.artUrl;
-			};
-
-			if (meta.length > 0) {
-				this._length = meta.length;
-			};
-
-			if (meta.trackId && !this._trackId) {
-				this._trackId = meta.trackId;
-			};
-
-			if (this._browser && !this._lockedTrackId && meta.trackId) {
-				this._lockedTrackId = meta.trackId;
-			};
-
+			if (meta.artUrl !== displayed.artUrl) displayed.artUrl = meta.artUrl;
+			if (meta.asText && !displayed.asText) displayed.asText = meta.asText;
+			if (meta.length > 0) this._length = meta.length;
+			if (meta.trackId && !this._trackId) this._trackId = meta.trackId;
+			if (this._browser && !this._lockedTrackId && meta.trackId) this._lockedTrackId = meta.trackId;
 			return;
 		};
 
-		this._meta = {title: meta.title, artist: meta.artist, artUrl: meta.artUrl};
+		this._meta = {title: meta.title, artist: meta.artist, artUrl: meta.artUrl, asText: meta.asText};
 		this._positionRequestId++;
 		this._length = meta.length;
+		if (this._browser) this._lockedTrackId = meta.trackId ?? null;
 
-		if (this._browser) {
-			this._lockedTrackId = meta.trackId ?? null;
-		};
-
-		if (meta.trackId && meta.trackId !== this._trackId) {
+		if (!sameTrack || meta.trackId !== this._trackId) {
 			this._trackId = meta.trackId;
+			this._lastRawPos = null;
 			this._position = 0;
-			this._posAt = Date.now();
-			this._syncPosition();
+			this._posAt = nowUs;
+			this._trustZeroUntil = nowUs + 2000000;
+			this._syncPosition(true);
 		};
 	};
 
@@ -351,20 +352,18 @@ export class Controller {
 		const meta = parseMetadata(variantValue(props.Metadata));
 		const position = Number(variantValue(props.Position) ?? 0);
 		const trackChanged = meta.trackId && meta.trackId !== this._trackId;
+		const nowUs = monotonicUs();
 
 		this._applyStatus(status);
 
-		if (this._status === 'Stopped') {
-			this._meta = {title: null, artist: null, artUrl: null};
+		if (this._status === 'Stopped' && !meta.title) {
+			this._meta = {title: null, artist: null, artUrl: null, asText: null};
 			this._length = 0;
 			this._lockedTrackId = null;
 		} else {
-			this._meta = {title: meta.title, artist: meta.artist, artUrl: meta.artUrl};
+			this._meta = {title: meta.title, artist: meta.artist, artUrl: meta.artUrl, asText: meta.asText};
 			this._lockedTrackId = meta.trackId ?? null;
-
-			if (trackChanged || meta.length > 0) {
-				this._length = meta.length;
-			};
+			if (trackChanged || meta.length > 0) this._length = meta.length;
 		};
 
 		this._canControl = Boolean(variantValue(props.CanControl) ?? false);
@@ -372,55 +371,66 @@ export class Controller {
 		this._canNext = Boolean(variantValue(props.CanGoNext) ?? false);
 		this._canPlay = Boolean(variantValue(props.CanPlay) ?? false);
 		this._canPause = Boolean(variantValue(props.CanPause) ?? false);
+		if (this._remote) this._canControl = this._canControl || this._canPlay || this._canPause;
 		this._canSeek = Boolean(variantValue(props.CanSeek) ?? false);
 		this._loop = variantValue(props.LoopStatus) ?? 'None';
-		this._loopSupport = props.LoopStatus !== undefined ? null : false;
+		this._loopSupport = this._remote ? false : (props.LoopStatus !== undefined ? null : false);
 		this._rate = Number(variantValue(props.Rate) ?? 1) || 1;
 
 		if (trackChanged) {
 			this._positionRequestId++;
 			this._trackId = meta.trackId;
 			this._position = boundedPosition(position, this._length);
-			this._posAt = Date.now();
-		} else if (this._status !== 'Stopped') {
-			if (meta.trackId && !this._trackId) {
-				this._trackId = meta.trackId;
-			};
-
-			if (position > 0) {
-				this._position = position;
-			};
+			this._trustZeroUntil = nowUs + 2000000;
+		} else if (meta.title) {
+			if (meta.trackId && !this._trackId) this._trackId = meta.trackId;
+			if (position > 0) this._position = boundedPosition(position, this._length);
 		};
 
-		this._posAt = Date.now();
-		this._lastPosSync = Date.now();
+		this._posAt = nowUs;
+		this._lastPosSync = nowUs;
+		this._lastRawPos = null;
 		this._render();
 
 		if (trackChanged || this._playing) {
-			this._syncPosition();
+			this._syncPosition(true);
 		};
 	};
 
-	_startTimer() {
-		if (this._timerId) return;
+	_ensureTimer() {
+		const desired = this._desiredTickMs();
+		if (this._timerId && this._timerInterval === desired) return;
 
-		this._timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TICK_MS, () => {
-			const now = Date.now();
+		this._clearTimer('_timerId');
+		this._timerInterval = desired;
+
+		this._timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, desired, () => {
+			if (this._cancellable.is_cancelled() || !this._card) {
+				this._timerId = 0;
+				return GLib.SOURCE_REMOVE;
+			};
+
+			const nowUs = monotonicUs();
+			const syncIntervalUs = this._card.isLyricsMode() && this._lyrics?.synced ? 1000000 : 1600000;
 
 			if (this._playing) {
-				if (now >= this._seekLockUntil && !this._seekActive) {
-					this._position = boundedPosition(this._position + (Math.max(0, this._rate) || 1) * (now - this._posAt) * 1000, this._length);
-					this._posAt = now;
+				if (nowUs >= this._seekLockUntil && !this._controls?.seeking) {
+					this._position = this._livePosition(nowUs);
+					this._posAt = nowUs;
 				};
-
-				if (now - this._lastPosSync > 5000) {
-					this._lastPosSync = now;
+				if (nowUs - this._lastPosSync > syncIntervalUs) {
+					this._lastPosSync = nowUs;
 					this._syncPosition();
 				};
 			};
 
-			if (now - this._lastPlayerScan > 3000) {
-				this._lastPlayerScan = now;
+			if (this._optimisticUntil > 0 && nowUs >= this._optimisticUntil) {
+				this._optimisticUntil = 0;
+				this._syncStatus();
+			};
+
+			if (nowUs - this._lastPlayerScan > 3000000) {
+				this._lastPlayerScan = nowUs;
 				this._reconsider();
 			};
 
@@ -431,23 +441,20 @@ export class Controller {
 
 	async _reconsider() {
 		if (this._cancellable.is_cancelled() || !this._bus || this._scanPending) return;
-
 		this._scanPending = true;
 		const generation = this._generation;
 
 		try {
 			const best = await this._pickActive();
-
 			if (this._cancellable.is_cancelled() || generation !== this._generation || !best ||
 				typeof best.name !== 'string' || !best.name || best.name === this._name) return;
 
 			this._name = best.name;
 			this._wire(best.name);
 			this._applyProps(best.props);
+			this._ensureTimer();
 		} catch (error) {
-			if (!this._cancellable.is_cancelled()) {
-				warn('music: failed to scan MPRIS players', error);
-			};
+			if (!this._cancellable.is_cancelled()) warn('music: failed to scan MPRIS players', error);
 		} finally {
 			this._scanPending = false;
 		};
@@ -455,15 +462,9 @@ export class Controller {
 
 	_render() {
 		if (!this._card) return;
-
-		const now = Date.now();
-		const settle = this._seekActive || now < this._seekLockUntil;
-		let position = this._position;
-
-		if (this._playing && !settle) {
-			position = this._position + (Math.max(0, this._rate) || 1) * (now - this._posAt) * 1000;
-		};
-		position = boundedPosition(position, this._length);
+		const position = this._livePosition();
+		const hasTrack = Boolean((this._meta.title && this._meta.title.length > 0) || (this._remote && this._playing));
+		const fallbackControl = hasTrack && (this._canControl || this._canPlay || this._canPause || this._browser || this._remote);
 
 		this._card.update({
 			title: this._meta.title,
@@ -472,17 +473,19 @@ export class Controller {
 			playing: this._playing,
 			position,
 			length: this._length,
-			canControl: this._canControl,
+			canControl: this._canControl || this._remote,
 			canPrev: this._canPrev,
 			canNext: this._canNext,
 			canPlay: this._canPlay,
 			canPause: this._canPause,
 			loop: this._loop,
 			canSeek: this._canSeek,
-			seekPreview: this._seekActive,
-			loopSupported: this._loopSupport,
-			forcePrev: this._browser && this._playing,
-			forceNext: this._browser && this._playing,
+			lyricSeekable: !(this._remote && !this._canSeek),
+			seekPreview: Boolean(this._controls?.seeking),
+			loopSupported: this._remote ? false : this._loopSupport,
+			forcePrev: fallbackControl,
+			forceNext: fallbackControl,
+			remoteActive: Boolean(this._remote && this._playing),
 		});
 
 		this._syncLyrics(position);
@@ -490,413 +493,300 @@ export class Controller {
 
 	_syncLyrics(position) {
 		if (!this._card) return;
-
 		const title = this._meta.title;
 		const key = title ? lyricsKey(this._meta.artist, title) : null;
 
 		if (key !== this._lyricsKey) {
-			this._loadLyrics(key, title, this._meta.artist);
+			this._loadLyrics(key, title, this._meta.artist, this._meta.asText);
 		};
 
 		if (!this._lyrics?.synced) return;
 
-		this._card.setActiveLyric(lyricIndexAt(this._lyrics.lines, position / 1000));
+		const positionMs = position / 1000;
+		const activeIdx = lyricIndexAt(this._lyrics.lines, positionMs);
+		this._card.setActiveLyric(activeIdx, positionMs);
 	};
 
-	_loadLyrics(key, title, artist) {
+	_loadLyrics(key, title, artist, embeddedText) {
 		this._lyricsKey = key;
 		this._lyrics = null;
 		this._lyricsProvider.cancel();
 
 		if (!key) {
-			this._card.setLyricsMessage('none');
+			this._card.setLyricsMessage('idle');
+			this._ensureTimer();
 			return;
 		};
 
 		const cached = this._lyricsProvider.cached(artist, title);
-
 		if (cached) {
-			this._applyLyrics(cached);
+			this._applyLyrics(cached, embeddedText);
 			return;
 		};
 
 		const token = ++this._lyricsToken;
-
 		this._card.setLyricsMessage('loading');
 		this._lyricsProvider.fetch(artist, title, Math.round(this._length / 1000000)).then(entry => {
 			if (entry && token === this._lyricsToken) {
-				this._applyLyrics(entry);
+				this._applyLyrics(entry, embeddedText);
 			};
 		});
 	};
 
-	_applyLyrics(entry) {
+	_applyLyrics(entry, embeddedText = null) {
 		if (!this._card) return;
+		let resolved = entry;
 
-		this._lyrics = entry;
+		if ((!resolved || resolved.lines.length === 0) && embeddedText) {
+			resolved = parseEmbeddedLyrics(embeddedText, Math.round(this._length / 1000));
+		};
 
-		if (entry.lines.length === 0) {
+		this._lyrics = resolved;
+		if (!resolved || resolved.lines.length === 0) {
 			this._card.setLyricsMessage('none');
+			this._ensureTimer();
 			return;
 		};
 
-		this._card.setLyrics(entry.lines.map(line => line.text), entry.synced);
+		this._card.setLyrics(resolved.lines, resolved.synced);
+		this._ensureTimer();
 
 		if (this._playing || this._position > 0) {
-			const now = Date.now();
-			let position = this._position;
-
-			if (this._playing) {
-				position = this._position + (Math.max(0, this._rate) || 1) * (now - this._posAt) * 1000;
-			};
-
-			this._syncLyrics(position);
+			this._syncLyrics(this._livePosition());
 		};
 	};
 
-	_bindControls() {
-		const c = this._card;
-		const callMethod = method => () => this._callMethod(method);
-		const connect = (target, signal, handler) => {
-			target.connectObject(signal, handler, this);
-			this._controlEmitters.add(target);
+	_toggleLyricsMode(enabled) {
+		if (!this._card) return;
+		this._card.setLyricsMode(enabled);
+		this._ensureTimer();
+		if (enabled) {
+			this._syncPosition(false);
+			this._render();
 		};
-
-		c._onLyricClicked = index => this._onLyricClicked(index);
-
-		connect(c.btnLoop.button, 'clicked', () => this._cycleLoop());
-		connect(c.btnPrev.button, 'clicked', callMethod('Previous'));
-		connect(c.btnPlay.button, 'clicked', callMethod('PlayPause'));
-		connect(c.btnNext.button, 'clicked', callMethod('Next'));
-		connect(c.btnLyrics.button, 'clicked', () => this._card.setLyricsMode(true));
-		connect(c.btnBack.button, 'clicked', () => this._card.setLyricsMode(false));
-		connect(c.slider, 'button-press-event', (_source, event) => this._onSliderPress(event));
-		connect(c.slider, 'touch-event', (_source, event) => this._onSliderTouch(event));
 	};
 
-	_onLyricClicked(index) {
+	async _onLyricClicked(index) {
 		if (!this._lyrics || !this._lyrics.synced) return;
-
 		const line = this._lyrics.lines[index];
-
 		if (!line || typeof line.timeMs !== 'number') return;
 
-		const targetUs = line.timeMs * 1000;
-
-		this._seekToPosition(targetUs);
-	};
-
-	_onSliderTouch(event) {
-		const type = event.type();
-
-		if (type !== Clutter.EventType.TOUCH_BEGIN && type !== Clutter.EventType.TOUCH_UPDATE && type !== Clutter.EventType.TOUCH_END) {
-			return Clutter.EVENT_PROPAGATE;
-		};
-
-		if (this._editMode) {
-			return Clutter.EVENT_PROPAGATE;
-		};
-
-		if (!this._card || !this._card.slider.reactive || !this._name) {
-			return Clutter.EVENT_PROPAGATE;
-		};
-
-		if (type === Clutter.EventType.TOUCH_BEGIN) {
-			this._beginSeek(event);
-			this._attachSeekCapture();
-		} else if (type === Clutter.EventType.TOUCH_UPDATE) {
-			this._updateSeek(event);
-		} else if (type === Clutter.EventType.TOUCH_END) {
-			if (this._seekActive) {
-				this._endSeek(event);
-				this._detachSeekCapture();
+		if (this._remote && !this._canSeek) {
+			if (this._canPlay || this._canPause || this._canControl || this._remote) {
+				await this._togglePlayPause();
 			};
+			return;
 		};
 
-		return Clutter.EVENT_STOP;
-	};
+		const targetUs = Math.max(0, Math.round(line.timeMs * 1000));
+		await this._seekToPosition(targetUs);
 
-	_onSliderPress(event) {
-		if (event.get_button() !== 1) {
-			return Clutter.EVENT_PROPAGATE;
+		if (!this._playing && (this._canPlay || this._canControl)) {
+			await this._togglePlayPause();
 		};
-
-		if (this._editMode) {
-			return Clutter.EVENT_PROPAGATE;
-		};
-
-		if (!this._card || !this._card.slider.reactive || !this._name) {
-			return Clutter.EVENT_PROPAGATE;
-		};
-
-		this._beginSeek(event);
-		this._attachSeekCapture();
-
-		return Clutter.EVENT_STOP;
-	};
-
-	_beginSeek(event) {
-		const fraction = this._card.fractionForEvent(event);
-
-		if (fraction === null) return;
-
-		this._seekActive = true;
-		this._seekFrac = fraction;
-		this._positionBeforeSeek = this._position;
-		this._card.preview(fraction);
-	};
-
-	_updateSeek(event) {
-		const fraction = this._card.fractionForEvent(event);
-
-		if (fraction !== null) {
-			this._seekFrac = fraction;
-			this._card.preview(fraction);
-		};
-	};
-
-	_endSeek(event) {
-		this._seekActive = false;
-
-		if (!this._card) return;
-
-		this._card.slider.remove_style_pseudo_class('active');
-
-		const fraction = this._seekFrac !== null ? this._seekFrac : this._card.fractionForEvent(event);
-
-		this._seekFrac = null;
-
-		if (fraction !== null) {
-			this._commitSeek(fraction);
-		};
-	};
-
-	async _readTrackId(player) {
-		if (this._cancellable.is_cancelled()) {
-			return null;
-		};
-
-		const reply = await this._transport.call(player, PLAYER_PATH, DBUS_IFACE, 'Get',
-			GLib.Variant.new('(ss)', [PLAYER_IFACE, 'Metadata']), null);
-		const meta = parseMetadata(reply ? reply.deep_unpack()[0] : null);
-
-		return meta.trackId || null;
-	};
-
-	_commitSeek(fraction) {
-		if (!this._length) return;
-
-		const target = Math.max(0, Math.min(this._length, Math.floor(this._length * fraction)));
-
-		this._seekToPosition(target);
 	};
 
 	async _seekToPosition(targetUs) {
-		if (!this._name || !this._length || this._cancellable.is_cancelled()) return;
-
-		const player = this._name;
-		const generation = this._generation;
-		const previousTrack = this._trackId;
-
-		const target = Math.max(0, Math.min(this._length, Math.floor(targetUs)));
-
-		this._positionBeforeSeek = this._position;
-		this._position = target;
-		this._positionRequestId++;
-		this._posAt = Date.now();
-		this._lastPosSync = Date.now();
-		this._seekLockUntil = Date.now() + 2000;
-		this._render();
-
-		const trackId = (await this._readTrackId(player)) || previousTrack || '/org/mpris/MediaPlayer2/TrackList/NoTrack';
-
-		if (this._cancellable.is_cancelled() || !this._card || player !== this._name || generation !== this._generation) return;
-
-		const reply = await this._transport.call(player, PLAYER_PATH, PLAYER_IFACE, 'SetPosition',
-			GLib.Variant.new('(ox)', [trackId, target]), null, true);
-
-		if (this._cancellable.is_cancelled() || !this._card || player !== this._name ||
-			generation !== this._generation || previousTrack !== this._trackId) return;
-
-		if (reply === null) {
-			const offset = target - this._positionBeforeSeek;
-			const seekReply = await this._transport.call(player, PLAYER_PATH, PLAYER_IFACE, 'Seek',
-				GLib.Variant.new('(x)', [offset]), null);
-
-			if (this._cancellable.is_cancelled() || player !== this._name || generation !== this._generation) return;
-
-			if (seekReply === null) {
-				warn('music-seek-failed', 'SetPosition and Seek both failed');
-			};
-		};
-	};
-
-	_attachSeekCapture() {
-		if (this._seekCapture) return;
-
-		this._seekCapture = true;
-
-		global.stage.connectObject('captured-event', (_stage, event) => {
-			const eventType = event.type();
-			const isMotion = eventType === Clutter.EventType.MOTION ||
-				eventType === Clutter.EventType.MOTION_NOTIFY ||
-				eventType === Clutter.EventType.TOUCH_BEGIN ||
-				eventType === Clutter.EventType.TOUCH_UPDATE;
-			const isRelease = eventType === Clutter.EventType.BUTTON_RELEASE || eventType === Clutter.EventType.TOUCH_END;
-
-			if (isMotion && this._seekActive) {
-				this._updateSeek(event);
-				return Clutter.EVENT_STOP;
-			};
-
-			if (isRelease && this._seekActive) {
-				this._endSeek(event);
-				this._detachSeekCapture();
-				return Clutter.EVENT_STOP;
-			};
-
-			return Clutter.EVENT_PROPAGATE;
-		}, this);
-	};
-
-	_detachSeekCapture() {
-		if (!this._seekCapture) return;
-
-		this._seekCapture = false;
-		global.stage.disconnectObject(this);
-	};
-
-	async _syncPosition() {
 		if (!this._name || this._cancellable.is_cancelled()) return;
 
 		const player = this._name;
 		const generation = this._generation;
+		const previousTrack = this._trackId;
+		const nowUs = monotonicUs();
+		const target = this._length > 0
+			? Math.max(0, Math.min(this._length, Math.floor(targetUs)))
+			: Math.max(0, Math.floor(targetUs));
+
+		this._positionBeforeSeek = this._livePosition(nowUs);
+		this._lastRawPos = null;
+		this._position = target;
+		this._positionRequestId++;
+		this._posAt = nowUs;
+		this._lastPosSync = nowUs;
+		this._seekLockUntil = nowUs + 2000000;
+		this._trustZeroUntil = nowUs + 2500000;
+		this._render();
+
+		const freshMeta = await this._transport.readMetadata(player);
+		if (this._cancellable.is_cancelled() || !this._card || player !== this._name || generation !== this._generation) return;
+
+		const trackId = freshMeta?.trackId || previousTrack;
+		const reply = await this._transport.seekTo(player, {
+			trackId,
+			targetUs: target,
+			offsetUs: target - this._positionBeforeSeek,
+			remote: this._remote,
+		});
+		if (this._cancellable.is_cancelled() || !this._card || player !== this._name ||
+			generation !== this._generation || previousTrack !== this._trackId) return;
+		if (reply === null) warn('music-seek-failed', 'SetPosition and Seek both failed');
+	};
+
+	async _syncPosition(force = false) {
+		if (!this._name || this._cancellable.is_cancelled()) return;
+		if (!force && monotonicUs() < this._seekLockUntil) return;
+		const player = this._name;
+		const generation = this._generation;
 		const trackId = this._trackId;
 		const requestId = ++this._positionRequestId;
-		const reply = await this._transport.call(player, PLAYER_PATH, DBUS_IFACE, 'Get',
-			GLib.Variant.new('(ss)', [PLAYER_IFACE, 'Position']), null, true);
+		const value = await this._transport.readPosition(player);
 
-		if (this._cancellable.is_cancelled() || !this._card || !reply || player !== this._name ||
+		if (this._cancellable.is_cancelled() || !this._card || value === null || player !== this._name ||
 			generation !== this._generation || trackId !== this._trackId || requestId !== this._positionRequestId) return;
 
-		const value = Number(variantValue(reply.deep_unpack()[0]));
-		if (!validPlayerPosition(value, this._position, this._length, this._status)) return;
+		const nowUs = monotonicUs();
+		const res = resolvePolledPosition({
+			value,
+			current: this._position,
+			length: this._length,
+			status: this._status,
+			lastRawPos: this._lastRawPos,
+			predicted: this._livePosition(nowUs),
+			nowUs,
+			trustZeroUntil: this._trustZeroUntil,
+			remote: this._remote,
+			playing: this._playing,
+			rate: this._rate,
+			force,
+		});
+		this._lastRawPos = res.nextRawPos;
+		if (!res.accepted) return;
 
-		this._position = boundedPosition(value, this._length);
-		this._posAt = Date.now();
+		this._position = res.position;
+		this._posAt = nowUs;
+		this._render();
+	};
+
+	async _syncStatus() {
+		if (!this._name || this._cancellable.is_cancelled()) return;
+		const player = this._name;
+		const generation = this._generation;
+		const status = await this._transport.readPlaybackStatus(player);
+		if (this._cancellable.is_cancelled() || !this._card || !status || player !== this._name ||
+			generation !== this._generation) return;
+		this._applyStatus(status);
+		this._ensureTimer();
 		this._render();
 	};
 
 	_cycleLoop() {
 		if (this._loopSupport === false) return;
-
 		const next = LOOP_CYCLE[(LOOP_CYCLE.indexOf(this._loop) + 1) % LOOP_CYCLE.length];
-
 		this._setLoop(next);
 	};
 
 	async _setLoop(next) {
-		if (!this._name || this._loopSupport === false || this._cancellable.is_cancelled()) return;
-
+		if (this._remote || !this._name || this._loopSupport === false || this._cancellable.is_cancelled()) return;
 		const player = this._name;
 		const generation = this._generation;
-
-		const reply = await this._transport.call(player, PLAYER_PATH, DBUS_IFACE, 'Set',
-			GLib.Variant.new('(ssv)', [PLAYER_IFACE, 'LoopStatus', new GLib.Variant('s', next)]), null, true);
+		const reply = await this._transport.setLoopStatus(player, next);
 		if (this._cancellable.is_cancelled() || !this._card || player !== this._name || generation !== this._generation) return;
-
 		if (reply !== null) {
 			this._loop = next;
 			this._loopSupport = true;
 		} else if (this._loopSupport !== false) {
 			this._loopSupport = false;
-			warn('music-loop-unsupported', 'the player does not support setting LoopStatus');
 		};
-
 		this._render();
 	};
 
-	async _callMethod(method) {
+	async _togglePlayPause() {
 		if (!this._name || this._cancellable.is_cancelled()) return;
+		const nowUs = monotonicUs();
+		const wasPlaying = this._playing;
+		if (wasPlaying && nowUs >= this._seekLockUntil && !this._controls?.seeking && this._posAt > 0) {
+			this._position = this._livePosition(nowUs);
+		};
+		this._playing = !wasPlaying;
+		this._status = this._playing ? 'Playing' : (this._remote ? 'Stopped' : 'Paused');
+		this._posAt = nowUs;
+		this._optimisticUntil = nowUs + 1500000;
+		this._ensureTimer();
+		this._render();
 
 		const player = this._name;
 		const generation = this._generation;
-		const call = m => this._transport.call(player, PLAYER_PATH, PLAYER_IFACE, m, null, null, m === 'PlayPause');
-
-		if (method === 'PlayPause') {
-			const reply = await call('PlayPause');
-			if (this._cancellable.is_cancelled() || !this._card || player !== this._name || generation !== this._generation) return;
-
-			if (reply === null) {
-				if (this._playing) {
-					await call('Pause');
-				} else {
-					await call('Play');
-				};
-			};
-
-			return;
-		};
-
-		await call(method);
+		await this._transport.togglePlayback(player, {
+			wasPlaying,
+			canPlay: this._canPlay,
+			canPause: this._canPause,
+			remote: this._remote,
+		});
+		if (this._cancellable.is_cancelled() || !this._card || player !== this._name || generation !== this._generation) return;
+		if (this._remote) this._scheduleRemoteSync(450);
 	};
 
-	_scheduleRelisten() {
+	async _callMethod(method, quiet = false) {
+		if (!this._name || this._cancellable.is_cancelled()) return;
+		if (method === 'PlayPause') return this._togglePlayPause();
+		if (method === 'Next' || method === 'Previous') {
+			this._lastRawPos = null;
+			this._trustZeroUntil = monotonicUs() + 2500000;
+		};
+		const player = this._name;
+		const generation = this._generation;
+		await this._transport.callPlayer(player, method, quiet);
+		if (this._remote && (method === 'Next' || method === 'Previous') &&
+			!this._cancellable.is_cancelled() && player === this._name && generation === this._generation) {
+			this._scheduleRemoteSync(450);
+		};
+	};
+
+	_clearTimer(field) {
+		if (this[field]) {
+			GLib.Source.remove(this[field]);
+			this[field] = 0;
+		};
+	};
+
+	_scheduleRemoteSync(delayMs = 450) {
+		this._clearTimer('_remoteSyncId');
+		if (this._cancellable.is_cancelled() || !this._name) return;
+		const player = this._name;
+		const generation = this._generation;
+		this._remoteSyncId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+			this._remoteSyncId = 0;
+			if (!this._cancellable.is_cancelled() && this._card && player === this._name && generation === this._generation) {
+				this._syncStatus();
+				this._syncPosition(true);
+				this._refreshMeta();
+			};
+			return GLib.SOURCE_REMOVE;
+		});
+	};
+
+	_scheduleRelisten(delayMs = 2000) {
 		if (this._cancellable.is_cancelled() || this._retryTimer) return;
-
-		this._retryTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2000, () => {
+		this._retryTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
 			this._retryTimer = 0;
-
 			if (!this._cancellable.is_cancelled()) {
 				this._name = null;
 				this.start();
 			};
-
 			return GLib.SOURCE_REMOVE;
 		});
 	};
 
 	destroy() {
 		this._generation++;
-
-		if (this._timerId) {
-			GLib.Source.remove(this._timerId);
-			this._timerId = 0;
-		};
-
-		if (this._retryTimer) {
-			GLib.Source.remove(this._retryTimer);
-			this._retryTimer = 0;
-		};
-
-		this._detachSeekCapture();
-
-		for (const id of this._subIds) {
-			this._bus.signal_unsubscribe(id);
-		};
-
+		this._clearTimer('_remoteSyncId');
+		this._clearTimer('_timerId');
+		this._clearTimer('_retryTimer');
+		this._controls?.destroy();
+		this._controls = null;
+		for (const id of this._subIds) this._bus.signal_unsubscribe(id);
 		this._subIds = [];
-
 		if (this._watchId) {
 			this._bus.unwatch_name(this._watchId);
 			this._watchId = 0;
 		};
-
-
-		this._settings.disconnectObject(this);
-
-		for (const target of this._controlEmitters) {
-			target.disconnectObject(this);
-		};
-
-		this._controlEmitters.clear();
+		this._settings?.disconnectObject(this);
 		this._lyricsToken++;
 		this._lyricsProvider.destroy();
 		this._lyrics = null;
 		this._transport.destroy();
-		this._seekActive = false;
+		this._card?.destroy?.();
 		this._name = null;
-
 		this._card = null;
 		this._bus = null;
 	};

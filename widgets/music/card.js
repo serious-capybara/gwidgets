@@ -4,25 +4,38 @@ import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {VERTICAL, boxOrientation, createBlurEffect, setScrollViewChild} from '../../compatibility.js';
+import {HORIZONTAL, VERTICAL, createBlurEffect} from '../../compatibility.js';
 import {warn} from '../../logger.js';
-import {clipRounded} from '../../utils/roundedClip.js';
+import {parseCssColor} from '../../utils/colors.js';
+import {setButtonStyle} from '../../utils/buttonStyle.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {boundedPosition, formatUs} from './helpers.js';
 import {widgetTypography} from '../../utils/widgetSize.js';
+import {MusicGlyph} from './icons.js';
+import {createLyricsView} from './lyricsView.js';
+
+function rgbaCss(cssColor, alpha) {
+	const {r, g, b} = parseCssColor(cssColor);
+	return `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${alpha})`;
+};
 
 function mediaColors(theme) {
+	const blur = Boolean(theme.blur);
 	return {
 		foreground: theme.text ?? (theme.dark ? '#ffffff' : '#241f31'),
 		secondary: theme.muted ?? (theme.dark ? '#c0bfbc' : '#5e5c64'),
-		backdrop: theme.dark ? 'rgb(30, 33, 42)' : 'rgb(247, 247, 250)',
-		tintStart: theme.dark ? 'rgba(26, 32, 44, 0.66)' : 'rgba(255, 255, 255, 0.78)',
-		tintEnd: theme.dark ? 'rgba(10, 14, 23, 0.78)' : 'rgba(247, 247, 250, 0.88)',
+		accent: theme.accent ?? '#3584e4',
+		backdrop: blur ? 'transparent' : (theme.dark ? 'rgb(22, 24, 32)' : 'rgb(244, 245, 249)'),
+		tintStart: blur
+			? (theme.dark ? 'rgba(18, 20, 28, 0.20)' : 'rgba(255, 255, 255, 0.28)')
+			: (theme.dark ? 'rgba(20, 24, 36, 0.62)' : 'rgba(255, 255, 255, 0.74)'),
+		tintEnd: blur
+			? (theme.dark ? 'rgba(10, 12, 18, 0.38)' : 'rgba(244, 245, 249, 0.46)')
+			: (theme.dark ? 'rgba(8, 11, 18, 0.84)' : 'rgba(244, 245, 249, 0.90)'),
 	};
 };
 
 function safeArtworkUri(value) {
-	 
 	if (typeof value !== 'string' || value.length === 0 || value.length > 4096 || /[\u0000-\u001f\u007f]/u.test(value)) {
 		return null;
 	};
@@ -30,18 +43,17 @@ function safeArtworkUri(value) {
 	try {
 		const uri = GLib.Uri.parse(value, GLib.UriFlags.NONE);
 		const scheme = uri.get_scheme().toLowerCase();
-
 		return ['file', 'http', 'https'].includes(scheme) ? uri.to_string() : null;
 	} catch {
 		return null;
 	};
 };
 
-function artworkActor(uri, width, height, styleClass) {
+function artworkActor(uri, width, height, styleClass, radius = 0, opacity = 135) {
 	try {
 		const actor = new St.Widget({
 			style_class: styleClass,
-			style: `background-image: url(${JSON.stringify(uri)});`,
+			style: `background-image: url(${JSON.stringify(uri)});${radius > 0 ? ` border-radius: ${radius}px;` : ''}`,
 			x_expand: true,
 			y_expand: true,
 			x_align: Clutter.ActorAlign.FILL,
@@ -52,10 +64,10 @@ function artworkActor(uri, width, height, styleClass) {
 		if (styleClass === 'widget-music-backdrop-art') {
 			actor.x_expand = false;
 			actor.y_expand = false;
-			actor.opacity = 125;
+			actor.opacity = opacity;
 			actor.add_effect(createBlurEffect({
 				brightness: 1,
-				radius: Math.max(24, Math.min(44, Math.round(Math.min(width, height) * 0.14))),
+				radius: Math.max(24, Math.min(46, Math.round(Math.min(width, height) * 0.14))),
 				mode: Shell.BlurMode.ACTOR,
 			}));
 		};
@@ -70,23 +82,23 @@ function replaceActor(parent, current, replacement) {
 	if (current) {
 		current.destroy();
 	};
-
 	if (replacement) {
 		parent.insert_child_at_index(replacement, 0);
 	};
-
 	return replacement;
 };
 
 export function style(theme) {
-	const background = theme.dark
-		? theme.blur ? 'rgba(18, 20, 27, 0.68)' : 'rgb(18, 20, 27)'
-		: theme.background;
+	const background = theme.blur
+		? theme.background
+		: theme.dark
+			? 'rgb(18, 20, 27)'
+			: theme.background;
 	return surfaceStyle(theme, {background, color: mediaColors(theme).foreground});
 };
 
-function createControlButton(iconName, iconSize = 18, buttonSize = 32, color = '#ffffff') {
-	const icon = new St.Icon({icon_name: iconName, style: `icon-size: ${iconSize}px; color: ${color};`});
+function createControlButton(kind, iconSize = 18, buttonSize = 32, color = '#ffffff') {
+	const icon = new MusicGlyph(kind, iconSize, color, 1);
 	const button = new St.Button({
 		style_class: 'widget-music-button',
 		can_focus: true,
@@ -95,8 +107,6 @@ function createControlButton(iconName, iconSize = 18, buttonSize = 32, color = '
 		x_align: Clutter.ActorAlign.CENTER,
 		y_align: Clutter.ActorAlign.CENTER,
 	});
-	icon.x_align = Clutter.ActorAlign.CENTER;
-	icon.y_align = Clutter.ActorAlign.CENTER;
 
 	button._iconSize = iconSize;
 	button.set_child(icon);
@@ -106,45 +116,97 @@ function createControlButton(iconName, iconSize = 18, buttonSize = 32, color = '
 };
 
 function recolorIcon(target, color, alpha = 1) {
-	target.icon.style = `icon-size: ${target.button._iconSize ?? 18}px; color: ${color};${alpha < 1 ? ` opacity: ${alpha};` : ''}`;
+	target.icon.setGlyph(null, color, alpha);
+};
+
+function fitControlSizes(maxWidth, count, baseCtrl, basePlay, baseGap) {
+	let ctrl = baseCtrl;
+	let play = basePlay;
+	let gap = baseGap;
+	const total = () => (count - 1) * ctrl + play + (count - 1) * gap;
+
+	if (total() > maxWidth) {
+		const scale = maxWidth / Math.max(1, total());
+		ctrl = Math.max(18, Math.floor(ctrl * scale));
+		play = Math.max(24, Math.floor(play * scale));
+		gap = Math.max(2, Math.floor(gap * scale));
+	};
+
+	while (total() > maxWidth && gap > 1) gap--;
+	while (total() > maxWidth && ctrl > 16) ctrl--;
+	while (total() > maxWidth && play > 22) play--;
+
+	return {ctrl, play, gap};
 };
 
 export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurredBackground = true) {
 	const colors = mediaColors(theme);
 	const width = Math.max(64, widgetWidth);
 	const height = Math.max(64, widgetHeight);
-	const tiny = width < 115 || height < 125;
-	const compact = !tiny && height <= 155;
-	const vertical = !tiny && !compact && (height > width * 1.12 || Math.abs(width - height) < Math.min(width, height) * 0.22);
-	const roomy = Math.min(width, height) >= 300;
-	const typo = widgetTypography(width, height, theme);
-	const pad = tiny ? 7 : compact ? 10 : Math.round(11 * typo.scale);
-	const gap = tiny ? 4 : compact ? 8 : Math.round(9 * typo.scale);
-	const availableWidth = Math.max(40, width - pad * 2);
-	const availableHeight = Math.max(40, height - pad * 2);
-	const cover = tiny
-		? (height > width * 1.1 ? Math.max(24, Math.min(36, Math.round(availableHeight * 0.34))) : 0)
-		: compact
-			? Math.max(44, Math.min(82, availableHeight))
-			: vertical
-				? Math.max(48, Math.min(roomy ? 200 : 96, availableWidth, availableHeight * (roomy ? 0.50 : 0.36)))
-				: Math.max(76, Math.min(180, availableHeight));
-	const coverWidth = vertical ? availableWidth : cover;
-	const contentWidth = vertical || cover === 0 ? availableWidth : Math.max(48, availableWidth - cover - gap);
-	const contentHeight = vertical && cover > 0 ? Math.max(38, availableHeight - cover - gap) : availableHeight;
-	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+	const aspect = width / height;
 	const minSide = Math.min(width, height);
+	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+	const typo = widgetTypography(width, height, theme);
+
+	const tiny = width < 110 || height < 115;
+	const pad = tiny ? 7 : clamp(Math.round(minSide * 0.068), 9, 22);
+	const baseGap = tiny ? 5 : clamp(Math.round(minSide * 0.044), 6, 15);
+	const availableWidth = Math.max(44, width - pad * 2);
+	const availableHeight = Math.max(44, height - pad * 2);
+
+	const wideCoverCandidate = clamp(Math.min(availableHeight, Math.round(availableWidth * 0.40)), 52, availableHeight);
+	const wideCandidate = !tiny && (
+		(aspect >= 1.50 && availableWidth >= 240)
+		|| (aspect >= 1.24 && availableHeight >= 210 && (availableWidth - wideCoverCandidate - baseGap) >= 180)
+	);
+	const mode = tiny
+		? 'tiny'
+		: wideCandidate
+			? 'wide'
+			: (aspect >= 0.92 && availableHeight < 225) || aspect >= 1.08
+				? 'header'
+				: 'portrait';
+	const narrowPortrait = mode === 'portrait' && availableWidth < 138;
+	const gap = mode === 'portrait' ? clamp(Math.round(minSide * 0.036), 5, 13) : baseGap;
+
+	let cover = 0;
+	if (mode === 'wide') {
+		cover = wideCoverCandidate;
+	} else if (mode === 'header') {
+		cover = clamp(Math.round(availableHeight * 0.36), 38, Math.min(104, Math.round(availableWidth * 0.34)));
+	} else if (mode === 'portrait') {
+		cover = narrowPortrait
+			? clamp(Math.round(Math.min(availableWidth * 0.42, availableHeight * 0.31)), 34, 50)
+			: clamp(Math.round(Math.min(availableWidth * 0.46, availableHeight * 0.34)), 54, 184);
+	};
+
+	const timelineWidth = mode === 'wide' ? Math.max(80, availableWidth - cover - gap) : availableWidth;
+	const controlsWidth = timelineWidth;
+	const showTimeline = !tiny && (mode === 'wide' ? (availableHeight >= 96 && timelineWidth >= 130) : availableHeight >= 118);
+	const showTimeLabels = showTimeline && timelineWidth >= 116 && availableHeight >= (mode === 'wide' ? 115 : mode === 'header' ? 128 : 185);
+
 	const titleFont = typo.title;
 	const artistFont = typo.subheading;
 	const timeFont = typo.caption;
-	const barHeight = clamp(Math.round(minSide * 0.022), 4, 8);
-	const thumbSize = clamp(Math.round(barHeight * 2.1), 10, 16);
-	const controlSize = clamp(Math.round(28 * typo.scale), 22, 48);
-	const playSize = clamp(Math.round(34 * typo.scale), 26, 58);
-	const showSecondaryControls = width >= 175 && !tiny;
-	const showTimeline = !tiny && !compact && contentHeight >= 100 && contentWidth >= 145;
+	const barHeight = clamp(Math.round(minSide * 0.022), 4, 7);
+	const thumbSize = clamp(Math.round(barHeight * 2.15), 10, 15);
+	const roomy = minSide >= 260;
+
+	const bottomControlCount = (narrowPortrait || mode === 'tiny') ? 3 : 5;
+	const fitted = fitControlSizes(
+		controlsWidth,
+		bottomControlCount,
+		clamp(Math.round(25 * typo.scale), 20, 44),
+		clamp(Math.round(34 * typo.scale), 26, 56),
+		roomy ? 8 : 4
+	);
+	const ctrlBtnSize = fitted.ctrl;
+	const playBtnSize = fitted.play;
+	const ctrlGap = fitted.gap;
+	const cornerBtnSize = clamp(Math.round(cover * 0.48), 20, 26);
+
 	const card = {};
-	const radius = theme.radius ?? 26;
+	const radius = theme.radius ?? 24;
 	const backdropInset = 48;
 
 	card.container = new St.Widget({
@@ -158,7 +220,6 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		style: `border-radius: ${radius}px;`,
 	});
 	card.container.set_size(width - 2, height - 2);
-	clipRounded(card.container, radius);
 
 	card.backdrop = new St.Widget({
 		style_class: 'widget-music-backdrop',
@@ -168,67 +229,70 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		x_align: Clutter.ActorAlign.FILL,
 		y_align: Clutter.ActorAlign.FILL,
 		clip_to_allocation: true,
-		style: `background-color: ${colors.backdrop};`,
+		style: `background-color: ${colors.backdrop}; border-radius: ${radius}px;`,
 	});
 	card.backdrop.set_size(width - 2, height - 2);
-	clipRounded(card.backdrop, radius, 1);
 	card.backdropArt = null;
 	card._backgroundEnabled = blurredBackground;
 
 	card.tint = new St.Widget({
 		style_class: 'widget-music-tint',
-		style: `background-gradient-start: ${colors.tintStart}; background-gradient-end: ${colors.tintEnd};`,
+		style: `background-gradient-start: ${colors.tintStart}; background-gradient-end: ${colors.tintEnd}; border-radius: ${radius}px;`,
 		x_expand: true,
 		y_expand: true,
 		x_align: Clutter.ActorAlign.FILL,
 		y_align: Clutter.ActorAlign.FILL,
 	});
-	clipRounded(card.tint, radius, 1);
 
-	card.content = new St.BoxLayout({
-		...boxOrientation(vertical || (tiny && height > width)),
+	card.ambientTint = new St.Widget({
+		style_class: 'widget-music-ambient-tint',
+		style: `background-gradient-start: ${rgbaCss(colors.accent, theme.dark ? 0.10 : 0.08)}; background-gradient-end: rgba(0, 0, 0, 0); border-radius: ${radius}px;`,
 		x_expand: true,
 		y_expand: true,
-		x_align: vertical ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL,
+		x_align: Clutter.ActorAlign.FILL,
+		y_align: Clutter.ActorAlign.FILL,
+		visible: !theme.blur,
+	});
+
+	card.content = new St.BoxLayout({
+		...(mode === 'wide' ? HORIZONTAL : VERTICAL),
+		x_expand: true,
+		y_expand: true,
+		x_align: Clutter.ActorAlign.FILL,
 		y_align: Clutter.ActorAlign.CENTER,
 		style: `spacing: ${gap}px; padding: ${pad}px;`,
 	});
 	card.container.add_child(card.backdrop);
 	card.container.add_child(card.tint);
+	card.container.add_child(card.ambientTint);
 	card.container.add_child(card.content);
 
-	const coverRadius = Math.max(6, Math.round(Math.max(1, cover) * 0.11));
+	const coverRadius = Math.max(8, Math.round(Math.max(1, cover) * 0.14));
+	const coverGradStart = rgbaCss(colors.accent, theme.dark ? 0.24 : 0.16);
+	const coverGradEnd = theme.dark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(36, 31, 49, 0.04)';
 
 	card.coverBox = new St.Widget({
 		layout_manager: new Clutter.BinLayout(),
 		style_class: 'widget-music-cover-box',
-		style: `border-radius: ${coverRadius}px;`,
-		clip_to_allocation: true,
+		style: `border-radius: ${coverRadius}px; background-gradient-start: ${coverGradStart}; background-gradient-end: ${coverGradEnd};`,
 	});
-	card.coverBox.set_size(coverWidth, cover);
-	clipRounded(card.coverBox, coverRadius);
+	card.coverBox.set_size(cover, cover);
 	card.coverBox.x_expand = false;
 	card.coverBox.y_expand = false;
+	card.coverBox.x_align = Clutter.ActorAlign.CENTER;
+	card.coverBox.y_align = Clutter.ActorAlign.CENTER;
 	card.coverArt = null;
 
-	card.cover = new St.Icon({
-		style_class: 'widget-music-cover',
-		icon_name: 'audio-x-generic-symbolic',
-		x_align: Clutter.ActorAlign.CENTER,
-		y_align: Clutter.ActorAlign.CENTER,
-		style: `icon-size: ${Math.round(cover * 0.36)}px; color: ${colors.secondary};`,
-	});
-	card.cover.set_size(coverWidth, cover);
+	const emblemSize = Math.max(16, Math.round(cover * 0.44));
+	card.cover = new MusicGlyph('cover-emblem', emblemSize, colors.foreground, 0.78);
 	card.coverBox.add_child(card.cover);
 
 	card.refreshArtwork = function () {
 		const uri = card._artUri;
-		const coverActor = uri ? artworkActor(uri, coverWidth, cover, 'widget-music-cover-art') : null;
-		if (coverActor) {
-			clipRounded(coverActor, coverRadius, 1);
-		};
+		const coverActor = uri && cover > 0 ? artworkActor(uri, cover, cover, 'widget-music-cover-art', coverRadius) : null;
+		const backdropAlpha = theme.blur ? 70 : 135;
 		const backdropActor = uri && card._backgroundEnabled
-			? artworkActor(uri, width + backdropInset * 2, height + backdropInset * 2, 'widget-music-backdrop-art')
+			? artworkActor(uri, width + backdropInset * 2, height + backdropInset * 2, 'widget-music-backdrop-art', 0, backdropAlpha)
 			: null;
 		if (backdropActor) {
 			backdropActor.set_position(-backdropInset, -backdropInset);
@@ -239,80 +303,97 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		card.cover.visible = !card.coverArt;
 		card.backdrop.visible = Boolean(card.backdropArt);
 		card.tint.visible = Boolean(card.backdropArt);
+		card.ambientTint.visible = !card.backdropArt && !theme.blur;
 	};
 
 	card.showArt = function (artUrl) {
 		const uri = safeArtworkUri(artUrl);
-
 		if (uri === card._artUri) return;
-
 		card._artUri = uri;
 		card.refreshArtwork();
 	};
 
 	card.setBlurredBackground = function (enabled) {
 		const next = Boolean(enabled);
-
 		if (next === card._backgroundEnabled) return;
-
 		card._backgroundEnabled = next;
 		card.refreshArtwork();
 	};
 
-	card.column = new St.BoxLayout({
-		...VERTICAL,
-		width: contentWidth,
-		x_expand: true,
-		x_align: Clutter.ActorAlign.FILL,
-		y_align: Clutter.ActorAlign.CENTER,
-		clip_to_allocation: true,
-		style: `spacing: ${roomy ? 6 : 4}px;`,
-	});
-
+	const centeredText = mode === 'portrait' || mode === 'tiny';
 	card.title = createLabel('', 'widget-music-title', `font-size: ${titleFont}px; color: ${colors.foreground};`);
 	card.title.clutter_text.single_line_mode = true;
 	card.title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+	if (centeredText) {
+		card.title.x_align = Clutter.ActorAlign.FILL;
+		card.title.clutter_text.line_alignment = Pango.Alignment.CENTER;
+	};
 
 	card.artist = createLabel('', 'widget-music-artist', `font-size: ${artistFont}px; color: ${colors.secondary};`);
 	card.artist.clutter_text.single_line_mode = true;
 	card.artist.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+	if (centeredText) {
+		card.artist.x_align = Clutter.ActorAlign.FILL;
+		card.artist.clutter_text.line_alignment = Pango.Alignment.CENTER;
+	};
+
+	const textWidth = mode === 'header'
+		? Math.max(40, availableWidth - cover - gap)
+		: mode === 'wide'
+			? timelineWidth
+			: availableWidth;
+	const textBox = new St.BoxLayout({
+		...VERTICAL,
+		width: textWidth,
+		x_expand: true,
+		x_align: Clutter.ActorAlign.FILL,
+		y_align: Clutter.ActorAlign.CENTER,
+		clip_to_allocation: true,
+		style: 'spacing: 2px;',
+	});
+	textBox.add_child(card.title);
+	textBox.add_child(card.artist);
+
+	const trackWidth = Math.max(40, timelineWidth - 4);
+	card._contentWidth = timelineWidth;
+	card._trackWidth = trackWidth;
+	card._lastLength = 0;
 
 	card.times = new St.BoxLayout({
 		x_expand: true,
 		style_class: 'widget-music-times',
 	});
-
 	card.timeElapsed = createLabel('0:00', 'widget-music-time', `font-size: ${timeFont}px; color: ${colors.secondary};`);
 	card.timeElapsed.x_align = Clutter.ActorAlign.START;
 	card.timeTotal = createLabel('0:00', 'widget-music-time', `font-size: ${timeFont}px; color: ${colors.secondary};`);
 	card.timeTotal.x_align = Clutter.ActorAlign.END;
-
-	card._contentWidth = contentWidth;
-	card._lastLength = 0;
+	card.times.add_child(card.timeElapsed);
+	card.times.add_child(card.timeTotal);
 
 	card.slider = new St.Button({
 		style_class: 'widget-music-slider',
 		can_focus: true,
 		reactive: true,
 		x_expand: true,
+		x_align: Clutter.ActorAlign.FILL,
 		track_hover: true,
 	});
-	card.slider.set_width(contentWidth);
+	card.slider.set_width(timelineWidth);
 	card.slider.set_height(barHeight + 12);
 
 	card.track = new St.Widget({
 		style_class: 'widget-music-track',
-		width: contentWidth - 6,
+		width: trackWidth,
 		style: `border-radius: ${barHeight / 2}px; min-height: ${barHeight}px; height: ${barHeight}px;`,
 	});
 	card.fill = new St.Widget({
 		style_class: 'widget-music-fill',
-		style: `background-color: ${theme.accent}; border-radius: ${barHeight / 2}px;`,
+		style: `background-color: ${colors.accent}; border-radius: ${barHeight / 2}px;`,
 	});
 	card.fill.set_size(0, barHeight);
 	card.thumb = new St.Widget({
 		style_class: 'widget-music-thumb',
-		style: `width: ${thumbSize}px; height: ${thumbSize}px; border-radius: ${Math.round(thumbSize / 2)}px; background-color: ${theme.accent};`,
+		style: `width: ${thumbSize}px; height: ${thumbSize}px; border-radius: ${Math.round(thumbSize / 2)}px; background-color: ${colors.accent};`,
 	});
 	card.thumb.set_position(0, Math.round((barHeight - thumbSize) / 2));
 	card.track.add_child(card.fill);
@@ -322,356 +403,198 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	card.fractionForEvent = function (event) {
 		const [stageX] = event.get_coords();
 		const [trackX] = card.track.get_transformed_position();
-		const [trackWidth] = card.track.get_transformed_size();
+		const [measuredWidth] = card.track.get_transformed_size();
+		const w = measuredWidth > 0 ? measuredWidth : card._trackWidth;
+		if (w <= 0) return null;
+		const fraction = (stageX - trackX) / w;
+		return Math.max(0, Math.min(1, fraction));
+	};
 
-		if (trackWidth <= 0) {
-			const fallbackWidth = card._contentWidth || card.slider.get_width() || 300;
-			const fallbackTrackX = card.slider.get_transformed_position()[0];
-			const fraction = (stageX - fallbackTrackX) / fallbackWidth;
-			return fraction >= 0 && fraction <= 1 ? fraction : null;
-		};
-
-		const fraction = (stageX - trackX) / trackWidth;
-		return fraction >= 0 && fraction <= 1 ? fraction : null;
+	const renderTrackProgress = fraction => {
+		const f = Math.max(0, Math.min(1, fraction ?? 0));
+		const tw = card.track.get_width() > 0 ? card.track.get_width() : card._trackWidth;
+		const fillWidth = Math.max(0, Math.min(tw, Math.round(tw * f)));
+		const maxThumbX = Math.max(thumbSize / 2, tw - thumbSize / 2);
+		const thumbX = Math.max(thumbSize / 2, Math.min(maxThumbX, fillWidth));
+		card.fill.set_size(fillWidth, barHeight);
+		card.thumb.set_position(Math.round(thumbX - thumbSize / 2), Math.round((barHeight - thumbSize) / 2));
 	};
 
 	card.preview = function (fraction) {
 		const f = Math.max(0, Math.min(1, fraction ?? 0));
 		const length = card._lastLength || 0;
-		const trackWidth = card.track.get_width() > 0 ? card.track.get_width() : card._contentWidth;
-		const fillWidth = Math.max(0, Math.min(trackWidth, Math.round(trackWidth * f)));
-
 		card.timeElapsed.text = formatUs(Math.round(length * f));
-		card.fill.set_size(fillWidth, barHeight);
-
-		const maxThumbX = trackWidth - thumbSize / 2;
-		const thumbX = Math.max(thumbSize / 2, Math.min(maxThumbX, fillWidth));
-		card.thumb.set_position(Math.round(thumbX - thumbSize / 2), Math.round((barHeight - thumbSize) / 2));
+		renderTrackProgress(f);
 	};
 
+	const secIconSize = Math.round((narrowPortrait ? cornerBtnSize : ctrlBtnSize) * 0.56);
+	const skipIconSize = Math.round(ctrlBtnSize * 0.58);
+	const playIconSize = Math.round(playBtnSize * 0.54);
+
+	card.btnLoop = createControlButton('repeat', secIconSize, narrowPortrait ? cornerBtnSize : ctrlBtnSize, colors.foreground);
+	card.btnPrev = createControlButton('prev', skipIconSize, ctrlBtnSize, colors.foreground);
+	card.btnPlay = createControlButton('play', playIconSize, playBtnSize, colors.foreground);
+	card.btnPlay.button.add_style_class_name('widget-music-button-primary');
+	card.btnNext = createControlButton('next', skipIconSize, ctrlBtnSize, colors.foreground);
+	card.btnLyrics = createControlButton('lyrics', Math.round((narrowPortrait || mode === 'tiny' ? cornerBtnSize : ctrlBtnSize) * 0.58),
+		narrowPortrait || mode === 'tiny' ? Math.max(20, Math.min(ctrlBtnSize, cornerBtnSize)) : ctrlBtnSize, colors.foreground);
+
+	const primaryActiveBg = rgbaCss(colors.accent, theme.dark ? 0.28 : 0.20);
+	const primaryActiveBorder = rgbaCss(colors.accent, theme.dark ? 0.55 : 0.45);
+	const primaryHoverBg = rgbaCss(colors.accent, theme.dark ? 0.40 : 0.30);
+	setButtonStyle(card.btnPlay.button, `background-color: ${primaryActiveBg}; border-color: ${primaryActiveBorder};`, primaryHoverBg);
+
 	card.controls = new St.BoxLayout({
+		width: controlsWidth,
 		x_expand: true,
 		x_align: Clutter.ActorAlign.FILL,
-		style: `spacing: ${roomy ? 7 : 4}px;`,
+		y_align: Clutter.ActorAlign.CENTER,
+		style: `spacing: ${ctrlGap}px;`,
 	});
-
-	card.btnLoop = createControlButton('media-playlist-repeat-symbolic', compact ? 16 : 18, controlSize, colors.foreground);
-	card.btnPrev = createControlButton('media-skip-backward-symbolic', tiny ? 13 : compact ? 16 : 19, controlSize, colors.foreground);
-	card.btnPlay = createControlButton('media-playback-start-symbolic', tiny ? 15 : roomy ? 24 : 21, playSize, colors.foreground);
-	card.btnPlay.button.add_style_class_name('widget-music-button-primary');
-	card.btnNext = createControlButton('media-skip-forward-symbolic', tiny ? 13 : compact ? 16 : 19, controlSize, colors.foreground);
-	card.btnLyrics = createControlButton('folder-music-symbolic', compact ? 16 : 18, controlSize, colors.foreground);
-
-	const controlsStart = new St.Widget({x_expand: true, style_class: 'widget-music-controls-spacer'});
-	const controlsEnd = new St.Widget({x_expand: true, style_class: 'widget-music-controls-spacer'});
-
-	card.controls.add_child(controlsStart);
-	if (showSecondaryControls) {
+	card.controls.add_child(new St.Widget({x_expand: true, style_class: 'widget-music-controls-spacer'}));
+	if (!narrowPortrait && mode !== 'tiny') {
 		card.controls.add_child(card.btnLoop.button);
-	} else {
-		card.btnLoop.button.hide();
 	};
 	card.controls.add_child(card.btnPrev.button);
 	card.controls.add_child(card.btnPlay.button);
 	card.controls.add_child(card.btnNext.button);
-	if (showSecondaryControls) {
+	if (!narrowPortrait && mode !== 'tiny') {
 		card.controls.add_child(card.btnLyrics.button);
-	} else {
-		card.btnLyrics.button.hide();
 	};
-	card.controls.add_child(controlsEnd);
+	card.controls.add_child(new St.Widget({x_expand: true, style_class: 'widget-music-controls-spacer'}));
 
-	card.times.add_child(card.timeElapsed);
-	card.times.add_child(card.timeTotal);
-	card.column.add_child(card.title);
-	card.column.add_child(card.artist);
-	card.column.add_child(card.slider);
-	card.column.add_child(card.times);
-	card.column.add_child(card.controls);
-	if (cover > 0) {
+	if (mode === 'wide') {
+		card.column = new St.BoxLayout({
+			...VERTICAL,
+			width: timelineWidth,
+			x_expand: true,
+			x_align: Clutter.ActorAlign.FILL,
+			y_align: Clutter.ActorAlign.CENTER,
+			clip_to_allocation: true,
+			style: `spacing: ${roomy ? 8 : 5}px;`,
+		});
+		card.column.add_child(textBox);
+		card.column.add_child(card.slider);
+		card.column.add_child(card.times);
+		card.column.add_child(card.controls);
 		card.content.add_child(card.coverBox);
+		card.content.add_child(card.column);
+	} else if (mode === 'header') {
+		const headerRow = new St.BoxLayout({
+			...HORIZONTAL,
+			x_expand: true,
+			x_align: Clutter.ActorAlign.FILL,
+			y_align: Clutter.ActorAlign.CENTER,
+			style: `spacing: ${gap}px;`,
+		});
+		headerRow.add_child(card.coverBox);
+		headerRow.add_child(textBox);
+
+		card.content.add_child(headerRow);
+		card.content.add_child(card.slider);
+		card.content.add_child(card.times);
+		card.content.add_child(card.controls);
+	} else if (mode === 'portrait') {
+		if (narrowPortrait) {
+			const topRow = new St.BoxLayout({
+				...HORIZONTAL,
+				x_expand: true,
+				x_align: Clutter.ActorAlign.FILL,
+				y_align: Clutter.ActorAlign.CENTER,
+				style: 'spacing: 4px;',
+			});
+			card.btnLoop.button.y_align = Clutter.ActorAlign.START;
+			card.btnLyrics.button.y_align = Clutter.ActorAlign.START;
+			topRow.add_child(card.btnLoop.button);
+			topRow.add_child(new St.Widget({x_expand: true}));
+			topRow.add_child(card.coverBox);
+			topRow.add_child(new St.Widget({x_expand: true}));
+			topRow.add_child(card.btnLyrics.button);
+			card.content.add_child(topRow);
+		} else {
+			card.content.add_child(card.coverBox);
+		};
+		card.content.add_child(textBox);
+		card.content.add_child(card.slider);
+		card.content.add_child(card.times);
+		card.content.add_child(card.controls);
 	} else {
-		card.coverBox.hide();
+		const tinyTop = new St.BoxLayout({
+			...HORIZONTAL,
+			x_expand: true,
+			x_align: Clutter.ActorAlign.FILL,
+			y_align: Clutter.ActorAlign.CENTER,
+		});
+		tinyTop.add_child(new St.Widget({x_expand: true}));
+		tinyTop.add_child(card.btnLyrics.button);
+		card.btnLoop.button.hide();
+		card.content.add_child(tinyTop);
+		card.content.add_child(textBox);
+		card.content.add_child(card.controls);
 	};
-	card.content.add_child(card.column);
 
 	if (!showTimeline) {
 		card.slider.hide();
 		card.times.hide();
+	} else if (!showTimeLabels) {
+		card.times.hide();
 	};
 
-	const lyricFont = typo.body;
-	const backSize = clamp(Math.round(24 * typo.scale), 20, 40);
-	const footerFont = typo.caption;
-	const lyricsGap = compact ? 4 : 6;
-	const footerHeight = footerFont + 6;
-	const lyricLineHeight = Math.round(lyricFont * 1.35);
-	const lyricsSpacing = compact ? 3 : 5;
-
-	card.lyricsView = new St.BoxLayout({
-		...VERTICAL,
-		style_class: 'widget-music-lyrics-container',
-		x_expand: true,
-		y_expand: true,
-		x_align: Clutter.ActorAlign.FILL,
-		y_align: Clutter.ActorAlign.FILL,
-		clip_to_allocation: true,
-		visible: false,
-		style: `spacing: ${lyricsGap}px; padding: ${pad}px;`,
+	card.lyricsView = createLyricsView({
+		width,
+		height,
+		pad,
+		compact: availableHeight < 170,
+		tiny,
+		colors,
+		accent: colors.accent,
+		typo,
+		createLabel,
 	});
-	card.lyricsView.set_size(width - 2, height - 2);
+	card.container.add_child(card.lyricsView.actor);
 
-	card.lyricsHeader = new St.BoxLayout({
-		x_expand: true,
-		y_expand: false,
-		x_align: Clutter.ActorAlign.FILL,
-		y_align: Clutter.ActorAlign.START,
-		style: 'spacing: 8px;',
-	});
-	card.lyricsHeader.set_height(backSize);
-
-	card.btnBack = createControlButton('pan-end-symbolic-rtl', compact ? 14 : 16, backSize, colors.foreground);
-	card.btnBack.button.add_style_class_name('widget-music-lyrics-back-button');
-	card.btnBack.button.x_align = Clutter.ActorAlign.START;
-	card.btnBack.button.y_align = Clutter.ActorAlign.CENTER;
-
-	card.lyricsTitle = createLabel('', 'widget-music-lyrics-title', `font-size: ${artistFont}px; color: ${colors.foreground};`);
-	card.lyricsTitle.x_expand = true;
-	card.lyricsTitle.y_align = Clutter.ActorAlign.CENTER;
-	card.lyricsTitle.clutter_text.single_line_mode = true;
-	card.lyricsTitle.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-
-	card.lyricsScroll = new St.ScrollView({
-		style_class: 'widget-music-lyrics-scroll',
-		hscrollbar_policy: St.PolicyType.NEVER,
-		vscrollbar_policy: St.PolicyType.AUTOMATIC,
-		overlay_scrollbars: true,
-		x_expand: true,
-		y_expand: true,
-		x_align: Clutter.ActorAlign.FILL,
-		y_align: Clutter.ActorAlign.FILL,
-		clip_to_allocation: true,
-	});
-
-	card.lyricsList = new St.BoxLayout({
-		...VERTICAL,
-		x_expand: true,
-		x_align: Clutter.ActorAlign.FILL,
-		style: `spacing: ${lyricsSpacing}px; padding: 4px;`,
-	});
-	setScrollViewChild(card.lyricsScroll, card.lyricsList);
-
-	card.lyricsFooter = createLabel(_('Lyrics provided by LRCLIB (lrclib.net)'), 'widget-music-lyrics-footer', `font-size: ${footerFont}px; color: ${colors.secondary};`);
-	card.lyricsFooter.x_align = Clutter.ActorAlign.CENTER;
-	card.lyricsFooter.y_expand = false;
-	card.lyricsFooter.set_height(footerHeight);
-	card.lyricsFooter.y_align = Clutter.ActorAlign.END;
-	card.lyricsFooter.clutter_text.single_line_mode = true;
-	card.lyricsFooter.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-
-	card.lyricsHeader.add_child(card.btnBack.button);
-	card.lyricsHeader.add_child(card.lyricsTitle);
-	card.lyricsView.add_child(card.lyricsHeader);
-	card.lyricsView.add_child(card.lyricsScroll);
-	card.lyricsView.add_child(card.lyricsFooter);
-	card.container.add_child(card.lyricsView);
-
-	card.lyricsLines = [];
+	// Preserve compatibility getters/callbacks used by Controller
+	card.btnBack = card.lyricsView.btnBack;
+	card.lyricsTitle = card.lyricsView.title;
 	card._lyricsMode = false;
-	card._activeLyric = -1;
-	card._centerPending = true;
 
-	const styleLyric = (button, label, active) => {
-		if (active) {
-			label.style = `font-size: ${lyricFont + 2}px; color: #ffffff; font-weight: 800; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);`;
-			button.add_style_class_name('widget-music-lyric-active');
-			label.add_style_class_name('widget-music-lyric-active');
-		} else {
-			label.style = `font-size: ${lyricFont}px; color: ${colors.secondary}; font-weight: 500; opacity: 0.7;`;
-			button.remove_style_class_name('widget-music-lyric-active');
-			label.remove_style_class_name('widget-music-lyric-active');
-		};
+	card.isLyricsMode = () => card._lyricsMode;
+
+	card.setLyrics = (entries, synced = false) => {
+		card.lyricsView.setLyrics(entries, {synced, isMessage: false});
 	};
 
-	const createLyricLine = (text, index) => {
-		const button = new St.Button({
-			style_class: 'widget-music-lyric-button',
-			can_focus: true,
-			reactive: true,
-			track_hover: true,
-			x_expand: true,
-			y_expand: false,
-			x_align: Clutter.ActorAlign.FILL,
-			y_align: Clutter.ActorAlign.CENTER,
-		});
-
-		const label = new St.Label({
-			style_class: 'widget-music-lyric-line',
-			text,
-			x_expand: true,
-			y_expand: false,
-			x_align: Clutter.ActorAlign.FILL,
-			reactive: false,
-		});
-
-		label.clutter_text.line_wrap = true;
-		label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
-		label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-		label.clutter_text.line_alignment = Pango.Alignment.CENTER;
-
-		button.set_child(label);
-
-		const triggerClick = () => {
-			card._onLyricClicked(index);
-		};
-
-		button.connectObject(
-			'clicked', triggerClick,
-			'button-release-event', (_source, event) => {
-				if (event.get_button() === 1) {
-					triggerClick();
-					return Clutter.EVENT_STOP;
-				};
-				return Clutter.EVENT_PROPAGATE;
-			},
-			button);
-
-		styleLyric(button, label, false);
-
-		return button;
+	card.setLyricsMessage = kind => {
+		card.lyricsView.setMessage(kind);
 	};
 
-	card.lyricsAdjustment = function () {
-		const scroll = card.lyricsScroll;
-
-		return 'get_vadjustment' in scroll ? scroll.get_vadjustment() : scroll.get_vscroll_bar().get_adjustment();
+	card.setActiveLyric = (index, positionMs = 0) => {
+		card.lyricsView.syncPlayback(index, positionMs);
 	};
 
-	card.setLyrics = function (texts, centered = false) {
-		card.lyricsList.destroy_all_children();
-		card.lyricsLines = [];
-		card._activeLyric = -1;
-		card._centerPending = true;
-
-		const padV = centered ? 24 : compact ? 20 : 28;
-		card.lyricsList.style = `spacing: ${lyricsSpacing}px; padding: ${padV}px 4px;`;
-
-		for (let i = 0; i < texts.length; i++) {
-			const line = createLyricLine(texts[i], i);
-
-			card.lyricsList.add_child(line);
-			card.lyricsLines.push(line);
-		};
-
-		const adjustment = card.lyricsAdjustment();
-
-		if (adjustment) {
-			adjustment.value = 0;
-		};
+	card.setLyricsMode = enabled => {
+		const changed = card.lyricsView.setMode(enabled);
+		if (!changed) return;
+		card._lyricsMode = card.lyricsView.mode;
+		card.content.visible = !card._lyricsMode;
 	};
 
-	card.setLyricsMessage = function (kind) {
-		card.setLyrics([kind === 'loading' ? _('Loading lyrics…') : _('No lyrics found')], true);
-	};
-
-	card.centerLyric = function () {
-		const adjustment = card.lyricsAdjustment();
-
-		if (!adjustment || adjustment.page_size <= 0) {
-			card._centerPending = true;
-			return;
-		};
-
-		const line = card.lyricsLines[card._activeLyric];
-		let target = 0;
-
-		if (line) {
-			const box = line.get_allocation_box();
-
-			if (box.y2 <= box.y1) {
-				card._centerPending = true;
-				if (!card._retryCenterId) {
-					card._retryCenterId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-						card._retryCenterId = 0;
-						if (card._lyricsMode) card.centerLyric();
-						return GLib.SOURCE_REMOVE;
-					});
-				};
-				return;
-			};
-
-			const lineCenter = (box.y1 + box.y2) / 2;
-			target = lineCenter - adjustment.page_size / 2;
-
-			target = Math.min(target, box.y1 - 18);
-		};
-
-		target = Math.max(0, Math.min(target, Math.max(0, adjustment.upper - adjustment.page_size)));
-
-		const snap = card._centerPending;
-
-		card._centerPending = false;
-
-		if (snap) {
-			adjustment.value = target;
-		} else {
-			adjustment.ease(target, {duration: 300, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-		};
-	};
-
-	card.setActiveLyric = function (index) {
-		const changed = index !== card._activeLyric;
-
-		if (!changed && !card._centerPending) return;
-
-		if (changed) {
-			const previous = card.lyricsLines[card._activeLyric];
-			const next = card.lyricsLines[index];
-
-			if (previous) {
-				const prevLabel = previous.get_child();
-				styleLyric(previous, prevLabel, false);
-			};
-
-			if (next) {
-				const nextLabel = next.get_child();
-				styleLyric(next, nextLabel, true);
-			};
-
-			card._activeLyric = index;
-		};
-
-		if (card._lyricsMode) {
-			card.centerLyric();
-		};
-	};
-
-	card.setLyricsMode = function (enabled) {
-		const next = Boolean(enabled);
-
-		if (next === card._lyricsMode) return;
-
-		card._lyricsMode = next;
-		card.content.visible = !next;
-		card.lyricsView.visible = next;
-
-		if (next) {
-			card.lyricsView.queue_relayout();
-			card._centerPending = true;
-			card.centerLyric();
-		};
+	card.destroy = () => {
+		card.lyricsView?.destroy();
 	};
 
 	card.update = function ({
 		title, artist, artUrl, playing, position, length, canControl, canPrev, canNext, canPlay, canPause,
-		loop = 'None', canSeek = false, seekPreview = false, loopSupported = true, forcePrev = false, forceNext = false,
+		loop = 'None', canSeek = false, lyricSeekable = true, seekPreview = false, loopSupported = true,
+		forcePrev = false, forceNext = false, remoteActive = false,
 	}) {
-		const hasTrack = Boolean(title && title.length > 0);
+		const hasTitle = Boolean(title && title.length > 0);
+		const hasTrack = hasTitle || Boolean(remoteActive);
 		const control = canControl !== false || canPlay || canPause || canPrev || canNext || canSeek;
 
 		if (hasTrack) {
-			card.title.text = title;
-			card.artist.text = artist || _('Unknown artist');
+			card.title.text = hasTitle ? title : _('Connected device');
+			card.artist.text = artist || (hasTitle ? _('Unknown artist') : _('Playing on phone'));
 			card.showArt(artUrl);
 		} else {
 			card.title.text = _('Nothing playing');
@@ -691,69 +614,71 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 
 		if (!seekPreview) {
 			card.timeElapsed.text = hasTrack ? formatUs(displayPosition) : '0:00';
-
-			const fraction = displayLength > 0 ? displayPosition / displayLength : 0;
-			const trackWidth = card.track.get_width() > 0 ? card.track.get_width() : contentWidth;
-			const maxFillWidth = trackWidth;
-			const fillWidth = Math.max(0, Math.min(maxFillWidth, Math.round(trackWidth * fraction)));
-
-			card.fill.set_size(fillWidth, barHeight);
-
-			const maxThumbX = trackWidth - thumbSize / 2;
-			const minThumbX = thumbSize / 2;
-			const thumbX = Math.max(minThumbX, Math.min(maxThumbX, fillWidth));
-			card.thumb.set_position(Math.round(thumbX - thumbSize / 2), Math.round((barHeight - thumbSize) / 2));
+			renderTrackProgress(displayLength > 0 ? displayPosition / displayLength : 0);
 			card.thumb.opacity = hasTrack && displayLength > 0 ? 255 : 0;
 		};
 
 		const loopOk = loopSupported !== false;
+		const prevEnabled = hasTrack && control && (!!canPrev || forcePrev);
+		const nextEnabled = hasTrack && control && (!!canNext || forceNext);
+		const playEnabled = hasTrack && control && (playing ? (!!canPause || canControl !== false) : (!!canPlay || canControl !== false));
 
-		card.btnLoop.button.reactive = control && loopOk;
-		card.btnLoop.button.opacity = loopOk ? (control ? 255 : 100) : 30;
-		card.btnPrev.button.reactive = control && (!!canPrev || forcePrev);
-		card.btnPrev.button.opacity = control && (canPrev || forcePrev) ? 255 : 100;
-		card.btnPlay.button.reactive = control && (playing ? !!canPause : !!canPlay);
-		card.btnPlay.button.opacity = control && (playing ? canPause : canPlay) ? 255 : 100;
-		card.btnNext.button.reactive = control && (!!canNext || forceNext);
-		card.btnNext.button.opacity = control && (canNext || forceNext) ? 255 : 100;
+		card.btnLoop.button.reactive = hasTrack && control && loopOk;
+		card.btnLoop.button.opacity = !hasTrack ? 120 : loopOk ? (control ? 255 : 110) : 70;
+		card.btnPrev.button.reactive = prevEnabled;
+		card.btnPrev.button.opacity = prevEnabled ? 255 : 110;
+		card.btnPlay.button.reactive = playEnabled;
+		card.btnPlay.button.opacity = playEnabled ? 255 : 130;
+		card.btnNext.button.reactive = nextEnabled;
+		card.btnNext.button.opacity = nextEnabled ? 255 : 110;
 
-		card.lyricsTitle.text = hasTrack ? title : '';
-		card.btnLyrics.button.reactive = hasTrack;
-		card.btnLyrics.button.opacity = hasTrack ? 255 : 100;
-		recolorIcon(card.btnLyrics, colors.foreground);
+		card.lyricsTitle.text = hasTitle ? title : (hasTrack ? _('Connected device') : _('Lyrics'));
+		card.btnLyrics.button.reactive = true;
+		card.btnLyrics.button.opacity = hasTrack ? 255 : 210;
+		recolorIcon(card.btnLyrics, hasTrack ? colors.foreground : colors.secondary, hasTrack ? 1 : 0.92);
 
-		if (!hasTrack && card._lyricsMode) {
-			card.setLyricsMode(false);
-		};
+		const playKind = playing ? 'pause' : 'play';
+		card.btnPlay.icon.setGlyph(playKind, colors.foreground, 1);
+		card.lyricsView.btnPlay.icon.setGlyph(playKind, colors.foreground, 1);
+		card.lyricsView.btnPlay.button.reactive = playEnabled;
+		card.lyricsView.btnPlay.button.opacity = playEnabled ? 255 : 110;
 
-		const seekable = hasTrack && control && (length > 0 || playing) && (canSeek || canPlay || canPause);
+		recolorIcon(card.btnPrev, colors.foreground, 1);
+		recolorIcon(card.btnNext, colors.foreground, 1);
+		recolorIcon(card.btnBack, colors.foreground, 1);
+
+		const seekable = hasTrack && control && (length > 0 || playing) && (canSeek || canPlay || canPause) && lyricSeekable !== false;
 		card.slider.reactive = seekable;
-		card.slider.opacity = seekable ? 255 : 90;
-
-		card.btnPlay.icon.icon_name = playing ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic';
-
-		recolorIcon(card.btnPlay, colors.foreground);
-		recolorIcon(card.btnLoop, control ? colors.foreground : colors.secondary, control ? 1 : 0.4);
-		recolorIcon(card.btnPrev, colors.foreground);
-		recolorIcon(card.btnNext, colors.foreground);
+		card.slider.opacity = hasTrack ? 255 : 95;
+		card.lyricsView.setSeekable(Boolean(lyricSeekable));
 
 		if (loop === 'Track') {
-			card.btnLoop.icon.icon_name = 'media-playlist-repeat-song-symbolic';
-			recolorIcon(card.btnLoop, theme.accent);
+			card.btnLoop.icon.setGlyph('repeat-one', colors.accent, 1);
 			card.btnLoop.button.add_style_pseudo_class('checked');
 		} else if (loop === 'Playlist') {
-			card.btnLoop.icon.icon_name = 'media-playlist-repeat-symbolic';
-			recolorIcon(card.btnLoop, theme.accent);
+			card.btnLoop.icon.setGlyph('repeat', colors.accent, 1);
 			card.btnLoop.button.add_style_pseudo_class('checked');
 		} else {
-			card.btnLoop.icon.icon_name = 'media-playlist-repeat-symbolic';
-			recolorIcon(card.btnLoop, control ? colors.foreground : colors.secondary, control ? 1 : 0.4);
+			card.btnLoop.icon.setGlyph('repeat', control ? colors.foreground : colors.secondary, control ? 0.95 : 0.65);
 			card.btnLoop.button.remove_style_pseudo_class('checked');
 		};
 	};
 
-	card.update({title: null, artist: null, artUrl: null, playing: false, position: 0, length: 0,
-		canControl: false, canPrev: false, canNext: false, canPlay: false, canPause: false, loop: 'None', canSeek: false});
+	card.update({
+		title: null,
+		artist: null,
+		artUrl: null,
+		playing: false,
+		position: 0,
+		length: 0,
+		canControl: false,
+		canPrev: false,
+		canNext: false,
+		canPlay: false,
+		canPause: false,
+		loop: 'None',
+		canSeek: false,
+	});
 
 	return card;
 };
