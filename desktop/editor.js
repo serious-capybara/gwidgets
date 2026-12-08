@@ -8,6 +8,7 @@ import {
 } from './layout.js';
 import {raiseActor} from './surface.js';
 import {ease} from '../utils/animation.js';
+import {effectiveBorderRadius} from '../utils/widgetSize.js';
 import {DesktopZoomControl} from './zoomControl.js';
 
 const REMOVE_BUTTON_SIZE = 32;
@@ -26,6 +27,7 @@ export class DesktopEditor {
 		this._controls = new Set();
 		this._selectedWidgetId = null;
 		this._zoomControl = null;
+		this._previewTheme = null;
 		this._dragOwner = {};
 		this._dismissOwner = {};
 	};
@@ -52,6 +54,7 @@ export class DesktopEditor {
 		this._controls.clear();
 		this._zoomControl?.destroy();
 		this._zoomControl = null;
+		this._previewTheme = null;
 		if (!preserveSelection) {
 			this._selectedWidgetId = null;
 			this._disconnectOutsideClick();
@@ -128,7 +131,6 @@ export class DesktopEditor {
 		const theme = this._theme.current();
 		const editBorder = new St.Widget({
 			style_class: 'widget-edit-border',
-			style: `border-color: ${theme.accent}; border-radius: ${theme.radius}px;`,
 			reactive: false,
 		});
 
@@ -157,7 +159,7 @@ export class DesktopEditor {
 
 		view.editBorder = editBorder;
 		view.removeButton = removeButton;
-		this._updateBorderColor(view, false);
+		this._updateBorderColor(view, false, theme);
 		this.syncControls(view.widget);
 	};
 
@@ -174,9 +176,10 @@ export class DesktopEditor {
 		};
 
 		this._selectedWidgetId = widgetId;
+		this._previewTheme = this._theme.current();
 		if (!this._zoomControl) {
 			this._zoomControl = new DesktopZoomControl(this._renderer.layer, {
-				getAccentColor: () => this._theme?.current()?.accent ?? '#3584e4',
+				getAccentColor: () => (this._previewTheme ?? this._theme?.current())?.accent ?? '#3584e4',
 				onPreview: (id, zoom) => this._previewWidgetZoom(id, zoom),
 				onCommit: (id, zoom) => this._commitWidgetZoom(id, zoom),
 				onCommitFonts: (id, fonts) => this._commitWidgetFonts(id, fonts),
@@ -184,7 +187,7 @@ export class DesktopEditor {
 			});
 		};
 
-		this._syncSelectionBorders();
+		this._syncSelectionBorders(this._previewTheme);
 		this._zoomControl.showFor(view.widget);
 		this._ensureOutsideClickListener();
 	};
@@ -206,6 +209,7 @@ export class DesktopEditor {
 
 	clearSelection() {
 		this._selectedWidgetId = null;
+		this._previewTheme = null;
 		this._zoomControl?.hide();
 		this._syncSelectionBorders();
 		this._disconnectOutsideClick();
@@ -217,7 +221,7 @@ export class DesktopEditor {
 		const preview = this._layout.previewDimensionsFor(view.widget, nextZoom);
 		view.actor.set_position(preview.x, preview.y);
 		view.actor.set_size(preview.width, preview.height);
-		this._updateBorderColor(view, this._hasOverlapRect(view.widget, preview));
+		this._updateBorderColor(view, this._hasOverlapRect(view.widget, preview), this._previewTheme, preview);
 		this.syncControls(view.widget, false, preview);
 		if (this._zoomControl?.actor) {
 			raiseActor(this._zoomControl.actor);
@@ -306,24 +310,33 @@ export class DesktopEditor {
 		return this._hasOverlapRect(widget, rectForWidget(widget, this._layout.edgeMargin));
 	};
 
-	_updateBorderColor(view, overlapping = false) {
+	_updateBorderColor(view, overlapping = false, theme = null, rect = null) {
 		if (!view?.editBorder) return;
 
-		const theme = this._theme.current();
-		const color = overlapping ? '#e01b24' : theme.accent;
+		const resolvedTheme = theme ?? this._previewTheme ?? this._theme.current();
+		const color = overlapping ? '#e01b24' : resolvedTheme.accent;
 		const hasSelection = Boolean(this._selectedWidgetId);
 		const isSelected = view.widget.id === this._selectedWidgetId;
 		const borderWidth = overlapping || isSelected ? 3 : 2;
-		view.editBorder.set_style(
-			`border-width: ${borderWidth}px; border-color: ${color}; border-radius: ${theme.radius}px;`
-		);
-		view.editBorder.opacity = !hasSelection || isSelected || overlapping ? 255 : 140;
+		const width = rect?.width ?? view.widget.width ?? 216;
+		const height = rect?.height ?? view.widget.height ?? 216;
+		const radius = effectiveBorderRadius(resolvedTheme.radius, width, height);
+		const style = `border-width: ${borderWidth}px; border-color: ${color}; border-radius: ${radius}px;`;
+		if (view._borderStyle !== style) {
+			view._borderStyle = style;
+			view.editBorder.set_style(style);
+		};
+		const nextOpacity = !hasSelection || isSelected || overlapping ? 255 : 140;
+		if (view.editBorder.opacity !== nextOpacity) {
+			view.editBorder.opacity = nextOpacity;
+		};
 	};
 
-	_syncSelectionBorders() {
+	_syncSelectionBorders(theme = null) {
 		if (!this._renderer) return;
+		const resolvedTheme = theme ?? this._theme.current();
 		for (const view of this._renderer.views.values()) {
-			this._updateBorderColor(view, false);
+			this._updateBorderColor(view, false, resolvedTheme);
 		};
 	};
 
@@ -334,10 +347,10 @@ export class DesktopEditor {
 		const finishDrag = () => {
 			if (!drag) return;
 
-			const {actorX, actorY, moved} = drag;
+			const {actorX, actorY, moved, theme} = drag;
 			drag = null;
 			this.cancelDrag();
-			this._updateBorderColor(view, false);
+			this._updateBorderColor(view, false, theme);
 
 			if (moved) {
 				this._layout.clampWidget(widget);
@@ -351,7 +364,9 @@ export class DesktopEditor {
 				};
 			};
 
-			this.selectWidget(widget.id);
+			if (moved || this._selectedWidgetId !== widget.id || !this._zoomControl?.visible) {
+				this.selectWidget(widget.id);
+			};
 		};
 
 		const moveDrag = event => {
@@ -374,7 +389,7 @@ export class DesktopEditor {
 			widget.x = snapped.x;
 			widget.y = snapped.y;
 			actor.set_position(widget.x, widget.y);
-			this._updateBorderColor(view, this._hasOverlap(widget));
+			this._updateBorderColor(view, this._hasOverlap(widget), drag.theme);
 			this.syncControls(widget);
 		};
 
@@ -388,8 +403,8 @@ export class DesktopEditor {
 			};
 
 			this.cancelDrag();
-			if (this._selectedWidgetId && this._selectedWidgetId !== widget.id) {
-				this.clearSelection();
+			if (this._selectedWidgetId !== widget.id || !this._zoomControl?.visible) {
+				this.selectWidget(widget.id);
 			};
 
 			const [stageX, stageY] = event.get_coords();
@@ -399,6 +414,7 @@ export class DesktopEditor {
 				actorX: widget.x,
 				actorY: widget.y,
 				moved: false,
+				theme: this._previewTheme ?? this._theme.current(),
 			};
 
 			raiseActor(actor);

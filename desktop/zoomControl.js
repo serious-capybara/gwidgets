@@ -46,10 +46,19 @@ export class DesktopZoomControl {
 		this._ratio = normalizeRatio(null);
 		this._ratioButtons = new Map();
 		this._fonts = normalizeFonts(null);
+		this._accent = '#3584e4';
+		this._lastPosX = null;
+		this._lastPosY = null;
 		this._sliderOwner = {};
 		this._activeSlider = null;
 
 		this._buildActor();
+	};
+
+	_applyStyle(actor, style) {
+		if (!actor || actor._cachedStyle === style) return;
+		actor._cachedStyle = style;
+		actor.set_style(style);
 	};
 
 	_bindAction(actor, callback) {
@@ -176,20 +185,26 @@ export class DesktopZoomControl {
 		const ctrl = {
 			row,
 			value: normalize(initialValue),
-			setValue: nextValue => {
-				ctrl.value = normalize(nextValue);
-				const fraction = (ctrl.value - min) / Math.max(1, max - min);
-				const usable = Math.max(1, trackWidth - THUMB_SIZE);
-				const thumbX = Math.round(fraction * usable);
-				const fillW = Math.min(trackWidth, thumbX + Math.round(THUMB_SIZE / 2));
-				const accent = this._getAccentColor?.() ?? '#3584e4';
+			setValue: (nextValue, accent = null) => {
+				const normalized = normalize(nextValue);
+				const resolvedAccent = accent ?? this._accent ?? '#3584e4';
+				const valueChanged = normalized !== ctrl.value || valueLabel.text !== `${normalized}${unit}`;
+				ctrl.value = normalized;
+				if (valueChanged) {
+					const fraction = (ctrl.value - min) / Math.max(1, max - min);
+					const usable = Math.max(1, trackWidth - THUMB_SIZE);
+					const thumbX = Math.round(fraction * usable);
+					const fillW = Math.min(trackWidth, thumbX + Math.round(THUMB_SIZE / 2));
 
-				trackFill.set_size(Math.max(4, fillW), TRACK_BAR_HEIGHT);
-				trackFill.set_style(`background-color: ${accent};`);
-				thumb.set_position(thumbX, Math.round((TRACK_AREA_HEIGHT - THUMB_SIZE) / 2));
-				valueLabel.text = `${ctrl.value}${unit}`;
-				minusButton.opacity = ctrl.value <= min ? 115 : 255;
-				plusButton.opacity = ctrl.value >= max ? 115 : 255;
+					trackFill.set_size(Math.max(4, fillW), TRACK_BAR_HEIGHT);
+					thumb.set_position(thumbX, Math.round((TRACK_AREA_HEIGHT - THUMB_SIZE) / 2));
+					valueLabel.text = `${ctrl.value}${unit}`;
+					const nextMinusOpacity = ctrl.value <= min ? 115 : 255;
+					const nextPlusOpacity = ctrl.value >= max ? 115 : 255;
+					if (minusButton.opacity !== nextMinusOpacity) minusButton.opacity = nextMinusOpacity;
+					if (plusButton.opacity !== nextPlusOpacity) plusButton.opacity = nextPlusOpacity;
+				};
+				this._applyStyle(trackFill, `background-color: ${resolvedAccent};`);
 			},
 			valueFromStageX: stageX => {
 				const [tx] = trackHit.get_transformed_position();
@@ -438,9 +453,9 @@ export class DesktopZoomControl {
 		return stageX >= x && stageX <= x + width && stageY >= y && stageY <= y + height;
 	};
 
-	_syncModeTabs() {
-		const accent = this._getAccentColor?.() ?? '#3584e4';
-		const activeStyle = `background-color: ${accent}; color: ${contrastingTextColor(accent)};`;
+	_syncModeTabs(accent = this._accent) {
+		const resolvedAccent = accent ?? '#3584e4';
+		const activeStyle = `background-color: ${resolvedAccent}; color: ${contrastingTextColor(resolvedAccent)};`;
 		const tabs = [
 			['ratio', this._ratioTabButton, this._ratioPanel],
 			['resize', this._resizeTabButton, this._resizePanel],
@@ -448,19 +463,19 @@ export class DesktopZoomControl {
 		];
 		for (const [mode, button, panel] of tabs) {
 			const active = this._activeTab === mode;
-			button?.set_style(active ? activeStyle : null);
-			if (panel) {
+			this._applyStyle(button, active ? activeStyle : null);
+			if (panel && panel.visible !== active) {
 				panel.visible = active;
 			};
 		};
 	};
 
-	_syncRatioButtons() {
+	_syncRatioButtons(accent = this._accent) {
 		if (!this._ratioButtons) return;
-		const accent = this._getAccentColor?.() ?? '#3584e4';
-		const activeStyle = `background-color: ${accent}; border-color: ${accent}; color: ${contrastingTextColor(accent)};`;
+		const resolvedAccent = accent ?? '#3584e4';
+		const activeStyle = `background-color: ${resolvedAccent}; border-color: ${resolvedAccent}; color: ${contrastingTextColor(resolvedAccent)};`;
 		for (const [ratio, button] of this._ratioButtons) {
-			button.set_style(ratio === this._ratio ? activeStyle : null);
+			this._applyStyle(button, ratio === this._ratio ? activeStyle : null);
 		};
 	};
 
@@ -488,24 +503,27 @@ export class DesktopZoomControl {
 		if (!this._widget) return;
 		const defaults = normalizeFonts(null);
 		this._fonts = defaults;
-		this._titleSlider.setValue(defaults.title);
-		this._subtitleSlider.setValue(defaults.subtitle);
-		this._bodySlider.setValue(defaults.body);
+		this._titleSlider.setValue(defaults.title, this._accent);
+		this._subtitleSlider.setValue(defaults.subtitle, this._accent);
+		this._bodySlider.setValue(defaults.body, this._accent);
 		this._onCommitFonts?.(this._widget.id, defaults);
 	};
 
 	showFor(widget) {
 		if (!this._actor || !widget) return;
 		this._widget = widget;
+		this._accent = this._getAccentColor?.() ?? '#3584e4';
 		this._ratio = normalizeRatio(widget.size, '1:1');
 		this._fonts = normalizeFonts(widget.fonts);
-		this._syncRatioButtons();
-		this._zoomSlider.setValue(normalizeZoom(widget.zoom));
-		this._titleSlider.setValue(this._fonts.title);
-		this._subtitleSlider.setValue(this._fonts.subtitle);
-		this._bodySlider.setValue(this._fonts.body);
-		this._syncModeTabs();
-		this._actor.visible = true;
+		this._syncRatioButtons(this._accent);
+		this._zoomSlider.setValue(normalizeZoom(widget.zoom), this._accent);
+		this._titleSlider.setValue(this._fonts.title, this._accent);
+		this._subtitleSlider.setValue(this._fonts.subtitle, this._accent);
+		this._bodySlider.setValue(this._fonts.body, this._accent);
+		this._syncModeTabs(this._accent);
+		if (!this._actor.visible) {
+			this._actor.visible = true;
+		};
 		this.updatePosition();
 		raiseActor(this._actor);
 	};
@@ -533,18 +551,24 @@ export class DesktopZoomControl {
 		const areaWidth = workArea?.width ?? monitor.width ?? 1920;
 		const areaHeight = workArea?.height ?? Math.max(200, (monitor.height ?? 1080) - areaY);
 
-		const [, prefHeight] = this._actor.get_preferred_height(BAR_WIDTH);
-		const barHeight = Math.max(40, Math.round(prefHeight || (this._activeTab === 'font' ? 168 : 88)));
-
 		const minX = areaX + 8;
 		const maxX = Math.max(minX, areaX + areaWidth - BAR_WIDTH - 8);
 		const x = Math.max(minX, Math.min(maxX, areaX + Math.round((areaWidth - BAR_WIDTH) / 2)));
 
 		const minY = Math.max((Main.panel?.height ?? 0) + 4, areaY + FIXED_TOP_MARGIN);
-		const maxBottom = Math.max(minY, areaY + areaHeight - barHeight - 8);
-		const y = Math.min(minY, maxBottom);
+		let y = minY;
+		if (areaHeight < 260) {
+			const [, prefHeight] = this._actor.get_preferred_height(BAR_WIDTH);
+			const barHeight = Math.max(40, Math.round(prefHeight || (this._activeTab === 'font' ? 168 : 88)));
+			const maxBottom = Math.max(minY, areaY + areaHeight - barHeight - 8);
+			y = Math.min(minY, maxBottom);
+		};
 
-		this._actor.set_position(x, y);
+		if (this._lastPosX !== x || this._lastPosY !== y) {
+			this._lastPosX = x;
+			this._lastPosY = y;
+			this._actor.set_position(x, y);
+		};
 	};
 
 	_beginSliderDrag(ctrl, event) {

@@ -195,7 +195,7 @@ StWidget.widget.widget-blurred-surface {
 
 .widget-gallery-preview-item {
 	spacing: 6px;
-	padding: 0;
+	padding: 6px 0;
 	background-color: transparent;
 	border: 0;
 	border-radius: 18px;
