@@ -141,23 +141,6 @@ export function getPlacedWidgets(settings) {
 	};
 }
 
-export function updatePlacedWidget(settings, widgetId, patch) {
-	if (!settings || !widgetId) {
-		return false;
-	};
-	const widgets = getPlacedWidgets(settings);
-	const index = widgets.findIndex(w => w.id === String(widgetId));
-	if (index < 0) {
-		return false;
-	};
-	widgets[index] = {
-		...widgets[index],
-		...patch,
-	};
-	settings.set_string(LAYOUT_KEY, JSON.stringify({widgets}));
-	return true;
-}
-
 export function bindSingleInstanceDescription(group, settings, type, baseText, _) {
 	const update = () => {
 		const match = getPlacedWidgets(settings).find(widget => widget.type === type);

@@ -15,13 +15,14 @@ const REMOVE_BUTTON_INSET = 12;
 const DRAG_THRESHOLD = 6;
 
 export class DesktopEditor {
-	constructor(renderer, layout, theme, onRemove, onResize = null, onFontChange = null) {
+	constructor(renderer, layout, theme, onRemove, onResize = null, onFontChange = null, onRatioChange = null) {
 		this._renderer = renderer;
 		this._layout = layout;
 		this._theme = theme;
 		this._onRemove = onRemove;
 		this._onResize = onResize;
 		this._onFontChange = onFontChange;
+		this._onRatioChange = onRatioChange;
 		this._controls = new Set();
 		this._selectedWidgetId = null;
 		this._zoomControl = null;
@@ -41,6 +42,7 @@ export class DesktopEditor {
 		this._onRemove = null;
 		this._onResize = null;
 		this._onFontChange = null;
+		this._onRatioChange = null;
 	};
 
 	clearViews(preserveSelection = false) {
@@ -155,6 +157,7 @@ export class DesktopEditor {
 
 		view.editBorder = editBorder;
 		view.removeButton = removeButton;
+		this._updateBorderColor(view, false);
 		this.syncControls(view.widget);
 	};
 
@@ -177,12 +180,20 @@ export class DesktopEditor {
 				onPreview: (id, zoom) => this._previewWidgetZoom(id, zoom),
 				onCommit: (id, zoom) => this._commitWidgetZoom(id, zoom),
 				onCommitFonts: (id, fonts) => this._commitWidgetFonts(id, fonts),
+				onCommitRatio: (id, ratio) => this._commitWidgetRatio(id, ratio),
 			});
 		};
 
-		const rect = rectForWidget(view.widget, this._layout.edgeMargin);
-		this._zoomControl.showFor(view.widget, rect);
+		this._syncSelectionBorders();
+		this._zoomControl.showFor(view.widget);
 		this._ensureOutsideClickListener();
+	};
+
+	updateControlPosition() {
+		if (this._zoomControl?.visible) {
+			this._zoomControl.updatePosition();
+			raiseActor(this._zoomControl.actor);
+		};
 	};
 
 	restoreSelection() {
@@ -196,6 +207,7 @@ export class DesktopEditor {
 	clearSelection() {
 		this._selectedWidgetId = null;
 		this._zoomControl?.hide();
+		this._syncSelectionBorders();
 		this._disconnectOutsideClick();
 	};
 
@@ -207,9 +219,7 @@ export class DesktopEditor {
 		view.actor.set_size(preview.width, preview.height);
 		this._updateBorderColor(view, this._hasOverlapRect(view.widget, preview));
 		this.syncControls(view.widget, false, preview);
-		if (!this._zoomControl?.dragging) {
-			this._zoomControl?.updatePosition(preview);
-		} else if (this._zoomControl?.actor) {
+		if (this._zoomControl?.actor) {
 			raiseActor(this._zoomControl.actor);
 		};
 	};
@@ -222,6 +232,11 @@ export class DesktopEditor {
 	_commitWidgetFonts(widgetId, nextFonts) {
 		this._selectedWidgetId = widgetId;
 		this._onFontChange?.(widgetId, nextFonts);
+	};
+
+	_commitWidgetRatio(widgetId, nextRatio) {
+		this._selectedWidgetId = widgetId;
+		this._onRatioChange?.(widgetId, nextRatio);
 	};
 
 	_actorContainsStagePoint(actor, stageX, stageY) {
@@ -296,7 +311,20 @@ export class DesktopEditor {
 
 		const theme = this._theme.current();
 		const color = overlapping ? '#e01b24' : theme.accent;
-		view.editBorder.set_style(`border-color: ${color}; border-radius: ${theme.radius}px;`);
+		const hasSelection = Boolean(this._selectedWidgetId);
+		const isSelected = view.widget.id === this._selectedWidgetId;
+		const borderWidth = overlapping || isSelected ? 3 : 2;
+		view.editBorder.set_style(
+			`border-width: ${borderWidth}px; border-color: ${color}; border-radius: ${theme.radius}px;`
+		);
+		view.editBorder.opacity = !hasSelection || isSelected || overlapping ? 255 : 140;
+	};
+
+	_syncSelectionBorders() {
+		if (!this._renderer) return;
+		for (const view of this._renderer.views.values()) {
+			this._updateBorderColor(view, false);
+		};
 	};
 
 	makeDraggable(view) {
@@ -375,6 +403,9 @@ export class DesktopEditor {
 
 			raiseActor(actor);
 			this.syncControls(widget);
+			if (this._zoomControl?.visible) {
+				raiseActor(this._zoomControl.actor);
+			};
 
 			global.stage.connectObject('captured-event', (_stage, capturedEvent) => {
 				if (!drag) {

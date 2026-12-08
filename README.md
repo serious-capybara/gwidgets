@@ -34,7 +34,7 @@ gWidgets focuses on:
 
 ## Ratios, Sizing, and Per-Widget Customization
 
-- **Multiple Aspect Ratios:** Every widget can be placed or switched across **`1:1`**, **`4:3`**, **`3:4`**, and **`20:9`** aspect ratios directly from the widget gallery or edit controls.
+- **Multiple Aspect Ratios:** Every widget can be switched across **`1:1`**, **`4:3`**, **`3:4`**, and **`20:9`** aspect ratios directly in Edit Mode.
 - **Flexible Zoom Scaling:** Resize any placed widget smoothly from **`40%`** to **`100%`** scale in Edit Mode while grid snapping, spacing gaps, and screen edge margins prevent overlaps automatically.
 - **Individual Font Controls:** Customize **title**, **subtitle**, and **body** font sizes independently on each placed widget so every card fits your layout density cleanly.
 - **Surface & Blur Controls:** Choose between **System**, **Light**, or **Dark** themes, enable translucent desktop blur or **Blur my Shell** sync, customize corner roundness (`12px`–`40px`), and toggle the **Widget stroke** border on or off for clean glassmorphism.

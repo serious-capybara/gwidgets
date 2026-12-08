@@ -145,7 +145,7 @@ export function normalizedCatalog(catalog) {
 				keywords: rawKeywords,
 				iconName,
 				...sizes,
-				searchText: `${label} ${type} ${category} ${sectionLabel} ${description} ${rawKeywords} ${sizes.sizes.map(size => size.label).join(' ')}`.toLocaleLowerCase(),
+				searchText: `${label} ${type} ${category} ${sectionLabel} ${description} ${rawKeywords}`.toLocaleLowerCase(),
 			};
 		});
 };

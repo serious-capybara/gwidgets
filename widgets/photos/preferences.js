@@ -2,8 +2,6 @@ import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
-import {DEFAULT_ZOOM, normalizeRatio, normalizeZoom} from '../../utils/widgetSize.js';
-import {createWidgetLayoutRows} from '../../preferences/widgetSizeSection.js';
 
 const IMAGE_MIME_TYPES = [
 	'image/avif',
@@ -36,24 +34,22 @@ function getPrimaryDefaultCameraPath() {
 function getPlacedPhotoWidgets(settings) {
 	const raw = settings?.get_string(LAYOUT_KEY)?.trim();
 	if (!raw) {
-		return [{id: 'photos-default', type: 'photos', size: '4:3', zoom: DEFAULT_ZOOM}];
+		return [{id: 'photos-default', type: 'photos'}];
 	};
 
 	try {
 		const parsed = JSON.parse(raw);
 		if (!Array.isArray(parsed?.widgets)) {
-			return [{id: 'photos-default', type: 'photos', size: '4:3', zoom: DEFAULT_ZOOM}];
+			return [{id: 'photos-default', type: 'photos'}];
 		};
 		return parsed.widgets
 			.filter(widget => widget?.id && widget?.type === 'photos')
 			.map(widget => ({
 				id: String(widget.id),
 				type: 'photos',
-				size: normalizeRatio(widget.size, '4:3'),
-				zoom: normalizeZoom(widget.zoom, DEFAULT_ZOOM),
 			}));
 	} catch {
-		return [{id: 'photos-default', type: 'photos', size: '4:3', zoom: DEFAULT_ZOOM}];
+		return [{id: 'photos-default', type: 'photos'}];
 	};
 }
 
@@ -177,15 +173,6 @@ function shortWidgetId(widgetId) {
 	return cleaned.length > 10 ? cleaned.slice(0, 8) : cleaned;
 }
 
-function sizeLabel(size, _) {
-	const labels = {
-		small: _('Small'),
-		medium: _('Wide'),
-		large: _('Large'),
-	};
-	return labels[size] ?? _('Wide');
-}
-
 function getInitialBrowseFolder(entries) {
 	const homeDir = GLib.get_home_dir();
 	const picturesDir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) ??
@@ -293,7 +280,7 @@ function createPhotoFrameGroup({settings, window, widget, index, cancellable, is
 	const safeId = GLib.markup_escape_text(shortWidgetId(widget.id), -1);
 	const group = new Adw.PreferencesGroup({
 		title: _('Photo Frame %d').replace('%d', index + 1),
-		description: `ID: ${safeId} · ${_('Independent slideshow, photos, and ratio')}`,
+		description: `ID: ${safeId} · ${_('Independent slideshow and photos')}`,
 	});
 
 	const config = getSlideshowConfigForWidget(settings, widget.id);
@@ -354,9 +341,6 @@ function createPhotoFrameGroup({settings, window, widget, index, cancellable, is
 
 	group.add(slideshowRow);
 	group.add(intervalRow);
-	for (const layoutRow of createWidgetLayoutRows(settings, widget, _)) {
-		group.add(layoutRow);
-	};
 
 	const actionsRow = new Adw.ActionRow({
 		title: _('Photo sources'),

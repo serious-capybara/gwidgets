@@ -313,11 +313,11 @@ export class DesktopLayout {
 		return widget;
 	};
 
-	previewDimensionsFor(widget, zoom) {
+	previewDimensionsFor(widget, zoom, requestedSize = null) {
 		const margin = this.edgeMargin;
 		const bounds = monitorBounds(margin);
 		const widgetModule = WIDGETS.get(widget.type);
-		const size = supportedWidgetSize(widget.size, widgetModule);
+		const size = supportedWidgetSize(requestedSize ?? widget.size, widgetModule);
 		const normZoom = normalizeZoom(zoom, widget.zoom ?? DEFAULT_ZOOM);
 		const [width, height] = computeWidgetDimensions(size, normZoom, bounds);
 		const minY = firstDesktopGridRow(margin);
@@ -328,13 +328,13 @@ export class DesktopLayout {
 		return {x, y, width, height, zoom: normZoom, size};
 	};
 
-	resizeWidget(widgetId, nextZoom) {
+	_updateWidgetGeometry(widgetId, nextZoom, nextSize = null) {
 		const widget = this.widgets.find(w => w.id === widgetId);
 		if (!widget) return null;
 
 		const gap = this.widgetGap;
 		const margin = this.edgeMargin;
-		const next = this.previewDimensionsFor(widget, nextZoom);
+		const next = this.previewDimensionsFor(widget, nextZoom, nextSize);
 		widget.size = next.size;
 		widget.zoom = next.zoom;
 		widget.width = next.width;
@@ -351,6 +351,16 @@ export class DesktopLayout {
 		this.clampWidget(widget);
 		this.save();
 		return widget;
+	};
+
+	resizeWidget(widgetId, nextZoom) {
+		return this._updateWidgetGeometry(widgetId, nextZoom);
+	};
+
+	setWidgetRatio(widgetId, nextRatio) {
+		const widget = this.widgets.find(w => w.id === widgetId);
+		if (!widget) return null;
+		return this._updateWidgetGeometry(widgetId, widget.zoom, nextRatio);
 	};
 
 	setWidgetFonts(widgetId, nextFonts) {

@@ -88,20 +88,16 @@ StWidget.widget.widget-blurred-surface {
 }
 
 .widget-gallery-button,
-.widget-gallery-card,
-.widget-gallery-size-chip {
+.widget-gallery-card {
 	transition-duration: 140ms;
 }
 
 .widget-gallery-button:hover,
-.widget-gallery-button:focus,
-.widget-gallery-size-chip:hover,
-.widget-gallery-size-chip:focus {
+.widget-gallery-button:focus {
 	background-color: rgba(255, 255, 255, 0.10);
 }
 
-.widget-gallery-button:active,
-.widget-gallery-size-chip:active {
+.widget-gallery-button:active {
 	box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.34);
 }
 
@@ -202,6 +198,11 @@ StWidget.widget.widget-blurred-surface {
 	padding: 0;
 	background-color: transparent;
 	border: 0;
+	border-radius: 18px;
+}
+
+.widget-gallery-preview-item:focus {
+	background-color: rgba(255, 255, 255, 0.08);
 }
 
 .widget-gallery-preview-content {
@@ -224,29 +225,6 @@ StWidget.widget.widget-blurred-surface {
 	border-radius: 999px;
 	background-color: rgba(255, 255, 255, 0.14);
 	color: rgba(255, 255, 255, 0.78);
-}
-
-.widget-gallery-size-label {
-	font-size: 12px;
-	font-weight: 700;
-	color: rgba(255, 255, 255, 0.68);
-}
-
-.widget-gallery-size-options,
-.widget-gallery-size-row {
-	spacing: 4px;
-}
-
-.button.widget-gallery-size-chip {
-	background-color: rgba(255, 255, 255, 0.10);
-	border: 1px solid rgba(255, 255, 255, 0.12);
-	border-radius: 9px;
-	padding: 4px 7px;
-	font-size: 10px;
-}
-
-.button.widget-gallery-size-chip-selected {
-	color: white;
 }
 
 .widget-gallery-drag-ghost {
@@ -291,9 +269,34 @@ StWidget.widget.widget-blurred-surface {
 	color: #ffffff;
 }
 
+.widget-edit-ratio-panel,
 .widget-edit-resize-panel,
 .widget-edit-fonts-panel {
 	spacing: 6px;
+}
+
+.widget-edit-ratio-row {
+	spacing: 6px;
+}
+
+.button.widget-edit-ratio-button {
+	padding: 0 8px;
+	min-width: 0;
+	min-height: 0;
+	height: 26px;
+	border-radius: 8px;
+	background-color: rgba(255, 255, 255, 0.10);
+	border: 1px solid rgba(255, 255, 255, 0.12);
+	color: rgba(255, 255, 255, 0.85);
+	font-size: 11px;
+	font-weight: 700;
+	transition-duration: 120ms;
+}
+
+.button.widget-edit-ratio-button:hover,
+.button.widget-edit-ratio-button:focus {
+	background-color: rgba(255, 255, 255, 0.18);
+	color: #ffffff;
 }
 
 .widget-zoom-row {

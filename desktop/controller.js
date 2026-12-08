@@ -20,7 +20,8 @@ export class ExtensionController {
 			this._workspaceIntegration, id => this.removeWidget(id),
 			type => this._resources?.ensureStylesheet(type),
 			(id, zoom) => this.resizeWidget(id, zoom),
-			(id, fonts) => this.updateWidgetFonts(id, fonts));
+			(id, fonts) => this.updateWidgetFonts(id, fonts),
+			(id, ratio) => this.updateWidgetRatio(id, ratio));
 		this._gallery = new DesktopGallery(settings, this._theme, this._renderer,
 			this._workspaceIntegration, this, () => this._resources?.ensureAllStylesheets());
 	};
@@ -120,6 +121,13 @@ export class ExtensionController {
 
 	updateWidgetFonts(id, fonts) {
 		const widget = this._layout.setWidgetFonts(id, fonts);
+		if (widget) {
+			this._renderer.recreateWidget(widget);
+		};
+	};
+
+	updateWidgetRatio(id, ratio) {
+		const widget = this._layout.setWidgetRatio(id, ratio);
 		if (widget) {
 			this._renderer.recreateWidget(widget);
 		};

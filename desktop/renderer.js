@@ -27,7 +27,7 @@ function densityStyleClass(type, width, height) {
 };
 
 export class DesktopRenderer {
-	constructor(settings, layout, theme, workspaceIntegration, onRemove, ensureStylesheet = null, onResize = null, onFontChange = null) {
+	constructor(settings, layout, theme, workspaceIntegration, onRemove, ensureStylesheet = null, onResize = null, onFontChange = null, onRatioChange = null) {
 		this._layoutSettings = settings;
 		this._layout = layout;
 		this._theme = theme;
@@ -39,7 +39,7 @@ export class DesktopRenderer {
 		this._rebuildIdleId = 0;
 		this._previewQueue = [];
 		this._previewIdleId = 0;
-		this._editor = new DesktopEditor(this, layout, theme, onRemove, onResize, onFontChange);
+		this._editor = new DesktopEditor(this, layout, theme, onRemove, onResize, onFontChange, onRatioChange);
 		this._appLauncher = new DesktopAppLauncher(this);
 	};
 
@@ -156,6 +156,7 @@ export class DesktopRenderer {
 				return;
 			};
 		};
+		this._editor.updateControlPosition();
 
 		this._workspaceIntegration.queueSync();
 	};

@@ -13,8 +13,10 @@ import {
 	FONT_RANGES,
 	MAX_ZOOM,
 	MIN_ZOOM,
+	SUPPORTED_RATIOS,
 	ZOOM_STEP,
 	normalizeFonts,
+	normalizeRatio,
 	normalizeZoom,
 } from '../utils/widgetSize.js';
 
@@ -24,7 +26,7 @@ const SLIDER_TRACK_WIDTH = 128;
 const TRACK_AREA_HEIGHT = 26;
 const TRACK_BAR_HEIGHT = 4;
 const THUMB_SIZE = 14;
-const POPOVER_GAP = 10;
+const FIXED_TOP_MARGIN = 12;
 
 function contrastingTextColor(cssColor) {
 	const {r, g, b} = parseCssColor(cssColor);
@@ -32,15 +34,17 @@ function contrastingTextColor(cssColor) {
 };
 
 export class DesktopZoomControl {
-	constructor(layer, {getAccentColor, onPreview, onCommit, onCommitFonts}) {
+	constructor(layer, {getAccentColor, onPreview, onCommit, onCommitFonts, onCommitRatio}) {
 		this._layer = layer;
 		this._getAccentColor = getAccentColor;
 		this._onPreview = onPreview;
 		this._onCommit = onCommit;
 		this._onCommitFonts = onCommitFonts;
+		this._onCommitRatio = onCommitRatio;
 		this._widget = null;
-		this._lastRect = null;
-		this._activeTab = 'resize';
+		this._activeTab = 'ratio';
+		this._ratio = normalizeRatio(null);
+		this._ratioButtons = new Map();
 		this._fonts = normalizeFonts(null);
 		this._sliderOwner = {};
 		this._activeSlider = null;
@@ -242,6 +246,16 @@ export class DesktopZoomControl {
 			style_class: 'widget-edit-mode-tabs',
 			x_expand: true,
 		});
+		this._ratioTabButton = new St.Button({
+			style_class: 'button widget-edit-tab-button',
+			label: _('Ratio'),
+			reactive: true,
+			can_focus: true,
+			track_hover: true,
+			x_expand: true,
+			y_align: Clutter.ActorAlign.CENTER,
+			accessible_name: _('Aspect ratio widget mode'),
+		});
 		this._resizeTabButton = new St.Button({
 			style_class: 'button widget-edit-tab-button',
 			label: _('Resize'),
@@ -262,15 +276,46 @@ export class DesktopZoomControl {
 			y_align: Clutter.ActorAlign.CENTER,
 			accessible_name: _('Font size widget mode'),
 		});
+		this._bindAction(this._ratioTabButton, () => this._setMode('ratio'));
 		this._bindAction(this._resizeTabButton, () => this._setMode('resize'));
 		this._bindAction(this._fontTabButton, () => this._setMode('font'));
+		tabBar.add_child(this._ratioTabButton);
 		tabBar.add_child(this._resizeTabButton);
 		tabBar.add_child(this._fontTabButton);
 		this._actor.add_child(tabBar);
 
+		this._ratioPanel = new St.BoxLayout({
+			...VERTICAL,
+			style_class: 'widget-edit-ratio-panel',
+		});
+		const ratioRow = new St.BoxLayout({
+			...HORIZONTAL,
+			style_class: 'widget-edit-ratio-row',
+			x_expand: true,
+			y_align: Clutter.ActorAlign.CENTER,
+		});
+		for (const ratio of SUPPORTED_RATIOS) {
+			const button = new St.Button({
+				style_class: 'button widget-edit-ratio-button',
+				label: ratio,
+				reactive: true,
+				can_focus: true,
+				track_hover: true,
+				x_expand: true,
+				y_align: Clutter.ActorAlign.CENTER,
+				accessible_name: _('Set widget ratio to %s').replace('%s', ratio),
+			});
+			this._bindAction(button, () => this._selectRatio(ratio));
+			ratioRow.add_child(button);
+			this._ratioButtons.set(ratio, button);
+		};
+		this._ratioPanel.add_child(ratioRow);
+		this._actor.add_child(this._ratioPanel);
+
 		this._resizePanel = new St.BoxLayout({
 			...VERTICAL,
 			style_class: 'widget-edit-resize-panel',
+			visible: false,
 		});
 		this._zoomSlider = this._createSliderControl({
 			label: _('Size'),
@@ -396,29 +441,46 @@ export class DesktopZoomControl {
 	_syncModeTabs() {
 		const accent = this._getAccentColor?.() ?? '#3584e4';
 		const activeStyle = `background-color: ${accent}; color: ${contrastingTextColor(accent)};`;
-		const isFont = this._activeTab === 'font';
-		if (this._resizeTabButton) {
-			this._resizeTabButton.set_style(isFont ? null : activeStyle);
+		const tabs = [
+			['ratio', this._ratioTabButton, this._ratioPanel],
+			['resize', this._resizeTabButton, this._resizePanel],
+			['font', this._fontTabButton, this._fontsPanel],
+		];
+		for (const [mode, button, panel] of tabs) {
+			const active = this._activeTab === mode;
+			button?.set_style(active ? activeStyle : null);
+			if (panel) {
+				panel.visible = active;
+			};
 		};
-		if (this._fontTabButton) {
-			this._fontTabButton.set_style(isFont ? activeStyle : null);
+	};
+
+	_syncRatioButtons() {
+		if (!this._ratioButtons) return;
+		const accent = this._getAccentColor?.() ?? '#3584e4';
+		const activeStyle = `background-color: ${accent}; border-color: ${accent}; color: ${contrastingTextColor(accent)};`;
+		for (const [ratio, button] of this._ratioButtons) {
+			button.set_style(ratio === this._ratio ? activeStyle : null);
 		};
-		if (this._resizePanel) {
-			this._resizePanel.visible = !isFont;
-		};
-		if (this._fontsPanel) {
-			this._fontsPanel.visible = isFont;
-		};
+	};
+
+	_selectRatio(ratio) {
+		if (!this._widget) return;
+		const next = normalizeRatio(ratio, this._ratio);
+		if (next === this._ratio) return;
+		this._ratio = next;
+		this._syncRatioButtons();
+		this._onCommitRatio?.(this._widget.id, next);
 	};
 
 	_setMode(mode) {
 		if (!this._widget) return;
-		const next = mode === 'font' ? 'font' : 'resize';
+		const next = ['ratio', 'resize', 'font'].includes(mode) ? mode : 'ratio';
 		if (next === this._activeTab) return;
 		this._endSliderDrag(false);
 		this._activeTab = next;
 		this._syncModeTabs();
-		this.updatePosition(this._lastRect);
+		this.updatePosition();
 		raiseActor(this._actor);
 	};
 
@@ -432,48 +494,55 @@ export class DesktopZoomControl {
 		this._onCommitFonts?.(this._widget.id, defaults);
 	};
 
-	showFor(widget, rect) {
+	showFor(widget) {
 		if (!this._actor || !widget) return;
 		this._widget = widget;
-		this._lastRect = rect;
+		this._ratio = normalizeRatio(widget.size, '1:1');
 		this._fonts = normalizeFonts(widget.fonts);
+		this._syncRatioButtons();
 		this._zoomSlider.setValue(normalizeZoom(widget.zoom));
 		this._titleSlider.setValue(this._fonts.title);
 		this._subtitleSlider.setValue(this._fonts.subtitle);
 		this._bodySlider.setValue(this._fonts.body);
 		this._syncModeTabs();
 		this._actor.visible = true;
-		this.updatePosition(rect);
+		this.updatePosition();
 		raiseActor(this._actor);
 	};
 
 	hide() {
 		this._endSliderDrag(false);
 		this._widget = null;
-		this._lastRect = null;
-		this._activeTab = 'resize';
+		this._activeTab = 'ratio';
 		this._syncModeTabs();
 		if (this._actor) {
 			this._actor.visible = false;
 		};
 	};
 
-	updatePosition(rect) {
-		if (!this._actor || !rect) return;
-		this._lastRect = rect;
-		const monitor = Main.layoutManager.primaryMonitor ?? {width: 1920, height: 1080};
+	updatePosition() {
+		if (!this._actor) return;
+		const primaryIndex = Main.layoutManager.primaryIndex ?? 0;
+		const monitor = Main.layoutManager.primaryMonitor ?? {x: 0, y: 0, width: 1920, height: 1080};
+		const workArea = Main.layoutManager.getWorkAreaForMonitor?.(primaryIndex) ?? null;
+
+		const monX = monitor.x ?? 0;
+		const monY = monitor.y ?? 0;
+		const areaX = workArea ? workArea.x - monX : 0;
+		const areaY = workArea ? workArea.y - monY : (Main.panel?.height ?? 0);
+		const areaWidth = workArea?.width ?? monitor.width ?? 1920;
+		const areaHeight = workArea?.height ?? Math.max(200, (monitor.height ?? 1080) - areaY);
+
 		const [, prefHeight] = this._actor.get_preferred_height(BAR_WIDTH);
 		const barHeight = Math.max(40, Math.round(prefHeight || (this._activeTab === 'font' ? 168 : 88)));
-		const minX = 8;
-		const maxX = Math.max(minX, monitor.width - BAR_WIDTH - 8);
-		const x = Math.max(minX, Math.min(maxX, rect.x + Math.round((rect.width - BAR_WIDTH) / 2)));
 
-		const minY = (Main.panel?.height ?? 0) + 4;
-		const belowY = rect.y + rect.height + POPOVER_GAP;
-		const maxBottom = monitor.height - barHeight - 8;
-		const y = belowY <= maxBottom
-			? belowY
-			: Math.max(minY, Math.min(maxBottom, rect.y - barHeight - POPOVER_GAP));
+		const minX = areaX + 8;
+		const maxX = Math.max(minX, areaX + areaWidth - BAR_WIDTH - 8);
+		const x = Math.max(minX, Math.min(maxX, areaX + Math.round((areaWidth - BAR_WIDTH) / 2)));
+
+		const minY = Math.max((Main.panel?.height ?? 0) + 4, areaY + FIXED_TOP_MARGIN);
+		const maxBottom = Math.max(minY, areaY + areaHeight - barHeight - 8);
+		const y = Math.min(minY, maxBottom);
 
 		this._actor.set_position(x, y);
 	};
@@ -536,17 +605,21 @@ export class DesktopZoomControl {
 		this._titleSlider = null;
 		this._subtitleSlider = null;
 		this._bodySlider = null;
+		this._ratioPanel = null;
 		this._resizePanel = null;
 		this._fontsPanel = null;
+		this._ratioTabButton = null;
 		this._resizeTabButton = null;
 		this._fontTabButton = null;
+		this._ratioButtons?.clear();
+		this._ratioButtons = null;
 		this._resetFontsButton = null;
 		this._widget = null;
-		this._lastRect = null;
 		this._layer = null;
 		this._getAccentColor = null;
 		this._onPreview = null;
 		this._onCommit = null;
 		this._onCommitFonts = null;
+		this._onCommitRatio = null;
 	};
 };
