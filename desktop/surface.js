@@ -103,7 +103,7 @@ function acquireSharedWallpaper(layer, monitorIndex) {
 	}, host);
 
 	Main.layoutManager.connectObject('monitors-changed', () => {
-		const updated = Main.layoutManager.monitors[entry.monitorIndex] ?? Main.layoutManager.primaryMonitor;
+		const updated = Main.layoutManager.primaryMonitor ?? Main.layoutManager.monitors[entry.monitorIndex];
 		if (!updated || !entry.host || !entry.wallpaper) return;
 		entry.host.set_size(updated.width, updated.height);
 		entry.wallpaper.set_size(updated.width, updated.height);

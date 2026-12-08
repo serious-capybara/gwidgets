@@ -37,6 +37,9 @@ export class DesktopRenderer {
 		this._views = new Map();
 		this._editMode = false;
 		this._rebuildIdleId = 0;
+		this._geometrySyncId = 0;
+		this._rebuiltMonitorWidth = 0;
+		this._rebuiltMonitorHeight = 0;
 		this._previewQueue = [];
 		this._previewIdleId = 0;
 		this._editor = new DesktopEditor(this, layout, theme, onRemove, onResize, onFontChange, onRatioChange);
@@ -46,7 +49,8 @@ export class DesktopRenderer {
 	enable() {
 		this._createLayer();
 		this._appLauncher.enable();
-		Main.layoutManager.connectObject('monitors-changed', () => this._syncLayerGeometry(), this);
+		Main.layoutManager.connectObject('monitors-changed', () => this._scheduleGeometrySync(), this);
+		Main.panel?.connectObject('notify::height', () => this._scheduleGeometrySync(), this);
 		this._rebuildIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
 			this._rebuildIdleId = 0;
 			this.rebuild();
@@ -60,7 +64,12 @@ export class DesktopRenderer {
 			GLib.Source.remove(this._rebuildIdleId);
 			this._rebuildIdleId = 0;
 		};
+		if (this._geometrySyncId) {
+			GLib.Source.remove(this._geometrySyncId);
+			this._geometrySyncId = 0;
+		};
 		Main.layoutManager.disconnectObject(this);
+		Main.panel?.disconnectObject(this);
 		this._appLauncher.destroy();
 		this._destroyLayer();
 		this._editor.destroy();
@@ -138,11 +147,28 @@ export class DesktopRenderer {
 
 		backgroundGroup.add_child(this._layer);
 		raiseActor(this._layer);
-		this._syncLayerGeometry();
 		this._workspaceIntegration.setSource(this._layer);
+		this._syncLayerGeometry(true);
 	};
 
-	_syncLayerGeometry() {
+	_scheduleGeometrySync() {
+		const monitor = Main.layoutManager.primaryMonitor;
+		if (monitor && this._layer) {
+			this._layer.set_position(monitor.x, monitor.y);
+			this._layer.set_size(monitor.width, monitor.height);
+			this._editor.updateControlPosition();
+		};
+		if (this._geometrySyncId) {
+			GLib.Source.remove(this._geometrySyncId);
+		};
+		this._geometrySyncId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 60, () => {
+			this._geometrySyncId = 0;
+			this._syncLayerGeometry(false);
+			return GLib.SOURCE_REMOVE;
+		});
+	};
+
+	_syncLayerGeometry(initial = false) {
 		const monitor = Main.layoutManager.primaryMonitor;
 
 		if (!monitor || !this._layer) return;
@@ -150,8 +176,10 @@ export class DesktopRenderer {
 		this._layer.set_position(monitor.x, monitor.y);
 		this._layer.set_size(monitor.width, monitor.height);
 		raiseActor(this._layer);
-		if (!this._rebuildIdleId) {
-			if (this.resolveLayout(null, false, true)) {
+		const sizeChanged = monitor.width !== this._rebuiltMonitorWidth ||
+			monitor.height !== this._rebuiltMonitorHeight;
+		if (!initial && !this._rebuildIdleId) {
+			if (this._layout.adaptToMonitor() || sizeChanged) {
 				this.rebuild();
 				return;
 			};
@@ -264,7 +292,12 @@ export class DesktopRenderer {
 
 		for (const view of oldViews) view.actor.destroy();
 
-		this.resolveLayout(null, false, true);
+		const monitor = Main.layoutManager.primaryMonitor;
+		if (monitor) {
+			this._rebuiltMonitorWidth = monitor.width;
+			this._rebuiltMonitorHeight = monitor.height;
+		};
+		this._layout.adaptToMonitor();
 
 		for (const widget of this._layout.widgets) {
 			this._createWidget(widget);
@@ -274,6 +307,7 @@ export class DesktopRenderer {
 			this._editor.raiseOverlays();
 			this._editor.restoreSelection();
 		};
+		this._workspaceIntegration.queueSync();
 	};
 
 	recreateWidget(widget) {

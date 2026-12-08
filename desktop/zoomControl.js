@@ -47,6 +47,7 @@ export class DesktopZoomControl {
 		this._ratioButtons = new Map();
 		this._fonts = normalizeFonts(null);
 		this._accent = '#3584e4';
+		this._styleCache = new WeakMap();
 		this._lastPosX = null;
 		this._lastPosY = null;
 		this._sliderOwner = {};
@@ -56,8 +57,9 @@ export class DesktopZoomControl {
 	};
 
 	_applyStyle(actor, style) {
-		if (!actor || actor._cachedStyle === style) return;
-		actor._cachedStyle = style;
+		if (!actor || !this._styleCache) return;
+		if (this._styleCache.has(actor) && this._styleCache.get(actor) === style) return;
+		this._styleCache.set(actor, style);
 		actor.set_style(style);
 	};
 
@@ -540,9 +542,11 @@ export class DesktopZoomControl {
 
 	updatePosition() {
 		if (!this._actor) return;
-		const primaryIndex = Main.layoutManager.primaryIndex ?? 0;
+		const primaryIndex = Main.layoutManager.primaryIndex ?? -1;
 		const monitor = Main.layoutManager.primaryMonitor ?? {x: 0, y: 0, width: 1920, height: 1080};
-		const workArea = Main.layoutManager.getWorkAreaForMonitor?.(primaryIndex) ?? null;
+		const workArea = primaryIndex >= 0 && Main.layoutManager.primaryMonitor
+			? Main.layoutManager.getWorkAreaForMonitor?.(primaryIndex) ?? null
+			: null;
 
 		const monX = monitor.x ?? 0;
 		const monY = monitor.y ?? 0;
@@ -637,6 +641,7 @@ export class DesktopZoomControl {
 		this._fontTabButton = null;
 		this._ratioButtons?.clear();
 		this._ratioButtons = null;
+		this._styleCache = null;
 		this._resetFontsButton = null;
 		this._widget = null;
 		this._layer = null;

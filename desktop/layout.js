@@ -15,6 +15,13 @@ import {
 	normalizeRatio,
 	normalizeZoom,
 } from '../utils/widgetSize.js';
+import {
+	monitorProfileKey,
+	normalizeAnchor,
+	normalizePositions,
+	projectWidgetsForBounds,
+	recordWidgetProfile,
+} from './layoutProjection.js';
 
 const LAYOUT_KEY = 'layout-json';
 export const WIDGET_GAP_KEY = 'layout-widget-gap';
@@ -92,6 +99,8 @@ function defaultWidgetPositions(dimensionsMap, bounds, widgetGap = WIDGET_GAP, e
 
 export function cloneDefaultWidgets(widgetGap = WIDGET_GAP, edgeMargin = WIDGET_GAP) {
 	const bounds = monitorBounds(edgeMargin);
+	const hasMonitor = Boolean(Main.layoutManager.primaryMonitor);
+	const profileKey = monitorProfileKey(bounds);
 	const dimensionsMap = new Map();
 	for (const widget of DEFAULT_WIDGETS) {
 		dimensionsMap.set(
@@ -103,6 +112,8 @@ export function cloneDefaultWidgets(widgetGap = WIDGET_GAP, edgeMargin = WIDGET_
 
 	return DEFAULT_WIDGETS.map(widget => {
 		const [width, height] = dimensionsMap.get(widget.type) ?? [216, 216];
+		const x = positions?.[widget.type]?.x ?? edgeMargin;
+		const y = positions?.[widget.type]?.y ?? firstDesktopGridRow(edgeMargin);
 		return {
 			id: widget.id,
 			type: widget.type,
@@ -111,8 +122,19 @@ export function cloneDefaultWidgets(widgetGap = WIDGET_GAP, edgeMargin = WIDGET_
 			fonts: normalizeFonts(null),
 			width,
 			height,
-			x: positions?.[widget.type]?.x ?? edgeMargin,
-			y: positions?.[widget.type]?.y ?? firstDesktopGridRow(edgeMargin),
+			x,
+			y,
+			positions: hasMonitor ? {[profileKey]: {x, y}} : {},
+			anchor: {
+				x,
+				y,
+				width,
+				height,
+				monitorWidth: bounds.monitorWidth,
+				monitorHeight: bounds.monitorHeight,
+				panelHeight: bounds.panelHeight,
+				margin: edgeMargin,
+			},
 			data: {},
 		};
 	});
@@ -155,6 +177,7 @@ export class DesktopLayout {
 		this._saving = false;
 		this._appliedGap = WIDGET_GAP;
 		this._appliedMargin = WIDGET_GAP;
+		this._adaptedSignature = null;
 	};
 
 	get isSaving() {
@@ -180,30 +203,37 @@ export class DesktopLayout {
 		this.widgets = this._loadWidgets();
 		if (!serialized) {
 			this.save();
+		} else {
+			this.adaptToMonitor();
 		};
 	};
 
 	destroy() {
 		this.widgets = [];
+		this._adaptedSignature = null;
 		this._settings = null;
 	};
 
 	reload() {
 		this._appliedGap = this.widgetGap;
 		this._appliedMargin = this.edgeMargin;
+		this._adaptedSignature = null;
 		this.widgets = this._loadWidgets();
+		this.adaptToMonitor();
 	};
 
 	reset() {
 		this._appliedGap = this.widgetGap;
 		this._appliedMargin = this.edgeMargin;
+		this._adaptedSignature = null;
 		this.widgets = cloneDefaultWidgets(this._appliedGap, this._appliedMargin);
 		this.save();
 	};
 
 	remove(id) {
 		this.widgets = this.widgets.filter(widget => widget.id !== id);
-		this.save();
+		this._adaptedSignature = null;
+		this.save({commitProfile: false});
 	};
 
 	_parseWidgets(serialized) {
@@ -214,6 +244,9 @@ export class DesktopLayout {
 
 		const margin = this.edgeMargin;
 		const bounds = monitorBounds(margin);
+		const hasMonitor = Boolean(Main.layoutManager.primaryMonitor);
+		const profileKey = monitorProfileKey(bounds);
+		const minY = firstDesktopGridRow(margin);
 		const seenSingleTypes = new Set();
 
 		return parsed.widgets
@@ -231,6 +264,33 @@ export class DesktopLayout {
 				const size = supportedWidgetSize(widget.size, widgetModule);
 				const zoom = normalizeZoom(widget.zoom, DEFAULT_ZOOM);
 				const [width, height] = computeWidgetDimensions(size, zoom, bounds);
+				const x = Number.isFinite(widget.x) ? widget.x : margin;
+				const y = Number.isFinite(widget.y) ? widget.y : minY;
+				const positions = normalizePositions(widget.positions);
+				const savedWidth = Number.isFinite(widget.width) && widget.width > 0 ? widget.width : width;
+				const savedHeight = Number.isFinite(widget.height) && widget.height > 0 ? widget.height : height;
+				const fitsCurrent = x >= margin &&
+					x + savedWidth <= bounds.monitorWidth - margin &&
+					y >= minY &&
+					y + savedHeight <= bounds.monitorHeight - margin;
+
+				if (hasMonitor && Object.keys(positions).length === 0 && fitsCurrent) {
+					positions[profileKey] = {x, y};
+				};
+
+				const scaleGuess = savedHeight > 0 && height > 0 && Math.abs(savedHeight - height) > 2
+					? savedHeight / height
+					: 1;
+				const anchor = normalizeAnchor(widget.anchor, {
+					x,
+					y,
+					width: savedWidth,
+					height: savedHeight,
+					monitorWidth: fitsCurrent ? bounds.monitorWidth : Math.max(x + savedWidth + margin, Math.round(bounds.monitorWidth * scaleGuess)),
+					monitorHeight: fitsCurrent ? bounds.monitorHeight : Math.max(y + savedHeight + margin, Math.round(bounds.monitorHeight * scaleGuess)),
+					panelHeight: bounds.panelHeight,
+					margin,
+				});
 
 				return {
 					id: String(widget.id),
@@ -240,8 +300,10 @@ export class DesktopLayout {
 					fonts: normalizeFonts(widget.fonts),
 					width,
 					height,
-					x: Number.isFinite(widget.x) ? widget.x : margin,
-					y: Number.isFinite(widget.y) ? widget.y : firstDesktopGridRow(margin),
+					x,
+					y,
+					positions,
+					anchor,
 					data: widget.data && typeof widget.data === 'object' ? widget.data : {},
 				};
 			});
@@ -256,7 +318,25 @@ export class DesktopLayout {
 		}
 	};
 
-	save() {
+	commitWidgetProfile(widget) {
+		if (!widget || !Main.layoutManager.primaryMonitor) return;
+		recordWidgetProfile(widget, monitorBounds(this.edgeMargin));
+	};
+
+	commitWidgetPosition(widget) {
+		if (!widget) return;
+		this.commitWidgetProfile(widget);
+		this.save({commitProfile: false});
+	};
+
+	save({commitProfile = true} = {}) {
+		if (commitProfile && Main.layoutManager.primaryMonitor) {
+			const bounds = monitorBounds(this.edgeMargin);
+			for (const widget of this.widgets) {
+				recordWidgetProfile(widget, bounds);
+			};
+		};
+		this._adaptedSignature = null;
 		this._saving = true;
 		try {
 			this._settings.set_string(LAYOUT_KEY, JSON.stringify({widgets: this.widgets}));
@@ -308,8 +388,7 @@ export class DesktopLayout {
 			widget.y = position.y;
 		};
 		this.widgets.push(widget);
-
-		this.save();
+		this.commitWidgetPosition(widget);
 		return widget;
 	};
 
@@ -349,7 +428,7 @@ export class DesktopLayout {
 			widget.y = open.y;
 		};
 		this.clampWidget(widget);
-		this.save();
+		this.commitWidgetPosition(widget);
 		return widget;
 	};
 
@@ -368,7 +447,7 @@ export class DesktopLayout {
 		if (!widget) return null;
 
 		widget.fonts = normalizeFonts({...widget.fonts, ...nextFonts});
-		this.save();
+		this.save({commitProfile: false});
 		return widget;
 	};
 
@@ -649,12 +728,56 @@ export class DesktopLayout {
 		return {x: originX, y: originY};
 	};
 
-	resolve(anchor = null, animate = false, save = false, onChanged = () => {}) {
+	adaptToMonitor() {
+		const monitor = Main.layoutManager.primaryMonitor ?? Main.layoutManager.monitors?.[0];
+		if (!monitor || this.widgets.length === 0) {
+			this._adaptedSignature = null;
+			return false;
+		};
+
+		const margin = this.edgeMargin;
+		const gap = this.widgetGap;
+		const bounds = monitorBounds(margin);
+		const signature = `${bounds.monitorWidth}x${bounds.monitorHeight}:${bounds.panelHeight}:${gap}:${margin}`;
+		if (this._adaptedSignature === signature) {
+			return false;
+		};
+
+		const snapshots = this.widgets.map(w => ({x: w.x, y: w.y, width: w.width, height: w.height}));
+
+		const {restored, projected} = projectWidgetsForBounds(this.widgets, bounds, gap, (widget, b) => {
+			const widgetModule = WIDGETS.get(widget.type);
+			const size = supportedWidgetSize(widget.size, widgetModule);
+			const zoom = normalizeZoom(widget.zoom, DEFAULT_ZOOM);
+			widget.size = size;
+			widget.zoom = zoom;
+			return computeWidgetDimensions(size, zoom, b);
+		});
+
+		const byTopRight = (a, b) => (a.y - b.y) || (b.x - a.x);
+		const sortedRestored = [...restored].sort(byTopRight);
+		const sortedProjected = [...projected].sort(byTopRight);
+		this.resolve(null, false, false, () => {}, [...sortedRestored, ...sortedProjected]);
+		this._adaptedSignature = signature;
+
+		for (let i = 0; i < this.widgets.length; i++) {
+			const w = this.widgets[i];
+			const s = snapshots[i];
+			if (w.x !== s.x || w.y !== s.y || w.width !== s.width || w.height !== s.height) {
+				return true;
+			};
+		};
+		return false;
+	};
+
+	resolve(anchor = null, animate = false, save = false, onChanged = () => {}, orderedOverride = null) {
 		const gap = this.widgetGap;
 		const margin = this.edgeMargin;
-		const orderedWidgets = anchor
-			? [...this.widgets.filter(widget => widget !== anchor), anchor]
-			: [...this.widgets];
+		const orderedWidgets = orderedOverride
+			? [...orderedOverride]
+			: anchor
+				? [...this.widgets.filter(widget => widget !== anchor), anchor]
+				: [...this.widgets];
 		const settled = [];
 		let changed = false;
 

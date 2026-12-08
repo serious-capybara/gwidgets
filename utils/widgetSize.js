@@ -97,7 +97,8 @@ export function computeWidgetDimensions(ratio, zoom = DEFAULT_ZOOM, bounds = {})
 	const panelHeight = Number.isFinite(bounds.panelHeight) && bounds.panelHeight >= 0 ? bounds.panelHeight : 32;
 	const gap = Number.isFinite(bounds.gap) && bounds.gap >= 0 ? bounds.gap : 20;
 
-	const rawHeight = Math.round(monitorHeight * vhFractionForZoom(normZoom));
+	const referenceSide = Math.min(monitorWidth, monitorHeight);
+	const rawHeight = Math.round(referenceSide * vhFractionForZoom(normZoom));
 	const rawWidth = Math.round(rawHeight * (rw / rh));
 
 	const maxWidth = Math.max(MIN_WIDGET_DIMENSION, monitorWidth - gap * 2);

@@ -360,7 +360,7 @@ export class DesktopEditor {
 				};
 				this._renderer.animateWidget(widget, true);
 				if (widget.x !== actorX || widget.y !== actorY) {
-					this._layout.save();
+					this._layout.commitWidgetPosition(widget);
 				};
 			};
 
