@@ -6,7 +6,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {clipRounded} from '../utils/roundedClip.js';
 import {ease} from '../utils/animation.js';
-import {VERTICAL} from '../compatibility.js';
+import {CHILD_ADDED, VERTICAL} from '../compatibility.js';
 import {warn} from '../logger.js';
 import {WIDGETS} from './catalog.js';
 import {DEFAULT_ZOOM, effectiveBorderRadius, normalizeFonts, normalizeRatio, previewDimensions} from '../utils/widgetSize.js';
@@ -124,8 +124,11 @@ export class DesktopRenderer {
 	_destroyLayer() {
 		this._workspaceIntegration.setSource(null);
 		this._clearViews();
-		this._layer?.destroy();
-		this._layer = null;
+		if (this._layer) {
+			Main.layoutManager._backgroundGroup?.disconnectObject(this._layer);
+			this._layer.destroy();
+			this._layer = null;
+		};
 	};
 
 	_createLayer() {
@@ -147,6 +150,11 @@ export class DesktopRenderer {
 
 		backgroundGroup.add_child(this._layer);
 		raiseActor(this._layer);
+		backgroundGroup.connectObject(CHILD_ADDED, (_group, child) => {
+			if (this._layer && child !== this._layer) {
+				raiseActor(this._layer);
+			};
+		}, this._layer);
 		this._workspaceIntegration.setSource(this._layer);
 		this._syncLayerGeometry(true);
 	};
