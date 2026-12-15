@@ -21,6 +21,7 @@ import {
 	MAX_TASK_WORDS,
 	analyzeTaskWords,
 	circleSizeStyle,
+	darkenPopupBackground,
 	escapePangoText,
 } from './helpers.js';
 
@@ -64,10 +65,42 @@ function createCircleIconButton({iconName, iconSize, buttonSize, iconColor, acce
 	return button;
 }
 
+function bindPopupButton(button, callback, owner) {
+	const trigger = () => {
+		if (button.reactive === false) {
+			return false;
+		}
+		callback();
+		return true;
+	};
+	button.connectObject(
+		'captured-event', (_actor, event) => {
+			const eventType = event.type();
+			if (eventType === Clutter.EventType.BUTTON_PRESS) {
+				if (event.get_button() !== 1) {
+					return Clutter.EVENT_PROPAGATE;
+				}
+				return trigger() ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+			}
+			if (eventType === Clutter.EventType.TOUCH_BEGIN) {
+				return trigger() ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+			}
+			return Clutter.EVENT_PROPAGATE;
+		},
+		'key-press-event', (_actor, event) => {
+			const sym = event.get_key_symbol();
+			if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter || sym === Clutter.KEY_space) {
+				return trigger() ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+			}
+			return Clutter.EVENT_PROPAGATE;
+		},
+		owner
+	);
+}
+
 export class TodoPopup {
 	constructor() {
 		this._overlay = null;
-		this._pipeline = null;
 		this._scrollIdleId = 0;
 		this._focusActor = null;
 	}
@@ -89,10 +122,6 @@ export class TodoPopup {
 		if (this._scrollIdleId) {
 			GLib.Source.remove(this._scrollIdleId);
 			this._scrollIdleId = 0;
-		}
-		if (this._pipeline) {
-			this._pipeline.destroy();
-			this._pipeline = null;
 		}
 		const overlay = this._overlay;
 		this._overlay = null;
@@ -161,20 +190,11 @@ export class TodoPopup {
 				});
 				cardContainer.add_child(blurBg);
 
-				if (theme.bms?.enabled && typeof theme.bms.attachPipeline === 'function') {
-					this._pipeline = theme.bms.attachPipeline(blurBg, {
-						radius: theme.bms.radius ?? 18,
-						brightness: theme.bms.brightness ?? 1,
-						cornerRadius: Math.max(0, popupRadius - strokeInset),
-					});
-				}
-				if (!this._pipeline) {
-					blurBg.add_effect(createBlurEffect({
-						brightness: theme.bms?.enabled ? (theme.bms.brightness ?? 1) : 1,
-						radius: theme.bms?.enabled ? (theme.bms.radius ?? 22) : 22,
-						mode: Shell.BlurMode.BACKGROUND,
-					}));
-				}
+				blurBg.add_effect(createBlurEffect({
+					brightness: theme.bms?.enabled ? (theme.bms.brightness ?? 1) : 1,
+					radius: theme.bms?.enabled ? Math.max(18, theme.bms.radius ?? 22) : 22,
+					mode: Shell.BlurMode.BACKGROUND,
+				}));
 				if (strokeInset > 0) {
 					clipRounded(blurBg, popupRadius, strokeInset);
 				} else {
@@ -184,10 +204,13 @@ export class TodoPopup {
 			}
 		}
 
+		const popupBg = darkenPopupBackground(
+			theme.background || (theme.dark ? '#242424' : '#ffffff')
+		);
 		const cardSurface = new St.BoxLayout({
 			...VERTICAL,
 			style_class: 'widget widget-todo-popup',
-			style: `${surfaceStyle({...theme, radius: popupRadius})} padding: ${padV}px ${padH}px; spacing: 14px;`,
+			style: `${surfaceStyle({...theme, background: popupBg, radius: popupRadius})} padding: ${padV}px ${padH}px; spacing: 14px;`,
 			x_expand: true,
 			y_expand: true,
 			x_align: Clutter.ActorAlign.FILL,
@@ -238,7 +261,8 @@ export class TodoPopup {
 				baseBg: cssColorToRgba(textColor, 0.08),
 				hoverBg: 'rgba(230, 45, 66, 0.28)',
 			});
-			deleteButton.connectObject('clicked', () => {
+			bindPopupButton(deleteButton, () => {
+				if (!this._overlay) return;
 				onDelete();
 				this.close();
 			}, overlay);
@@ -254,7 +278,7 @@ export class TodoPopup {
 			baseBg: cssColorToRgba(textColor, 0.08),
 			hoverBg: cssColorToRgba(textColor, 0.16),
 		});
-		closeButton.connectObject('clicked', () => this.close(), overlay);
+		bindPopupButton(closeButton, () => this.close(), overlay);
 		headerActions.add_child(closeButton);
 		header.add_child(headerActions);
 		cardSurface.add_child(header);
@@ -292,14 +316,19 @@ export class TodoPopup {
 			if (!this._overlay) return;
 			const m = Main.layoutManager.primaryMonitor ?? Main.layoutManager.monitors?.[0];
 			if (!m) return;
-			overlay.set_position(m.x, m.y);
-			overlay.set_size(m.width, m.height);
+			if (overlay.x !== m.x || overlay.y !== m.y) {
+				overlay.set_position(m.x, m.y);
+			}
+			if (overlay.width !== m.width || overlay.height !== m.height) {
+				overlay.set_size(m.width, m.height);
+			}
 			const [, natHeight] = cardContainer.get_preferred_height(cardWidth);
 			const cardHeight = Math.min(m.height - 64, Math.max(120, natHeight));
-			cardContainer.set_position(
-				Math.round((m.width - cardWidth) / 2),
-				Math.round((m.height - cardHeight) / 2)
-			);
+			const nextX = Math.round((m.width - cardWidth) / 2);
+			const nextY = Math.round((m.height - cardHeight) / 2);
+			if (cardContainer.x !== nextX || cardContainer.y !== nextY) {
+				cardContainer.set_position(nextX, nextY);
+			}
 		};
 		reposition();
 
@@ -326,7 +355,11 @@ export class TodoPopup {
 		Main.layoutManager.connectObject('monitors-changed', reposition, overlay);
 
 		if (this._focusActor) {
-			global.stage.set_key_focus(this._focusActor);
+			if (typeof this._focusActor.grab_key_focus === 'function') {
+				this._focusActor.grab_key_focus();
+			} else {
+				global.stage.set_key_focus(this._focusActor);
+			}
 		}
 	}
 
@@ -439,8 +472,12 @@ export class TodoPopup {
 		cardSurface.add_child(inputFrame);
 
 		inputFrame.connectObject('button-press-event', () => {
-			global.stage.set_key_focus(taskEntry);
-			return Clutter.EVENT_PROPAGATE;
+			if (typeof taskEntry.grab_key_focus === 'function') {
+				taskEntry.grab_key_focus();
+			} else {
+				global.stage.set_key_focus(taskEntry);
+			}
+			return Clutter.EVENT_STOP;
 		}, overlay);
 
 		const footer = new St.BoxLayout({
@@ -459,26 +496,25 @@ export class TodoPopup {
 		footer.add_child(new St.Widget({x_expand: true}));
 
 		const saveIconColor = textOnAccentColor(accentHex);
+		const saveContent = new St.BoxLayout({
+			...HORIZONTAL,
+			y_align: Clutter.ActorAlign.CENTER,
+			style: 'spacing: 6px;',
+		});
+		saveContent.add_child(new St.Icon({
+			icon_name: 'object-select-symbolic',
+			icon_size: 14,
+			style: `color: ${saveIconColor};`,
+			y_align: Clutter.ActorAlign.CENTER,
+		}));
+		saveContent.add_child(new St.Label({
+			text: _('Add Task'),
+			style: `color: ${saveIconColor}; font-size: 12px; font-weight: 700;`,
+			y_align: Clutter.ActorAlign.CENTER,
+		}));
 		const saveButton = new St.Button({
 			style_class: 'widget-action-button widget-todo-popup-save',
-			child: new St.BoxLayout({
-				...HORIZONTAL,
-				y_align: Clutter.ActorAlign.CENTER,
-				style: 'spacing: 6px;',
-				children: [
-					new St.Icon({
-						icon_name: 'object-select-symbolic',
-						icon_size: 14,
-						style: `color: ${saveIconColor};`,
-						y_align: Clutter.ActorAlign.CENTER,
-					}),
-					new St.Label({
-						text: _('Add Task'),
-						style: `color: ${saveIconColor}; font-size: 12px; font-weight: 700;`,
-						y_align: Clutter.ActorAlign.CENTER,
-					}),
-				],
-			}),
+			child: saveContent,
 			reactive: true,
 			can_focus: true,
 			y_align: Clutter.ActorAlign.CENTER,
@@ -513,7 +549,9 @@ export class TodoPopup {
 			saveButton.reactive = hasText;
 			saveButton.opacity = hasText ? 255 : 130;
 
-			if (!this._scrollIdleId) {
+			const cursorPos = taskEntry.clutter_text.get_cursor_position();
+			const atEnd = cursorPos < 0 || cursorPos >= analysis.clamped.length;
+			if (atEnd && !this._scrollIdleId) {
 				this._scrollIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
 					this._scrollIdleId = 0;
 					const adj = scrollView.vadjustment ?? scrollView.vscroll?.adjustment;
@@ -526,6 +564,7 @@ export class TodoPopup {
 		};
 
 		const submit = () => {
+			if (!this._overlay) return;
 			const {clamped} = analyzeTaskWords(taskEntry.text.trim());
 			const text = clamped.trim();
 			if (!text) return;
@@ -548,7 +587,7 @@ export class TodoPopup {
 			}
 			return Clutter.EVENT_PROPAGATE;
 		}, overlay);
-		saveButton.connectObject('clicked', submit, overlay);
+		bindPopupButton(saveButton, submit, overlay);
 
 		return taskEntry;
 	}

@@ -79,6 +79,8 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 		]);
 
 	let tasks = DEFAULT_TASKS.map(t => ({...t, text: defaultTaskText(t.text)}));
+	let tasksLoaded = false;
+	const queuedTasks = [];
 	const cancellable = new Gio.Cancellable();
 	const state = {scrollIdleId: 0};
 	const popup = isPreview ? null : new TodoPopup();
@@ -99,8 +101,8 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 			x_align: Clutter.ActorAlign.CENTER,
 			y_align: Clutter.ActorAlign.CENTER,
 		}),
-		reactive: false,
-		can_focus: false,
+		reactive: !isPreview && !editMode,
+		can_focus: !isPreview && !editMode,
 		x_expand: false,
 		y_expand: false,
 		x_align: m.mode === 'medium' ? Clutter.ActorAlign.START : Clutter.ActorAlign.END,
@@ -372,8 +374,13 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 		popup.openCompose({
 			theme,
 			onSave: text => {
-				tasks.push({text, done: false});
-				save();
+				const item = {text, done: false};
+				tasks.push(item);
+				if (tasksLoaded) {
+					save();
+				} else {
+					queuedTasks.push(item);
+				}
 				renderTasks(true);
 			},
 		});
@@ -394,16 +401,24 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 	}
 
 	loadJsonFromFileAsync(todosFilePath, (savedData, loadError) => {
+		tasksLoaded = true;
 		if (savedData && Array.isArray(savedData.tasks)) {
 			tasks = savedData.tasks
 				.filter(t => t && typeof t.text === 'string')
 				.map(t => ({text: t.text, done: !!t.done}));
-		} else if (!loadError) {
-			save();
+			if (queuedTasks.length > 0) {
+				tasks.push(...queuedTasks);
+				save();
+			}
+		} else {
+			if (queuedTasks.length > 0) {
+				tasks.push(...queuedTasks);
+			}
+			if (!loadError || queuedTasks.length > 0) {
+				save();
+			}
 		}
 
-		addButton.reactive = true;
-		addButton.can_focus = true;
-		renderTasks();
+		renderTasks(queuedTasks.length > 0);
 	}, cancellable);
 }

@@ -1,7 +1,10 @@
+import {parseCssColor} from '../../utils/colors.js';
+
 export const MAX_TASK_WORDS = 300;
 export const MAX_TASK_ENTRY_CHARS = 12000;
 export const CHECKBOX_BORDER_PX = 1.5;
 export const MAX_PREVIEW_LINES = 2;
+export const POPUP_DARKEN_AMOUNT = 0.15;
 
 const CHECKBOX_TOTAL_BORDER_PX = CHECKBOX_BORDER_PX * 2;
 const MAX_PREVIEW_SAMPLE_CHARS = 800;
@@ -116,4 +119,19 @@ export function truncateTaskPreviewText(measureLayout, rawText, maxLines = MAX_P
 		chars.pop();
 	}
 	return '…';
+}
+
+export function darkenPopupBackground(backgroundColor, amount = POPUP_DARKEN_AMOUNT) {
+	const d = Math.max(0, Math.min(1, Number(amount) || 0));
+	const {r, g, b, a} = parseCssColor(backgroundColor);
+	const outAlpha = Math.min(1, d + a * (1 - d));
+	if (outAlpha <= 0) {
+		return 'rgba(0, 0, 0, 0)';
+	}
+	const scale = (a * (1 - d)) / outAlpha;
+	const outR = Math.max(0, Math.min(255, Math.round(r * 255 * scale)));
+	const outG = Math.max(0, Math.min(255, Math.round(g * 255 * scale)));
+	const outB = Math.max(0, Math.min(255, Math.round(b * 255 * scale)));
+	const roundedAlpha = Math.round(outAlpha * 1000) / 1000;
+	return `rgba(${outR}, ${outG}, ${outB}, ${roundedAlpha})`;
 }
