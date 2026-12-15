@@ -5,10 +5,6 @@ export const CHECKBOX_BORDER_PX = 1.5;
 const CHECKBOX_TOTAL_BORDER_PX = CHECKBOX_BORDER_PX * 2;
 const WORD_TOKEN_RE = /\S+/g;
 
-/**
- * Counts whitespace-delimited words in a single pass and clamps excess input
- * to `maxWords` while preserving original spacing up to the cutoff.
- */
 export function analyzeTaskWords(text, maxWords = MAX_TASK_WORDS) {
 	const source = String(text ?? '');
 	let words = 0;
@@ -27,17 +23,10 @@ export function analyzeTaskWords(text, maxWords = MAX_TASK_WORDS) {
 	return {words, clamped: source, exceeded: false};
 }
 
-/**
- * Locks width and height across min/natural/max CSS constraints so rounded
- * icon buttons and checkboxes remain uniform circles under container squeeze.
- */
 export function circleSizeStyle(size) {
 	return `width: ${size}px; height: ${size}px; min-width: ${size}px; min-height: ${size}px; max-width: ${size}px; max-height: ${size}px;`;
 }
 
-/**
- * Computes padding, button sizes, and safe wrapping width for task rows.
- */
 export function computeTodoLayout(width, height, theme, typo) {
 	const aspect = width / Math.max(1, height);
 	const minSide = Math.min(width, height);
