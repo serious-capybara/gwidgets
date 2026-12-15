@@ -10,6 +10,14 @@ import {setButtonStyle} from '../../utils/buttonStyle.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {getDataDir, loadJsonFromFileAsync, saveJsonToFile, safeStorageId} from '../../utils/storage.js';
 import {parseCssColor, cssColorToRgba} from '../../utils/colors.js';
+import {
+	MAX_TASK_WORDS,
+	MAX_TASK_ENTRY_CHARS,
+	analyzeTaskWords,
+	circleSizeStyle,
+	computeTodoLayout,
+	escapePangoText,
+} from './helpers.js';
 
 export const type = 'todo';
 export const label = 'Task';
@@ -35,55 +43,6 @@ function textOnAccentColor(hex) {
 	return lum > 0.55 ? 'rgba(30,30,30,0.92)' : 'rgba(255,255,255,0.95)';
 }
 
-function layoutMetrics(_sizeKey, width, height, theme = null) {
-	const aspect = width / Math.max(1, height);
-	const bodyPad = Math.min(width, height) < 130 ? 12 : Math.min(width, height) < 185 ? 16 : 26;
-	const typo = widgetTypography(width, height, theme);
-	const px = v => Math.max(1, Math.round(v * typo.scale));
-
-	if (width >= 320 && aspect >= 1.55) {
-		return {
-			mode: 'medium',
-			bodyPadding: bodyPad,
-			leftColWidth: px(96),
-			titleFont: typo.title,
-			countFont: Math.max(typo.subheading, Math.round(typo.title * 1.4)),
-			addBtnSize: Math.max(px(30), typo.title + 10),
-			addIconSize: Math.max(px(15), Math.round(typo.title * 0.85)),
-			rowRadius: px(11),
-			rowPadV: px(6),
-			rowPadH: px(11),
-			rowGap: px(7),
-			textFont: typo.body,
-			checkSize: Math.max(px(15), typo.body + 4),
-			checkIconSize: Math.max(px(10), typo.body - 1),
-			delSize: Math.max(px(20), typo.body + 8),
-			delIconSize: Math.max(px(12), typo.body + 1),
-			confirmSize: Math.max(px(24), typo.body + 10),
-		};
-	}
-
-	return {
-		mode: height >= 285 && width >= 250 ? 'large' : 'small',
-		bodyPadding: bodyPad,
-		leftColWidth: 0,
-		titleFont: typo.title,
-		countFont: typo.subheading,
-		addBtnSize: Math.max(px(26), typo.title + 8),
-		addIconSize: Math.max(px(14), Math.round(typo.title * 0.8)),
-		rowRadius: px(10),
-		rowPadV: px(5),
-		rowPadH: px(10),
-		rowGap: px(6),
-		textFont: typo.body,
-		checkSize: Math.max(px(15), typo.body + 4),
-		checkIconSize: Math.max(px(10), typo.body - 1),
-		delSize: Math.max(px(19), typo.body + 7),
-		delIconSize: Math.max(px(12), typo.body + 1),
-		confirmSize: Math.max(px(22), typo.body + 8),
-	};
-}
-
 export function style(theme) {
 	return surfaceStyle(theme);
 }
@@ -100,13 +59,9 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 	const addBtnHoverBg = `rgba(${accentBytes}, 0.30)`;
 	const entryBorder = `border: 1.5px solid rgba(${accentBytes}, 0.72);`;
 
-	const sizeKey = widget?.size ?? 'medium';
 	const [refW, refH] = sizeForWidget ? sizeForWidget(widget) : [288, 216];
-	const m = layoutMetrics(sizeKey, refW, refH, theme);
-	const bodyPadding = m.bodyPadding ?? 30;
-	const listWidth = m.mode === 'medium'
-		? Math.max(80, refW - bodyPadding - m.leftColWidth - 12)
-		: Math.max(48, refW - bodyPadding);
+	const typo = widgetTypography(refW, refH, theme);
+	const m = computeTodoLayout(refW, refH, theme, typo);
 
 	const todosFilePath = GLib.build_filenamev([
 		getDataDir('todos'),
@@ -115,7 +70,7 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 
 	let tasks = DEFAULT_TASKS.map(t => ({...t, text: defaultTaskText(t.text)}));
 	const cancellable = new Gio.Cancellable();
-	const state = {entryVisible: false, scrollIdleId: 0};
+	const state = {entryVisible: false, scrollIdleId: 0, updatingEntry: false};
 
 	const mainBox = new St.BoxLayout({
 		...(m.mode === 'medium' ? HORIZONTAL : VERTICAL),
@@ -140,7 +95,7 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 		x_align: m.mode === 'medium' ? Clutter.ActorAlign.START : Clutter.ActorAlign.END,
 		y_align: Clutter.ActorAlign.CENTER,
 		accessible_name: _('Add task'),
-		style: `${addBtnBg} width: ${m.addBtnSize}px; height: ${m.addBtnSize}px;`,
+		style: `${addBtnBg} ${circleSizeStyle(m.addBtnSize)}`,
 	});
 	setButtonStyle(addButton, addButton.style, addBtnHoverBg);
 
@@ -249,6 +204,8 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 		y_align: Clutter.ActorAlign.CENTER,
 		style: `color: ${textColor}; font-size: ${m.textFont}px;`,
 	});
+	if ('max_length' in taskEntry.clutter_text)
+		taskEntry.clutter_text.max_length = MAX_TASK_ENTRY_CHARS;
 
 	const confirmButton = new St.Button({
 		style_class: 'widget-action-button widget-todo-confirm-button',
@@ -261,22 +218,31 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 		}),
 		reactive: true,
 		can_focus: true,
+		x_expand: false,
+		y_expand: false,
 		x_align: Clutter.ActorAlign.END,
 		y_align: Clutter.ActorAlign.CENTER,
 		accessible_name: _('Save task'),
-		style: `background-color: ${accentHex}; width: ${m.confirmSize}px; height: ${m.confirmSize}px;`,
+		style: `background-color: ${accentHex}; ${circleSizeStyle(m.confirmSize)}`,
 	});
 	setButtonStyle(confirmButton, confirmButton.style);
+
+	const wordCountLabel = new St.Label({
+		style_class: 'widget-todo-word-count',
+		text: '',
+		x_align: Clutter.ActorAlign.END,
+		style: `font-size: ${Math.max(8, m.textFont - 2)}px; color: ${mutedColor};`,
+	});
+	wordCountLabel.hide();
 
 	entryRow.add_child(taskEntry);
 	entryRow.add_child(confirmButton);
 	entryRow.hide();
 	listColumn.add_child(entryRow);
+	listColumn.add_child(wordCountLabel);
 	body.set_clip_to_allocation(true);
 
 	const save = () => saveJsonToFile(todosFilePath, {tasks});
-
-	const textWidth = Math.max(48, listWidth - m.rowPadH * 2 - m.checkSize - m.delSize - m.rowGap * 2 - 4);
 
 	function buildTaskRow(task, rowIndex) {
 		const row = new St.BoxLayout({
@@ -289,10 +255,13 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 			style_class: `widget-action-button widget-task-checkbox widget-todo-checkbox${task.done ? '' : ' widget-todo-checkbox-unchecked'}`,
 			reactive: true,
 			can_focus: true,
-			style: task.done
-				? `background-color: ${accentHex}; width: ${m.checkSize}px; height: ${m.checkSize}px;`
-				: `border-color: ${cssColorToRgba(textColor, 0.38)}; width: ${m.checkSize}px; height: ${m.checkSize}px;`,
+			x_expand: false,
+			y_expand: false,
+			x_align: Clutter.ActorAlign.CENTER,
 			y_align: Clutter.ActorAlign.CENTER,
+			style: task.done
+				? `background-color: ${accentHex}; border-color: transparent; ${circleSizeStyle(m.checkSize)}`
+				: `border-color: ${cssColorToRgba(textColor, 0.38)}; ${circleSizeStyle(m.checkSize)}`,
 		});
 		setButtonStyle(checkbox, checkbox.style,
 			task.done ? null : cssColorToRgba(textColor, 0.08));
@@ -302,16 +271,18 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 				icon_name: 'object-select-symbolic',
 				icon_size: m.checkIconSize,
 				style: `color: ${textOnAccentColor(accentHex)};`,
+				x_align: Clutter.ActorAlign.CENTER,
+				y_align: Clutter.ActorAlign.CENTER,
 			});
 		}
 
-		const escaped = String(task.text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+		const escaped = escapePangoText(task.text);
 		const labelText = task.done ? `<s>${escaped}</s>` : escaped;
 
 		const textLabel = new St.Label({
 			style_class: task.done ? 'widget-todo-task-done' : 'widget-todo-task-text',
 			x_expand: true,
-			width: textWidth,
+			width: m.textWidth,
 			y_align: Clutter.ActorAlign.CENTER,
 			style: `font-size: ${m.textFont}px; color: ${task.done ? mutedColor : textColor};`,
 		});
@@ -338,8 +309,11 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 			}),
 			reactive: true,
 			can_focus: true,
-			style: `width: ${m.delSize}px; height: ${m.delSize}px;`,
+			x_expand: false,
+			y_expand: false,
+			x_align: Clutter.ActorAlign.CENTER,
 			y_align: Clutter.ActorAlign.CENTER,
+			style: circleSizeStyle(m.delSize),
 		});
 		setButtonStyle(deleteButton, deleteButton.style, cssColorToRgba(textColor, 0.12));
 		deleteButton.connectObject('clicked', () => {
@@ -395,22 +369,39 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 		}
 	}
 
+	const updateWordCount = words => {
+		const atLimit = words >= MAX_TASK_WORDS;
+		wordCountLabel.text = (atLimit ? _('%s/%s max') : _('%s/%s words'))
+			.replace('%s', String(words))
+			.replace('%s', String(MAX_TASK_WORDS));
+		wordCountLabel.style = `font-size: ${Math.max(8, m.textFont - 2)}px; color: ${atLimit ? accentHex : mutedColor};`;
+	};
+
 	const showEntry = () => {
 		state.entryVisible = true;
+		updateWordCount(analyzeTaskWords(taskEntry.text).words);
 		entryRow.show();
+		wordCountLabel.show();
 		global.stage.set_key_focus(taskEntry);
 	};
 
 	const hideEntry = () => {
 		state.entryVisible = false;
-		taskEntry.text = '';
+		state.updatingEntry = true;
+		try {
+			taskEntry.text = '';
+		} finally {
+			state.updatingEntry = false;
+		}
+		wordCountLabel.hide();
 		entryRow.hide();
 		if (global.stage.get_key_focus() === taskEntry)
 			global.stage.set_key_focus(null);
 	};
 
 	const commitTask = () => {
-		const text = taskEntry.text.trim();
+		const {clamped} = analyzeTaskWords(taskEntry.text.trim());
+		const text = clamped.trim();
 		if (text !== '') {
 			tasks.push({text, done: false});
 			save();
@@ -418,6 +409,24 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 		}
 		hideEntry();
 	};
+
+	taskEntry.clutter_text.connectObject('text-changed', () => {
+		if (state.updatingEntry || !state.entryVisible)
+			return;
+		const analysis = analyzeTaskWords(taskEntry.text);
+		if (analysis.exceeded) {
+			state.updatingEntry = true;
+			try {
+				const prevPos = taskEntry.clutter_text.get_cursor_position();
+				const nextPos = prevPos < 0 ? -1 : Math.min(prevPos, analysis.clamped.length);
+				taskEntry.text = analysis.clamped;
+				taskEntry.clutter_text.set_cursor_position(nextPos);
+			} finally {
+				state.updatingEntry = false;
+			}
+		}
+		updateWordCount(analysis.words);
+	}, taskEntry);
 
 	addButton.connectObject('clicked', () => {
 		if (!state.entryVisible) {

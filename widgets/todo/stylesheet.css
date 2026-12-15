@@ -29,8 +29,6 @@
 .widget-action-button.widget-todo-add-button:active {
 	border-radius: 9999px;
 	padding: 0;
-	min-width: 0;
-	min-height: 0;
 }
 
 .widget-action-button.widget-todo-checkbox,
@@ -39,25 +37,24 @@
 .widget-action-button.widget-todo-checkbox:active {
 	border-radius: 9999px;
 	padding: 0;
-	min-width: 0;
-	min-height: 0;
-}
-
-.widget-action-button.widget-todo-checkbox-unchecked,
-.widget-action-button.widget-todo-checkbox-unchecked:hover,
-.widget-action-button.widget-todo-checkbox-unchecked:focus,
-.widget-action-button.widget-todo-checkbox-unchecked:active {
 	border-width: 1.5px;
 	border-style: solid;
 }
 
 .widget-todo-task-text {
 	opacity: 1;
+	min-width: 0;
 }
 
 .widget-todo-task-done,
 .widget-todo-empty {
 	opacity: 0.5;
+	min-width: 0;
+}
+
+.widget-todo-word-count {
+	opacity: 0.72;
+	font-weight: 500;
 }
 
 .widget-action-button.widget-todo-delete-button,
@@ -70,8 +67,6 @@
 .widget-action-button.widget-todo-confirm-button:active {
 	border-radius: 9999px;
 	padding: 0;
-	min-width: 0;
-	min-height: 0;
 }
 
 .widget-action-button.widget-todo-delete-button,
@@ -90,5 +85,6 @@
 	box-shadow: none;
 	padding: 2px 0;
 	margin: 0;
+	min-width: 0;
 	min-height: 0;
 }
