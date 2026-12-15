@@ -583,7 +583,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 	};
 
 	async function startEventStreams(ECal, EDataServer, cancellable, generation) {
-		const registry = await createSourceRegistry(EDataServer, cancellable);
+		const registry = state.registry ?? await createSourceRegistry(EDataServer, cancellable);
 		if (!content || generation !== state.generation || cancellable.is_cancelled()) {
 			return {hasCalendars: false, successfulCalendars: 0};
 		};
@@ -647,15 +647,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 			} else if (result.successfulCalendars === 0) {
 				showMessage(_('Couldn’t load events'), _('Open GNOME Calendar and check your calendar accounts.'));
 			} else if (state.events.size === 0) {
-				if (isPreview) {
-		showMessage(_('No upcoming events'), _('Nothing scheduled in the next 7 days.'));
-		content.connectObject('destroy', () => {
-			content = null;
-		}, content);
-		return;
-	};
-
-	showMessage(_('Loading events…'));
+				showMessage(_('Loading events…'));
 				scheduleEmptyState(generation);
 			} else {
 				publishGeneratedEvents(generation);

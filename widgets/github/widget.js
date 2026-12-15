@@ -2,13 +2,13 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
-import Soup from 'gi://Soup?version=3.0';
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
 import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
-import {getDataDir, loadJsonFromFileAsync, saveJsonToFile} from '../../utils/storage.js';
+import {getDataDir, loadJsonFromFileAsync, saveJsonToFileAsync} from '../../utils/storage.js';
+import {getSharedHttpSession} from '../../utils/http.js';
 import {cssColorToRgba} from '../../utils/colors.js';
 import {
 	profileUrlFor,
@@ -70,7 +70,7 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		requestGeneration: 0,
 		cancellable: new Gio.Cancellable(),
 	};
-	let session = isPreview ? null : new Soup.Session();
+	let session = isPreview ? null : getSharedHttpSession();
 	let latestByDate = new Map();
 
 	body.set_clip_to_allocation(true);
@@ -263,11 +263,12 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 				setStatus(isMini ? now.format('%H:%M') : _('Synced %s').format(now.format('%H:%M')));
 				latestByDate = byDate;
 				heatmap.renderMatrix(byDate);
-				saveJsonToFile(dataFilePath, {
+				saveJsonToFileAsync(dataFilePath, {
 					username: requestedUsername,
+					fetchedAt: Date.now(),
 					total: {parsed: yearTotal},
 					contributions: [...byDate.entries()].map(([date, count]) => ({date, count})),
-				});
+				}, state.cancellable);
 				renderContributionStats(byDate);
 			},
 			() => {
@@ -310,7 +311,7 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		state.requestGeneration++;
 		latestByDate = new Map();
 		badgeLabel.text = '';
-		saveJsonToFile(dataFilePath, {username});
+		saveJsonToFileAsync(dataFilePath, {username}, state.cancellable);
 		updateHeader();
 		heatmap.renderMatrix(new Map());
 		renderContributionStats(new Map());
@@ -349,14 +350,20 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 	}, mainBox);
 	usernameEntry.clutter_text.connectObject('key-focus-out', () => endEdit(false), mainBox);
 
-	if (!isPreview) {
-		state.timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, REFRESH_INTERVAL, () => {
+	const scheduleTimer = (delaySeconds = REFRESH_INTERVAL) => {
+		if (isPreview) return;
+		if (state.timerId) {
+			GLib.Source.remove(state.timerId);
+			state.timerId = null;
+		};
+		state.timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, Math.max(1, Math.ceil(delaySeconds)), () => {
+			state.timerId = null;
 			if (state.cancellable.is_cancelled() || mainBox.get_parent() !== body) {
-				state.timerId = null;
 				return GLib.SOURCE_REMOVE;
 			};
 			fetchContributions();
-			return GLib.SOURCE_CONTINUE;
+			scheduleTimer(REFRESH_INTERVAL);
+			return GLib.SOURCE_REMOVE;
 		});
 	};
 
@@ -372,7 +379,6 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		avatarWidget.disconnectObject(mainBox);
 		usernameEntry.clutter_text.disconnectObject(mainBox);
 		state.cancellable.cancel();
-		session?.abort();
 		session = null;
 		latestByDate.clear();
 		if (global.stage.get_key_focus() === usernameEntry) {
@@ -381,14 +387,14 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 	}, mainBox);
 
 	const loadContributionsCache = data => {
-		if (!data || !Array.isArray(data.contributions) || data.username !== username) return;
+		if (!data || !Array.isArray(data.contributions) || data.username !== username) return false;
 		const cached = new Map();
 		for (const d of data.contributions) {
 			if (d && typeof d.date === 'string') {
 				cached.set(d.date, Number(d.count) || 0);
 			};
 		};
-		if (cached.size === 0) return;
+		if (cached.size === 0) return false;
 
 		latestByDate = cached;
 		heatmap.renderMatrix(cached);
@@ -399,6 +405,8 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		badgeLabel.text = _('%s commits').format(formatCount(yearTotal));
 		setStatus(isMini ? _('Cached') : _('Cached offline'));
 		renderContributionStats(cached);
+		const fetchedAt = Number(data.fetchedAt);
+		return Number.isFinite(fetchedAt) ? Math.max(0, Date.now() - fetchedAt) : null;
 	};
 
 	heatmap.renderMatrix(null);
@@ -421,10 +429,16 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		};
 
 		if (username) {
-			loadContributionsCache(savedData);
-			fetchContributions();
+			const cacheAgeMs = loadContributionsCache(savedData);
+			const ttlMs = REFRESH_INTERVAL * 1000;
+			if (cacheAgeMs === false || cacheAgeMs === null || cacheAgeMs >= ttlMs) {
+				fetchContributions();
+				scheduleTimer(REFRESH_INTERVAL);
+			} else {
+				scheduleTimer((ttlMs - cacheAgeMs) / 1000);
+			};
 		} else if (!loadError) {
-			saveJsonToFile(dataFilePath, {username});
+			saveJsonToFileAsync(dataFilePath, {username}, state.cancellable);
 		};
 	}, state.cancellable);
 };

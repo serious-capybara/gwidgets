@@ -3,6 +3,7 @@ import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
 import {createCard} from './card.js';
 import {Controller} from './controller.js';
 import {clearPlaybackSnapshots} from './mprisState.js';
+import {clearLyricsCache} from './lyricsProvider.js';
 import {sessionBus, resetSessionBus} from './transport.js';
 import {SystemMediaControls} from './systemMediaControls.js';
 
@@ -26,6 +27,7 @@ export function cleanup() {
 	systemMediaControls?.destroy();
 	systemMediaControls = null;
 	clearPlaybackSnapshots();
+	clearLyricsCache();
 	resetSessionBus();
 };
 

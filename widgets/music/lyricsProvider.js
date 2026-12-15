@@ -2,6 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Soup from 'gi://Soup?version=3.0';
 import {warn} from '../../logger.js';
+import {getSharedHttpSession} from '../../utils/http.js';
 
 const LRCLIB_URL = 'https://lrclib.net/api/get';
 const LRCLIB_SEARCH_URL = 'https://lrclib.net/api/search';
@@ -450,9 +451,12 @@ export function lyricIndexAt(lines, ms) {
 	return found;
 };
 
+export function clearLyricsCache() {
+	LYRICS_CACHE.clear();
+};
+
 export class LyricsProvider {
 	constructor() {
-		this._session = new Soup.Session({user_agent: USER_AGENT, timeout: 15, idle_timeout: 15});
 		this._cancellable = null;
 		this._generation = 0;
 	};
@@ -469,7 +473,6 @@ export class LyricsProvider {
 
 	destroy() {
 		this.cancel();
-		this._session.abort();
 	};
 
 	async _queryPair(artist, title, seconds, cancellable, stale) {
@@ -553,8 +556,9 @@ export class LyricsProvider {
 	_request(url, cancellable) {
 		return new Promise(resolve => {
 			const message = Soup.Message.new('GET', url);
+			message.get_request_headers().append('User-Agent', USER_AGENT);
 
-			this._session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable, (session, result) => {
+			getSharedHttpSession().send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable, (session, result) => {
 				try {
 					const bytes = session.send_and_read_finish(result);
 					const text = new TextDecoder().decode(bytes.get_data() ?? new Uint8Array());

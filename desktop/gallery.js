@@ -2,7 +2,7 @@ import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {WidgetGallery} from '../widgetGallery.js';
-import {widgetCatalog} from './catalog.js';
+import {WIDGET_MODULES, preloadWidgetModules, widgetCatalog} from './catalog.js';
 
 
 export class DesktopGallery {
@@ -32,7 +32,10 @@ export class DesktopGallery {
 			onSettings: () => this._controller.openPreferences(),
 			getEditMode: () => this._controller.editMode,
 			canAdd: type => this._controller.canAddWidget(type),
-			onOpen: () => this._onGalleryOpen?.(),
+			onOpen: () => {
+				this._onGalleryOpen?.();
+				preloadWidgetModules(WIDGET_MODULES.map(entry => entry.type)).catch(() => {});
+			},
 		});
 		this._syncLauncher();
 		this._settings.connectObject('changed::edge-launcher-enabled', () => this._syncLauncher(), this);
@@ -54,9 +57,9 @@ export class DesktopGallery {
 		this._gallery.toggle();
 	};
 
-	setAccentColor(accent) {
+	setAccentColor(accent, rebuild = true) {
 		if (this._gallery) {
-			this._gallery.setAccentColor(accent);
+			this._gallery.setAccentColor(accent, rebuild);
 		};
 	};
 

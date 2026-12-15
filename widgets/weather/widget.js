@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
 import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
@@ -7,7 +8,7 @@ import {VERTICAL, boxOrientation} from '../../compatibility.js';
 
 import {OpenMeteoService, cacheTtlMs} from './openMeteo.js';
 import {GWeatherService} from './gweather.js';
-import {fullColorWeatherIcon} from './weatherIcons.js';
+import {fullColorWeatherIcon, clearWeatherIconCache} from './weatherIcons.js';
 
 export const type = 'weather';
 export const label = 'Weather';
@@ -30,17 +31,32 @@ export const weatherService = {
 	gweather: null,
 	locationName: null,
 	weather: null,
+	_stopTimerId: 0,
 
 	subscribe(callback, extensionSettings = null) {
-		if (this.listeners.size === 0) {
+		if (this._stopTimerId) {
+			GLib.Source.remove(this._stopTimerId);
+			this._stopTimerId = 0;
+		};
+		if (this.listeners.size === 0 && !this.openMeteo && !this.gweather) {
 			this.start(extensionSettings);
+		} else if (extensionSettings && !this.extensionSettings) {
+			this.extensionSettings = extensionSettings;
+			this.extensionSettings.connectObject(
+				`changed::${WEATHER_LOCATION_KEY}`, () => this.onLocationChanged(), this);
 		};
 		this.listeners.add(callback);
 		callback(this.weather, this.locationName);
 		return () => {
 			this.listeners.delete(callback);
-			if (this.listeners.size === 0) {
-				this.stop();
+			if (this.listeners.size === 0 && !this._stopTimerId) {
+				this._stopTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2000, () => {
+					this._stopTimerId = 0;
+					if (this.listeners.size === 0) {
+						this.stop();
+					};
+					return GLib.SOURCE_REMOVE;
+				});
 			};
 		};
 	},
@@ -54,16 +70,11 @@ export const weatherService = {
 		this.extensionSettings = extensionSettings;
 		this.extensionSettings?.connectObject(
 			`changed::${WEATHER_LOCATION_KEY}`, () => this.onLocationChanged(), this);
-
-		this.openMeteo = new OpenMeteoService(() => this.onSourceUpdate(this.openMeteo));
-		this.gweather = new GWeatherService(() => this.onSourceUpdate(this.gweather));
-		this.openMeteo.start();
-		this.gweather.start();
 		this.refresh();
 	},
 
 	hasSource() {
-		return this.openMeteo.hasLocation() || this.gweather.hasLocation();
+		return Boolean(this.openMeteo?.hasLocation() || this.gweather?.hasLocation());
 	},
 
 	onLocationChanged() {
@@ -89,7 +100,14 @@ export const weatherService = {
 	refresh(force = false) {
 		const query = this.locationQuery();
 		if (query) {
-			this.gweather.setActive(false);
+			if (this.gweather) {
+				this.gweather.destroy();
+				this.gweather = null;
+			};
+			if (!this.openMeteo) {
+				this.openMeteo = new OpenMeteoService(() => this.onSourceUpdate(this.openMeteo));
+				this.openMeteo.start();
+			};
 			if (this.openMeteo.setLocation(query)) {
 				this.weather = null;
 			};
@@ -97,7 +115,14 @@ export const weatherService = {
 			this.openMeteo.refresh(force);
 			return;
 		};
-		this.openMeteo.setLocation('');
+		if (this.openMeteo) {
+			this.openMeteo.destroy();
+			this.openMeteo = null;
+		};
+		if (!this.gweather) {
+			this.gweather = new GWeatherService(() => this.onSourceUpdate(this.gweather));
+			this.gweather.start();
+		};
 		if (this.gweather.setActive(true)) {
 			this.weather = null;
 		};
@@ -114,6 +139,10 @@ export const weatherService = {
 	},
 
 	stop() {
+		if (this._stopTimerId) {
+			GLib.Source.remove(this._stopTimerId);
+			this._stopTimerId = 0;
+		};
 		this.extensionSettings?.disconnectObject(this);
 		this.extensionSettings = null;
 		this.openMeteo?.destroy();
@@ -128,6 +157,7 @@ export function cleanup() {
 	weatherService.listeners.clear();
 	weatherService.weather = null;
 	weatherService.locationName = null;
+	clearWeatherIconCache();
 	temperatureState.clear();
 };
 

@@ -1,3 +1,4 @@
+import Cairo from 'gi://cairo';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
@@ -62,34 +63,100 @@ const AnalogClockFace = GObject.registerClass(
 			this._hands = this._dark ? [1, 1, 1] : [0.12, 0.11, 0.16];
 			this._centerDot = this._dark ? [0, 0, 0, 0.95] : [1, 1, 1, 0.95];
 			this._repaintTimeoutId = 0;
+			this._dialSurface = null;
+			this._dialWidth = 0;
+			this._dialHeight = 0;
+			this._isPreview = Boolean(isPreview);
 
-			if (!isPreview) {
-				this._repaintTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
-					if (!this.get_parent()) {
-						this._repaintTimeoutId = 0;
-						return GLib.SOURCE_REMOVE;
-					};
-
-					if (this.mapped) {
-						this.queue_repaint();
-					};
-					return GLib.SOURCE_CONTINUE;
-				});
+			if (!this._isPreview) {
 				this.connectObject('notify::mapped', () => {
 					if (this.mapped) {
 						this.queue_repaint();
+						this._scheduleRepaint();
+					} else {
+						this._stopRepaint();
 					};
 				}, this);
+				if (this.mapped) {
+					this._scheduleRepaint();
+				};
 			};
 
 			this.connectObject('destroy', this._onDestroy.bind(this), this);
 		};
 
-		_onDestroy() {
+		_stopRepaint() {
 			if (this._repaintTimeoutId) {
 				GLib.Source.remove(this._repaintTimeoutId);
 				this._repaintTimeoutId = 0;
 			};
+		};
+
+		_scheduleRepaint() {
+			if (this._isPreview || !this.mapped || this._repaintTimeoutId) return;
+			const delay = Math.max(50, 1000 - (Date.now() % 1000) + 20);
+			this._repaintTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+				this._repaintTimeoutId = 0;
+				if (!this.get_parent() || !this.mapped) return GLib.SOURCE_REMOVE;
+				this.queue_repaint();
+				this._scheduleRepaint();
+				return GLib.SOURCE_REMOVE;
+			});
+		};
+
+		_disposeDialSurface() {
+			this._dialSurface?.$dispose();
+			this._dialSurface = null;
+			this._dialWidth = 0;
+			this._dialHeight = 0;
+		};
+
+		_ensureDialSurface(width, height, clockRadius) {
+			if (this._dialSurface && this._dialWidth === width && this._dialHeight === height) {
+				return this._dialSurface;
+			};
+			this._disposeDialSurface();
+			const surface = new Cairo.ImageSurface(Cairo.Format.ARGB32, width, height);
+			const dialCr = new Cairo.Context(surface);
+			const size = Math.min(width, height);
+			const s = size / 220;
+			const inset = clamp(Math.round(size * 0.075), 4, 24);
+			const centerX = width / 2;
+			const centerY = height / 2;
+			const halfW = Math.max(8, width / 2 - inset);
+			const halfH = Math.max(8, height / 2 - inset);
+			const marks = this._marks;
+
+			roundedRectangle(dialCr, 0, 0, width, height, clockRadius);
+			dialCr.clip();
+			dialCr.setLineCap(1);
+
+			for (const {dx, dy, major} of CLOCK_TICKS) {
+				const tickLength = clamp((major ? 14 : 7) * s, major ? 4 : 2, major ? 28 : 14);
+				const edgeDistance = Math.min(
+					halfW / Math.max(1e-4, Math.abs(dx)),
+					halfH / Math.max(1e-4, Math.abs(dy))
+				);
+				const lineWidth = major ? Math.max(1.2, 2.2 * s) : Math.max(0.7, 1.0 * s);
+				const outer = edgeDistance + lineWidth;
+				const inner = outer - tickLength;
+
+				dialCr.moveTo(centerX + dx * inner, centerY + dy * inner);
+				dialCr.lineTo(centerX + dx * outer, centerY + dy * outer);
+				dialCr.setLineWidth(lineWidth);
+				dialCr.setSourceRGBA(...marks, major ? 0.54 : 0.26);
+				dialCr.stroke();
+			};
+			dialCr.$dispose();
+			this._dialSurface = surface;
+			this._dialWidth = width;
+			this._dialHeight = height;
+			return surface;
+		};
+
+		_onDestroy() {
+			this._stopRepaint();
+			this._disposeDialSurface();
 		};
 
 		vfunc_repaint() {
@@ -114,30 +181,16 @@ const AnalogClockFace = GObject.registerClass(
 			const hour = now.getHours() % 12;
 			const minute = now.getMinutes();
 			const second = now.getSeconds();
-			const marks = this._marks;
 			const hands = this._hands;
 			const centerDot = this._centerDot;
+
+			const dial = this._ensureDialSurface(width, height, clockRadius);
+			cr.setSourceSurface(dial, 0, 0);
+			cr.paint();
 
 			roundedRectangle(cr, 0, 0, width, height, clockRadius);
 			cr.clip();
 			cr.setLineCap(1);
-
-			for (const {dx, dy, major} of CLOCK_TICKS) {
-				const tickLength = clamp((major ? 14 : 7) * s, major ? 4 : 2, major ? 28 : 14);
-				const edgeDistance = Math.min(
-					halfW / Math.max(1e-4, Math.abs(dx)),
-					halfH / Math.max(1e-4, Math.abs(dy))
-				);
-				const lineWidth = major ? Math.max(1.2, 2.2 * s) : Math.max(0.7, 1.0 * s);
-				const outer = edgeDistance + lineWidth;
-				const inner = outer - tickLength;
-
-				cr.moveTo(centerX + dx * inner, centerY + dy * inner);
-				cr.lineTo(centerX + dx * outer, centerY + dy * outer);
-				cr.setLineWidth(lineWidth);
-				cr.setSourceRGBA(...marks, major ? 0.54 : 0.26);
-				cr.stroke();
-			};
 
 			const drawHand = (angle, length, handWidth, red, green, blue, alpha = 1) => {
 				cr.moveTo(centerX, centerY);

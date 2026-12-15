@@ -151,13 +151,14 @@ async function readUPowerDevices(cancellable) {
 		const reply = await busCall('org.freedesktop.UPower', '/org/freedesktop/UPower',
 			'org.freedesktop.UPower', 'EnumerateDevices', null, cancellable);
 		const [paths] = reply.deep_unpack();
-		const replies = await Promise.all(paths.map(path => busCall('org.freedesktop.UPower', path,
+		const settled = await Promise.allSettled(paths.map(path => busCall('org.freedesktop.UPower', path,
 			'org.freedesktop.DBus.Properties', 'GetAll',
 			new GLib.Variant('(s)', ['org.freedesktop.UPower.Device']), cancellable)));
 		const devices = [];
 
-		for (const deviceReply of replies) {
-			const [props] = deviceReply.deep_unpack();
+		for (const result of settled) {
+			if (result.status !== 'fulfilled') continue;
+			const [props] = result.value.deep_unpack();
 
 			if (!isBatteryLike(props)) {
 				continue;
@@ -270,49 +271,68 @@ export const batteryService = {
 	lastSignature: null,
 	signalIds: [],
 	timerId: 0,
+	_debounceId: 0,
+	_stopTimerId: 0,
 	cancellable: null,
 	updating: false,
 	refreshAgain: false,
 
 	subscribe(callback) {
-		if (this.listeners.size === 0) {
+		if (this._stopTimerId) {
+			GLib.Source.remove(this._stopTimerId);
+			this._stopTimerId = 0;
+		};
+		const starting = this.listeners.size === 0 && !this.cancellable;
+		if (starting) {
 			this.start();
 		};
 		this.listeners.add(callback);
-		callback(this.devices);
+		if (!starting || this.lastSignature !== null) {
+			callback(this.devices);
+		};
 		return () => {
 			this.listeners.delete(callback);
-			if (this.listeners.size === 0) {
-				this.stop();
+			if (this.listeners.size === 0 && !this._stopTimerId) {
+				this._stopTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2000, () => {
+					this._stopTimerId = 0;
+					if (this.listeners.size === 0) {
+						this.stop();
+					};
+					return GLib.SOURCE_REMOVE;
+				});
 			};
 		};
 	},
 
+	_scheduleRefresh() {
+		if (!this.cancellable || this._debounceId) return;
+		this._debounceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
+			this._debounceId = 0;
+			this.refresh();
+			return GLib.SOURCE_REMOVE;
+		});
+	},
+
 	start() {
 		this.cancellable = new Gio.Cancellable();
-		const refresh = () => this.refresh();
-		const refreshBlueZ = (_connection, _sender, _path, _iface, _signal, parameters) => {
-			const [iface] = parameters.deep_unpack();
-			if (['org.bluez.Device1', 'org.bluez.Battery1'].includes(iface)) {
-				this.refresh();
-			};
-		};
+		const scheduleRefresh = () => this._scheduleRefresh();
 		const bus = Gio.DBus.system;
 		const subscribe = (name, iface, signal, path, arg, callback) =>
 			bus.signal_subscribe(name, iface, signal, path, arg, Gio.DBusSignalFlags.NONE, callback);
 		this.signalIds = [
-			subscribe('org.freedesktop.UPower', 'org.freedesktop.UPower', 'DeviceAdded', '/org/freedesktop/UPower', null, refresh),
-			subscribe('org.freedesktop.UPower', 'org.freedesktop.UPower', 'DeviceRemoved', '/org/freedesktop/UPower', null, refresh),
-			subscribe('org.freedesktop.UPower', 'org.freedesktop.DBus.Properties', 'PropertiesChanged', null, 'org.freedesktop.UPower.Device', refresh),
-			subscribe('org.bluez', 'org.freedesktop.DBus.ObjectManager', 'InterfacesAdded', '/', null, refresh),
-			subscribe('org.bluez', 'org.freedesktop.DBus.ObjectManager', 'InterfacesRemoved', '/', null, refresh),
-			subscribe('org.bluez', 'org.freedesktop.DBus.Properties', 'PropertiesChanged', null, null, refreshBlueZ),
-    ];
+			subscribe('org.freedesktop.UPower', 'org.freedesktop.UPower', 'DeviceAdded', '/org/freedesktop/UPower', null, scheduleRefresh),
+			subscribe('org.freedesktop.UPower', 'org.freedesktop.UPower', 'DeviceRemoved', '/org/freedesktop/UPower', null, scheduleRefresh),
+			subscribe('org.freedesktop.UPower', 'org.freedesktop.DBus.Properties', 'PropertiesChanged', null, 'org.freedesktop.UPower.Device', scheduleRefresh),
+			subscribe('org.bluez', 'org.freedesktop.DBus.ObjectManager', 'InterfacesAdded', '/', null, scheduleRefresh),
+			subscribe('org.bluez', 'org.freedesktop.DBus.ObjectManager', 'InterfacesRemoved', '/', null, scheduleRefresh),
+			subscribe('org.bluez', 'org.freedesktop.DBus.Properties', 'PropertiesChanged', null, 'org.bluez.Battery1', scheduleRefresh),
+			subscribe('org.bluez', 'org.freedesktop.DBus.Properties', 'PropertiesChanged', null, 'org.bluez.Device1', scheduleRefresh),
+		];
 
-    if (this.timerId) {
-      GLib.Source.remove(this.timerId);
-      this.timerId = 0
-    };
+		if (this.timerId) {
+			GLib.Source.remove(this.timerId);
+			this.timerId = 0;
+		};
 
 		this.timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 120, () => {
 			this.refresh();
@@ -357,6 +377,14 @@ export const batteryService = {
 	},
 
 	stop() {
+		if (this._stopTimerId) {
+			GLib.Source.remove(this._stopTimerId);
+			this._stopTimerId = 0;
+		};
+		if (this._debounceId) {
+			GLib.Source.remove(this._debounceId);
+			this._debounceId = 0;
+		};
 		this.cancellable?.cancel();
 		this.cancellable = null;
 		if (this.timerId) {

@@ -83,7 +83,7 @@ export function saveJsonToFile(filePath, data) {
 	};
 
 	try {
-		const bytes = new TextEncoder().encode(JSON.stringify(data, null, 2));
+		const bytes = new TextEncoder().encode(JSON.stringify(data));
 		file.replace_contents(bytes, null, false, Gio.FileCreateFlags.PRIVATE, null);
 		setMode(filePath, FILE_MODE);
 		return true;
@@ -91,6 +91,45 @@ export function saveJsonToFile(filePath, data) {
 		console.error(`Error saving JSON to ${filePath}: ${error}`);
 		return false;
 	};
+};
+
+export function saveJsonToFileAsync(filePath, data, cancellable = null) {
+	const file = Gio.File.new_for_path(filePath);
+	const parent = file.get_parent();
+	if (parent && !ensureDirectory(parent.get_path())) {
+		return Promise.resolve(false);
+	};
+
+	let bytes;
+	try {
+		bytes = new GLib.Bytes(new TextEncoder().encode(JSON.stringify(data)));
+	} catch (error) {
+		console.error(`Error encoding JSON for ${filePath}: ${error}`);
+		return Promise.resolve(false);
+	};
+
+	return new Promise(resolve => {
+		file.replace_contents_bytes_async(
+			bytes,
+			null,
+			false,
+			Gio.FileCreateFlags.PRIVATE,
+			cancellable,
+			(source, result) => {
+				try {
+					source.replace_contents_finish(result);
+					setMode(filePath, FILE_MODE);
+					resolve(true);
+				} catch (error) {
+					if (!(error instanceof GLib.Error &&
+						error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))) {
+						console.error(`Error saving JSON to ${filePath}: ${error}`);
+					};
+					resolve(false);
+				};
+			}
+		);
+	});
 };
 
 export function cleanup() {

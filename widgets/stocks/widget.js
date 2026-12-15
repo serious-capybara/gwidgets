@@ -2,7 +2,6 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
-import Soup from 'gi://Soup?version=3.0';
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
 import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
@@ -11,8 +10,9 @@ import {
 	getDataDir,
 	loadJsonFromFileAsync,
 	safeStorageId,
-	saveJsonToFile,
+	saveJsonToFileAsync,
 } from '../../utils/storage.js';
+import {getSharedHttpSession} from '../../utils/http.js';
 import {parseCssColor} from '../../utils/colors.js';
 import {
 	REFRESH_SECONDS,
@@ -149,12 +149,7 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 		quotes: new Map(),
 		timerId: 0,
 	};
-	let session = isPreview
-		? null
-		: new Soup.Session({
-			timeout: 20,
-			user_agent: 'GNOME-Shell-Stocks-Widget/1.0',
-		});
+	let session = isPreview ? null : getSharedHttpSession();
 	const rows = new Map();
 	const content = new St.BoxLayout({
 		...VERTICAL,
@@ -229,7 +224,9 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 			'Waiting for quote',
 			'widget-stocks-name',
 			`color: ${theme.muted}; font-size: ${layout.nameFont}px;`);
-		const sparkline = createSparkline(layout.sparkWidth, layout.sparkHeight, flatColor);
+		const sparkline = layout.showSparkline
+			? createSparkline(layout.sparkWidth, layout.sparkHeight, flatColor)
+			: null;
 		const valueBox = new St.BoxLayout({
 			...VERTICAL,
 			style_class: 'widget-stocks-value-box',
@@ -254,10 +251,8 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 		valueBox.add_child(valueLabel);
 		valueBox.add_child(changeLabel);
 		row.add_child(identity);
-		if (layout.showSparkline) {
+		if (sparkline) {
 			row.add_child(sparkline);
-		} else {
-			sparkline.hide();
 		};
 		row.add_child(valueBox);
 		list.add_child(row);
@@ -288,10 +283,16 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 			actors.nameLabel.text = quote.name;
 			actors.valueLabel.text = formatValue(quote.value);
 			actors.changeLabel.text = formatChange(quote.change, quote.changePercent);
-			actors.changeLabel.style = `color: ${color}; font-size: ${layout.changeFont}px;`;
-			actors.sparkline._stockValues = quote.closes;
-			actors.sparkline._stockColor = colorComponents(color);
-			actors.sparkline.queue_repaint();
+			const nextStyle = `color: ${color}; font-size: ${layout.changeFont}px;`;
+			if (actors.lastStyle !== nextStyle) {
+				actors.lastStyle = nextStyle;
+				actors.changeLabel.style = nextStyle;
+			};
+			if (actors.sparkline) {
+				actors.sparkline._stockValues = quote.closes;
+				actors.sparkline._stockColor = colorComponents(color);
+				actors.sparkline.queue_repaint();
+			};
 		};
 	};
 
@@ -325,10 +326,10 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 
 		const savedAt = preservedUpdatedAt ?? Date.now();
 		if (received.size > 0) {
-			saveJsonToFile(cachePath, {
+			saveJsonToFileAsync(cachePath, {
 				updatedAt: savedAt,
 				quotes: Object.fromEntries(state.quotes),
-			});
+			}, state.cancellable);
 			setStatus(failures > 0
 				? 'Updated partially'
 				: `Updated ${new Date(Date.now()).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}`);
@@ -366,7 +367,6 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 			state.timerId = 0;
 		};
 		state.cancellable.cancel();
-		session?.abort();
 		session = null;
 		rows.clear();
 		state.quotes.clear();

@@ -200,7 +200,7 @@ export class DesktopLayout {
 		const serialized = this._settings.get_string(LAYOUT_KEY);
 		this._appliedGap = this.widgetGap;
 		this._appliedMargin = this.edgeMargin;
-		this.widgets = this._loadWidgets();
+		this.widgets = this._loadWidgets(serialized);
 		if (!serialized) {
 			this.save();
 		} else {
@@ -309,8 +309,7 @@ export class DesktopLayout {
 			});
 	};
 
-	_loadWidgets() {
-		const serialized = this._settings.get_string(LAYOUT_KEY);
+	_loadWidgets(serialized = this._settings.get_string(LAYOUT_KEY)) {
 		try {
 			return serialized ? this._parseWidgets(serialized) : cloneDefaultWidgets(this.widgetGap, this.edgeMargin);
 		} catch {

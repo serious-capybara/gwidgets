@@ -1,9 +1,11 @@
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
+import {loadScaledImageContentAsync} from '../../utils/scaledImage.js';
 import {HORIZONTAL, VERTICAL, createBlurEffect} from '../../compatibility.js';
 import {warn} from '../../logger.js';
 import {parseCssColor} from '../../utils/colors.js';
@@ -49,28 +51,24 @@ function safeArtworkUri(value) {
 	};
 };
 
-function artworkActor(uri, width, height, styleClass, radius = 0, opacity = 135) {
+function createBackdropActor(content, uri, width, height, opacity = 135) {
 	try {
 		const actor = new St.Widget({
-			style_class: styleClass,
-			style: `background-image: url(${JSON.stringify(uri)});${radius > 0 ? ` border-radius: ${radius}px;` : ''}`,
-			x_expand: true,
-			y_expand: true,
-			x_align: Clutter.ActorAlign.FILL,
-			y_align: Clutter.ActorAlign.FILL,
+			style_class: 'widget-music-backdrop-art',
+			style: content ? '' : `background-image: url(${JSON.stringify(uri)});`,
+			x_expand: false,
+			y_expand: false,
+			opacity,
 		});
-
-		actor.set_size(Math.round(width), Math.round(height));
-		if (styleClass === 'widget-music-backdrop-art') {
-			actor.x_expand = false;
-			actor.y_expand = false;
-			actor.opacity = opacity;
-			actor.add_effect(createBlurEffect({
-				brightness: 1,
-				radius: Math.max(24, Math.min(46, Math.round(Math.min(width, height) * 0.14))),
-				mode: Shell.BlurMode.ACTOR,
-			}));
+		if (content) {
+			actor.set_content(content);
 		};
+		actor.set_size(Math.round(width), Math.round(height));
+		actor.add_effect(createBlurEffect({
+			brightness: 1,
+			radius: Math.max(24, Math.min(46, Math.round(Math.min(width, height) * 0.14))),
+			mode: Shell.BlurMode.ACTOR,
+		}));
 		return actor;
 	} catch (error) {
 		warn('music-artwork', `Could not load artwork ${uri}: ${error.message}`);
@@ -290,23 +288,80 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	card.cover = new MusicGlyph('cover-emblem', emblemSize, colors.foreground, 0.78);
 	card.coverBox.add_child(card.cover);
 
-	card.refreshArtwork = function () {
-		const uri = card._artUri;
-		const coverActor = uri && cover > 0 ? artworkActor(uri, cover, cover, 'widget-music-cover-art', coverRadius) : null;
-		const backdropAlpha = theme.blur ? 70 : 135;
-		const backdropActor = uri && card._backgroundEnabled
-			? artworkActor(uri, width + backdropInset * 2, height + backdropInset * 2, 'widget-music-backdrop-art', 0, backdropAlpha)
-			: null;
-		if (backdropActor) {
-			backdropActor.set_position(-backdropInset, -backdropInset);
-		};
+	let artworkCancellable = null;
+	let backdropToken = 0;
 
-		card.coverArt = replaceActor(card.coverBox, card.coverArt, coverActor);
-		card.backdropArt = replaceActor(card.backdrop, card.backdropArt, backdropActor);
-		card.cover.visible = !card.coverArt;
+	const syncBackdropVisibility = () => {
 		card.backdrop.visible = Boolean(card.backdropArt);
 		card.tint.visible = Boolean(card.backdropArt);
 		card.ambientTint.visible = !card.backdropArt && !theme.blur;
+	};
+
+	const refreshCoverArtwork = () => {
+		const uri = card._artUri;
+		let coverActor = null;
+		if (uri && cover > 0) {
+			try {
+				coverActor = new St.Widget({
+					style_class: 'widget-music-cover-art',
+					style: `background-image: url(${JSON.stringify(uri)}); border-radius: ${coverRadius}px;`,
+					x_expand: true,
+					y_expand: true,
+					x_align: Clutter.ActorAlign.FILL,
+					y_align: Clutter.ActorAlign.FILL,
+				});
+				coverActor.set_size(Math.round(cover), Math.round(cover));
+			} catch (error) {
+				warn('music-artwork', `Could not load cover artwork ${uri}: ${error.message}`);
+			};
+		};
+		card.coverArt = replaceActor(card.coverBox, card.coverArt, coverActor);
+		card.cover.visible = !card.coverArt;
+	};
+
+	const refreshBackdropArtwork = () => {
+		artworkCancellable?.cancel();
+		const uri = card._artUri;
+		const token = ++backdropToken;
+		if (!uri || !card._backgroundEnabled) {
+			artworkCancellable = null;
+			card.backdropArt = replaceActor(card.backdrop, card.backdropArt, null);
+			syncBackdropVisibility();
+			return;
+		};
+
+		const backdropW = width + backdropInset * 2;
+		const backdropH = height + backdropInset * 2;
+		const backdropAlpha = theme.blur ? 70 : 135;
+
+		if (uri.startsWith('file://')) {
+			const cancellable = new Gio.Cancellable();
+			artworkCancellable = cancellable;
+			loadScaledImageContentAsync(
+				uri,
+				Math.max(1, Math.round(backdropW * 0.5)),
+				Math.max(1, Math.round(backdropH * 0.5)),
+				cancellable
+			).then(content => {
+				if (cancellable.is_cancelled() || token !== backdropToken || !card.backdrop) return;
+				const actor = createBackdropActor(content, uri, backdropW, backdropH, backdropAlpha);
+				if (actor) actor.set_position(-backdropInset, -backdropInset);
+				card.backdropArt = replaceActor(card.backdrop, card.backdropArt, actor);
+				syncBackdropVisibility();
+			}).catch(() => {});
+			return;
+		};
+
+		artworkCancellable = null;
+		const backdropActor = createBackdropActor(null, uri, backdropW, backdropH, backdropAlpha);
+		if (backdropActor) backdropActor.set_position(-backdropInset, -backdropInset);
+		card.backdropArt = replaceActor(card.backdrop, card.backdropArt, backdropActor);
+		syncBackdropVisibility();
+	};
+
+	card.refreshArtwork = function () {
+		refreshCoverArtwork();
+		refreshBackdropArtwork();
 	};
 
 	card.showArt = function (artUrl) {
@@ -320,7 +375,7 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		const next = Boolean(enabled);
 		if (next === card._backgroundEnabled) return;
 		card._backgroundEnabled = next;
-		card.refreshArtwork();
+		refreshBackdropArtwork();
 	};
 
 	const centeredText = mode === 'portrait' || mode === 'tiny';
@@ -599,6 +654,9 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	};
 
 	card.destroy = () => {
+		backdropToken++;
+		artworkCancellable?.cancel();
+		artworkCancellable = null;
 		card.lyricsView?.destroy();
 	};
 

@@ -24,10 +24,8 @@ import {
 } from './mprisState.js';
 import {LyricsController} from './lyricsController.js';
 
-const LYRICS_TICK_MS = 70;
+const LYRICS_TICK_MS = 100;
 const PLAYBACK_TICK_MS = 250;
-const IDLE_TICK_MS = 4000;
-const IDLE_PLAYER_SCAN_US = 12000000;
 const LOOP_CYCLE = ['None', 'Playlist', 'Track'];
 
 export class Controller {
@@ -81,9 +79,29 @@ export class Controller {
 			onSeekCommit: target => this._seekToPosition(target),
 		});
 		this._bindBackgroundSetting();
+		this._bindMappedState();
 		if (takeLyricsModeSnapshot(this._widgetId)) {
 			this._card?.setLyricsMode?.(true);
 		};
+	};
+
+	_bindMappedState() {
+		const container = this._card?.container;
+		if (!container) return;
+		container.connectObject('notify::mapped', () => {
+			if (this._cancellable.is_cancelled() || !this._card) return;
+			if (container.mapped) {
+				if (this._name) {
+					this._syncStatus();
+					this._syncPosition(true);
+				};
+				this._render();
+				this._ensureTimer();
+			} else {
+				this._clearTimer('_timerId');
+				this._timerInterval = 0;
+			};
+		}, this);
 	};
 
 	get _lyrics() {
@@ -102,7 +120,7 @@ export class Controller {
 	};
 
 	_desiredTickMs() {
-		if (!this._playing) return IDLE_TICK_MS;
+		if (!this._playing || !this._card?.container?.mapped) return 0;
 		if (this._card?.isLyricsMode() && this._lyricsCtrl.synced) return LYRICS_TICK_MS;
 		return PLAYBACK_TICK_MS;
 	};
@@ -139,7 +157,6 @@ export class Controller {
 
 		this._renderEmpty();
 		this._ensureTimer();
-		this._scheduleRelisten(5000);
 	};
 
 	_installNameOwnerWatch() {
@@ -193,7 +210,9 @@ export class Controller {
 				this._resetPlayerState();
 				this._renderEmpty();
 				this._ensureTimer();
-				this._scheduleRelisten(wasRemote ? 350 : 2000);
+				if (wasRemote) {
+					this._scheduleRelisten(350);
+				};
 			},
 		});
 	};
@@ -227,14 +246,20 @@ export class Controller {
 
 	_ensureTimer() {
 		const desired = this._desiredTickMs();
+		if (!desired) {
+			this._clearTimer('_timerId');
+			this._timerInterval = 0;
+			return;
+		};
 		if (this._timerId && this._timerInterval === desired) return;
 
 		this._clearTimer('_timerId');
 		this._timerInterval = desired;
 
 		this._timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, desired, () => {
-			if (this._cancellable.is_cancelled() || !this._card) {
+			if (this._cancellable.is_cancelled() || !this._card || !this._playing || !this._card.container?.mapped) {
 				this._timerId = 0;
+				this._timerInterval = 0;
 				return GLib.SOURCE_REMOVE;
 			};
 
@@ -251,11 +276,6 @@ export class Controller {
 				this._optimisticUntil = 0;
 				optimisticCleared = true;
 				this._syncStatus();
-			};
-
-			if (nowUs - this._lastPlayerScan > IDLE_PLAYER_SCAN_US) {
-				this._lastPlayerScan = nowUs;
-				this._reconsider();
 			};
 
 			if (this._playing || optimisticCleared) {
@@ -568,6 +588,7 @@ export class Controller {
 		this._controls?.destroy();
 		this._controls = null;
 		this._watcher.destroy();
+		this._card?.container?.disconnectObject(this);
 		this._settings?.disconnectObject(this);
 		this._lyricsCtrl.destroy();
 		this._transport.destroy();

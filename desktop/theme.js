@@ -45,36 +45,50 @@ export class DesktopTheme {
 	constructor(settings) {
 		this._layoutSettings = settings;
 		this._interfaceSettings = null;
-		this._bmsBridge = new BlurMyShellBridge();
+		this._bmsBridge = null;
 		this._changeTimerId = 0;
 		this._onChanged = null;
+		this._onAccentChanged = null;
 	};
 
 	enable(onChanged, onAccentChanged) {
 		this._onChanged = onChanged;
+		this._onAccentChanged = onAccentChanged;
 		const scheduleChange = () => this._scheduleChanged();
 		this._interfaceSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
 		this._interfaceSettings.connectObject('changed::color-scheme', scheduleChange, this);
 
 		if (hasSetting(this._interfaceSettings, 'accent-color')) {
-			this._interfaceSettings.connectObject('changed::accent-color', () => {
-				scheduleChange();
-				onAccentChanged(this.accent);
-			}, this);
+			this._interfaceSettings.connectObject('changed::accent-color', scheduleChange, this);
 		};
 		this._layoutSettings.connectObject(
 			'changed::style-border-radius', scheduleChange,
 			'changed::style-background-blur', scheduleChange,
 			'changed::style-theme-mode', scheduleChange,
-			'changed::style-blur-my-shell-sync', scheduleChange,
+			'changed::style-blur-my-shell-sync', () => {
+				this._syncBmsBridge();
+				scheduleChange();
+			},
 			this);
 		if (hasSetting(this._layoutSettings, 'style-widget-stroke')) {
 			this._layoutSettings.connectObject('changed::style-widget-stroke', scheduleChange, this);
 		};
-		this._bmsBridge.enable(() => {
-			if (this._isBmsSyncEnabled())
-				scheduleChange();
-		});
+		this._syncBmsBridge();
+	};
+
+	_syncBmsBridge() {
+		if (this._isBmsSyncEnabled()) {
+			if (!this._bmsBridge) {
+				this._bmsBridge = new BlurMyShellBridge();
+				this._bmsBridge.enable(() => {
+					if (this._isBmsSyncEnabled())
+						this._scheduleChanged();
+				});
+			};
+		} else if (this._bmsBridge) {
+			this._bmsBridge.destroy();
+			this._bmsBridge = null;
+		};
 	};
 
 	_scheduleChanged() {
@@ -83,6 +97,7 @@ export class DesktopTheme {
 		};
 		this._changeTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 60, () => {
 			this._changeTimerId = 0;
+			this._onAccentChanged?.(this.accent);
 			this._onChanged?.();
 			return GLib.SOURCE_REMOVE;
 		});
@@ -94,7 +109,9 @@ export class DesktopTheme {
 			this._changeTimerId = 0;
 		};
 		this._onChanged = null;
-		this._bmsBridge.destroy();
+		this._onAccentChanged = null;
+		this._bmsBridge?.destroy();
+		this._bmsBridge = null;
 		this._interfaceSettings?.disconnectObject(this);
 		this._layoutSettings.disconnectObject(this);
 		this._interfaceSettings = null;
@@ -113,7 +130,7 @@ export class DesktopTheme {
 	current() {
 		const dark = darkStyleEnabled(this._interfaceSettings, this._layoutSettings);
 		const syncBms = this._isBmsSyncEnabled();
-		const bmsState = syncBms ? this._bmsBridge.state(dark) : null;
+		const bmsState = syncBms && this._bmsBridge ? this._bmsBridge.state(dark) : null;
 		const blur = syncBms && bmsState?.installed
 			? bmsState.blur
 			: this._layoutSettings.get_boolean('style-background-blur');

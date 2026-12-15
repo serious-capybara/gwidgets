@@ -21,6 +21,7 @@ const FLATPAK_KEYFILE_PATH = GLib.build_filenamev([
 
 let GWeather = null;
 let gweatherPromise = null;
+const schemaCache = new Map();
 
 async function ensureGWeather() {
 	if (GWeather) {
@@ -40,32 +41,11 @@ async function ensureGWeather() {
 	return gweatherPromise;
 };
 
-function findSchema(schemaId) {
-	const defaultSource = Gio.SettingsSchemaSource.get_default();
-	let schema = defaultSource.lookup(schemaId, true);
-
-	for (const dir of FLATPAK_SCHEMA_DIRS) {
-		if (schema) {
-			break;
-		};
-
-		if (!GLib.file_test(GLib.build_filenamev([dir, 'gschemas.compiled']), GLib.FileTest.EXISTS)) {
-			continue;
-		};
-
-		try {
-			schema = Gio.SettingsSchemaSource.new_from_directory(dir, defaultSource, false)
-				.lookup(schemaId, true);
-		} catch (error) {
-			warn('weather-gnome-schema', `Could not load ${schemaId} schema from ${dir}: ${error.message}`);
-		};
+function lookupSchemaInFlatpakDirs(schemaId, defaultSource) {
+	const key = `flatpak:${schemaId}`;
+	if (schemaCache.has(key)) {
+		return schemaCache.get(key);
 	};
-
-	return schema;
-};
-
-function findFlatpakSchema(schemaId) {
-	const defaultSource = Gio.SettingsSchemaSource.get_default();
 
 	for (const dir of FLATPAK_SCHEMA_DIRS) {
 		if (!GLib.file_test(GLib.build_filenamev([dir, 'gschemas.compiled']), GLib.FileTest.EXISTS)) {
@@ -76,6 +56,7 @@ function findFlatpakSchema(schemaId) {
 			const schema = Gio.SettingsSchemaSource.new_from_directory(dir, defaultSource, false)
 				.lookup(schemaId, true);
 			if (schema) {
+				schemaCache.set(key, schema);
 				return schema;
 			};
 		} catch (error) {
@@ -83,15 +64,33 @@ function findFlatpakSchema(schemaId) {
 		};
 	};
 
-	return findSchema(schemaId);
+	schemaCache.set(key, null);
+	return null;
+};
+
+function findSchema(schemaId) {
+	if (schemaCache.has(schemaId)) {
+		return schemaCache.get(schemaId);
+	};
+
+	const defaultSource = Gio.SettingsSchemaSource.get_default();
+	const schema = defaultSource.lookup(schemaId, true) ?? lookupSchemaInFlatpakDirs(schemaId, defaultSource);
+	schemaCache.set(schemaId, schema);
+	return schema;
+};
+
+function findFlatpakSchema(schemaId) {
+	const defaultSource = Gio.SettingsSchemaSource.get_default();
+	return lookupSchemaInFlatpakDirs(schemaId, defaultSource) ?? findSchema(schemaId);
 };
 
 function loadGnomeWeatherConfig() {
 	const defaultSource = Gio.SettingsSchemaSource.get_default();
 	const hostSchema = defaultSource.lookup(GNOME_WEATHER_SCHEMA, true);
+	let hostSettings = null;
 
 	if (hostSchema?.has_key(LOCATIONS_KEY)) {
-		const hostSettings = new Gio.Settings({settings_schema: hostSchema});
+		hostSettings = new Gio.Settings({settings_schema: hostSchema});
 		if (hostSettings.get_value(LOCATIONS_KEY).n_children() > 0) {
 			const unitSchema = defaultSource.lookup(GWEATHER4_SCHEMA, true);
 			const unitSettings = unitSchema?.has_key(TEMP_UNIT_KEY)
@@ -114,12 +113,12 @@ function loadGnomeWeatherConfig() {
 		};
 	};
 
-	if (hostSchema?.has_key(LOCATIONS_KEY)) {
+	if (hostSettings) {
 		const unitSchema = defaultSource.lookup(GWEATHER4_SCHEMA, true);
 		const unitSettings = unitSchema?.has_key(TEMP_UNIT_KEY)
 			? new Gio.Settings({settings_schema: unitSchema})
 			: null;
-		return {settings: new Gio.Settings({settings_schema: hostSchema}), unitSettings, isFlatpak: false};
+		return {settings: hostSettings, unitSettings, isFlatpak: false};
 	};
 
 	const fallbackSchema = findSchema(GNOME_WEATHER_SCHEMA);
@@ -462,13 +461,13 @@ export class GWeatherService {
 			return;
 		};
 
+		const generation = this._generation;
 		await ensureGWeather();
-		if (!this._active) {
+		if (!this._active || generation !== this._generation) {
 			return;
 		};
 
 		if (force) {
-			this._bindSettings();
 			this._locationKey = null;
 		};
 

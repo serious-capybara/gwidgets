@@ -19,6 +19,7 @@ const PHOTO_CACHE_TTL_MS = 60 * 1000;
 const ENUMERATE_BATCH_SIZE = 64;
 
 const poolCache = new Map();
+const inFlightScans = new Map();
 const activeAssignments = new Map();
 const rememberedPaths = new Map();
 
@@ -389,18 +390,33 @@ export async function loadPhotoPoolsAsync(settings, {widgetId = null, force = fa
 		return cached.pools;
 	};
 
-	const pools = entries.length > 0
-		? await scanCustomEntriesAsync(entries, cancellable)
-		: await scanDefaultDirectoriesAsync(cancellable);
-
-	if (!cancellable?.is_cancelled()) {
-		poolCache.set(configKey, {
-			time: Date.now(),
-			pools,
-		});
+	if (!force && inFlightScans.has(configKey)) {
+		return inFlightScans.get(configKey);
 	};
 
-	return pools;
+	const scanPromise = (entries.length > 0
+		? scanCustomEntriesAsync(entries, cancellable)
+		: scanDefaultDirectoriesAsync(cancellable)
+	).then(pools => {
+		if (inFlightScans.get(configKey) === scanPromise) {
+			inFlightScans.delete(configKey);
+		};
+		if (!cancellable?.is_cancelled()) {
+			poolCache.set(configKey, {
+				time: Date.now(),
+				pools,
+			});
+		};
+		return pools;
+	}).catch(error => {
+		if (inFlightScans.get(configKey) === scanPromise) {
+			inFlightScans.delete(configKey);
+		};
+		throw error;
+	});
+
+	inFlightScans.set(configKey, scanPromise);
+	return scanPromise;
 }
 
 export async function fileExistsAsync(file, cancellable = null) {

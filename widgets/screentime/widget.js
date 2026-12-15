@@ -9,6 +9,11 @@ import Pango from 'gi://Pango';
 import {setButtonStyle} from '../../utils/buttonStyle.js';
 
 import { screenTimeEngine } from '../../utils/screenTimeEngine.js';
+import {
+	ensureGioUnix,
+	resolveDesktopAppInfo,
+	cleanupDesktopAppInfoCache,
+} from '../../utils/desktopAppInfo.js';
 import {parseCssColor, cssColorToRgba} from '../../utils/colors.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -91,25 +96,6 @@ function shadePanelColor(cssColor, amount) {
 		? Math.round(((channel * (1 - amount)) + amount) * 255)
 		: Math.round(channel * 255 * (1 - amount));
 	return `rgba(${mix(r)}, ${mix(g)}, ${mix(b)}, ${a})`;
-};
-
-let GioUnix = null;
-try {
-	GioUnix = (await import('gi://GioUnix')).default;
-} catch {
-	GioUnix = null;
-};
-const appInfoCache = new Map();
-function resolveDesktopAppInfo(appKey) {
-	if (!appInfoCache.has(appKey)) {
-		try {
-			const AppInfoClass = GioUnix?.DesktopAppInfo?.new ? GioUnix.DesktopAppInfo : Gio.DesktopAppInfo;
-			appInfoCache.set(appKey, AppInfoClass.new(appKey));
-		} catch {
-			appInfoCache.set(appKey, null);
-		};
-	};
-	return appInfoCache.get(appKey);
 };
 
 function screenTimeConfig(width, height) {
@@ -371,10 +357,12 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 	rightPanel.add_child(appRowsBox);
 
 	if (!isPreview) {
+		ensureGioUnix().catch(() => {});
 		state.releaseEngine = screenTimeEngine.acquire();
 		state.selectedDate = screenTimeEngine.getTodayDate();
 
 		const onEngineTick = () => {
+			if (!splitBox.mapped) return;
 			if (state.selectedDate === screenTimeEngine.getTodayDate()) {
 				refreshData();
 			};
@@ -382,6 +370,11 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 
 		state.engineListener = onEngineTick;
 		screenTimeEngine.addListener(onEngineTick);
+		splitBox.connectObject('notify::mapped', () => {
+			if (splitBox.mapped && !state.disposed) {
+				refreshData();
+			};
+		}, splitBox);
 	} else {
 		state.selectedDate = screenTimeEngine.getTodayDate();
 	};
@@ -626,10 +619,10 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 	const contentWidth = () => Math.max(1, (actor ? actor.width : widgetWidth) - borderInset * 2);
 	const contentHeight = () => Math.max(1, (actor ? actor.height : widgetHeight) - borderInset * 2);
 
-	applyLayout(contentWidth(), contentHeight());
+	let lastWidth = contentWidth();
+	let lastHeight = contentHeight();
+	applyLayout(lastWidth, lastHeight);
 
-	let lastWidth = -1;
-	let lastHeight = -1;
 	let relayouting = false;
 	const update = () => {
 		if (state.disposed || relayouting) return;
@@ -657,12 +650,11 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 	};
 	body.connectObject('notify::width', queueLayout,
 		'notify::height', queueLayout, splitBox);
-	queueLayout();
 
 	refreshData();
 };
 
 export function cleanup() {
 	screenTimeEngine.cleanup();
-	appInfoCache.clear();
+	cleanupDesktopAppInfoCache();
 };

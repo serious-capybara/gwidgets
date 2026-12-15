@@ -2,16 +2,17 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 
-import {getDataDir, loadJsonFromFileAsync, saveJsonToFile} from './storage.js';
+import {getDataDir, loadJsonFromFileAsync, saveJsonToFile, saveJsonToFileAsync} from './storage.js';
 
-const TICK_INTERVAL_MS = 4000;
-const SAVE_THROTTLE_MS = 15000;
+const TICK_INTERVAL_MS = 10000;
+const SAVE_THROTTLE_MS = 60000;
+const IDLE_THRESHOLD_MS = 60000;
 const MICROSECONDS_PER_SECOND = 1000000;
 const SECONDS_PER_HOUR = 3600;
 const HOURS_PER_DAY = 24;
 const DEFAULT_RETENTION_DAYS = 30;
 const MAX_RETENTION_DAYS = 3650;
-const MAX_ACCOUNT_INTERVAL_SECONDS = 5;
+const MAX_ACCOUNT_INTERVAL_SECONDS = 12;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 function dataDir() {
@@ -81,48 +82,83 @@ function mergeMaps(saved, accumulated) {
 	return merged;
 };
 
-function cleanupOldFiles(retentionDays) {
+async function cleanupOldFilesAsync(retentionDays, cancellable) {
 	const cutoff = GLib.DateTime.new_now_local().add_days(-(retentionDays - 1));
 	const cutoffDate = dateString(cutoff);
 	let enumerator = null;
 
 	try {
 		const directory = Gio.File.new_for_path(dataDir());
-		enumerator = directory.enumerate_children('standard::name,standard::type', Gio.FileQueryInfoFlags.NONE, null);
-		let info;
-		while ((info = enumerator.next_file(null)) !== null) {
-			const name = info.get_name();
-			const match = /^(\d{4}-\d{2}-\d{2})\.json$/.exec(name);
-			if (match && match[1] < cutoffDate) {
-				try {
-					directory.get_child(name).delete(null);
-				} catch (error) {
-					console.error(`Failed to delete old screen time file ${name}: ${error}`);
+		enumerator = await new Promise((resolve, reject) => {
+			directory.enumerate_children_async(
+				'standard::name,standard::type',
+				Gio.FileQueryInfoFlags.NONE,
+				GLib.PRIORITY_LOW,
+				cancellable,
+				(source, res) => {
+					try {
+						resolve(source.enumerate_children_finish(res));
+					} catch (error) {
+						reject(error);
+					}
+				}
+			);
+		});
+		if (!enumerator || cancellable?.is_cancelled()) return;
+
+		while (!cancellable?.is_cancelled()) {
+			const files = await new Promise((resolve, reject) => {
+				enumerator.next_files_async(64, GLib.PRIORITY_LOW, cancellable, (source, res) => {
+					try {
+						resolve(source.next_files_finish(res));
+					} catch (error) {
+						reject(error);
+					}
+				});
+			});
+			if (!files || files.length === 0) break;
+			for (const info of files) {
+				if (cancellable?.is_cancelled()) break;
+				const name = info.get_name();
+				const match = /^(\d{4}-\d{2}-\d{2})\.json$/.exec(name);
+				if (match && match[1] < cutoffDate) {
+					directory.get_child(name).delete_async(GLib.PRIORITY_LOW, cancellable, null);
 				};
 			};
 		};
 	} catch (error) {
-		console.error(`Failed to clean old screen time files: ${error}`);
+		if (!(error instanceof GLib.Error &&
+			error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))) {
+			console.error(`Failed to clean old screen time files: ${error}`);
+		};
 	} finally {
 		try {
-			enumerator?.close(null);
-		} catch (error) {
-			console.error(`Failed to close screen time directory enumerator: ${error}`);
+			enumerator?.close_async(GLib.PRIORITY_LOW, null, null);
+		} catch {
 		};
 	};
 };
 
-function saveContext(context) {
+function saveContext(context, sync = false, cancellable = null) {
 	if (!context.loaded) {
 		context.pendingSave = true;
 		return;
 	};
+	if (!context.dirty && !context.pendingSave) {
+		return;
+	};
 
 	context.pendingSave = false;
-	saveJsonToFile(dayFilePath(context.date), {
+	context.dirty = false;
+	const payload = {
 		date: context.date,
 		apps: Object.fromEntries(context.apps),
-	});
+	};
+	if (sync) {
+		saveJsonToFile(dayFilePath(context.date), payload);
+	} else {
+		saveJsonToFileAsync(dayFilePath(context.date), payload, cancellable);
+	};
 };
 
 export const screenTimeEngine = {
@@ -136,6 +172,7 @@ export const screenTimeEngine = {
 
 	_saveThrottleId: 0,
 	_cleanupIdleId: 0,
+	_lastCleanupDay: null,
 	_listeners: new Set(),
 	_retentionDays: DEFAULT_RETENTION_DAYS,
 
@@ -146,12 +183,17 @@ export const screenTimeEngine = {
 			: DEFAULT_RETENTION_DAYS;
 		if (value === this._retentionDays) return;
 		this._retentionDays = value;
+		this._scheduleCleanup();
+	},
+
+	_scheduleCleanup() {
 		if (this._cleanupIdleId) {
 			GLib.Source.remove(this._cleanupIdleId);
 		};
 		this._cleanupIdleId = GLib.idle_add(GLib.PRIORITY_LOW, () => {
 			this._cleanupIdleId = 0;
-			cleanupOldFiles(this._retentionDays);
+			this._lastCleanupDay = todayDateString();
+			cleanupOldFilesAsync(this._retentionDays, this._loadCancellable);
 			return GLib.SOURCE_REMOVE;
 		});
 	},
@@ -239,8 +281,10 @@ export const screenTimeEngine = {
 
 	_start() {
 		this._loadCancellable = new Gio.Cancellable();
-		cleanupOldFiles(this._retentionDays);
 		const today = todayDateString();
+		if (this._lastCleanupDay !== today) {
+			this._scheduleCleanup();
+		};
 		if (!this._context || this._context.date !== today) {
 			this._beginDate(today);
 		};
@@ -250,12 +294,12 @@ export const screenTimeEngine = {
 		const nowMonotonic = GLib.get_monotonic_time();
 		this._focusStartWall = this._focusedKey ? nowWall : null;
 		this._focusStartMonotonic = this._focusedKey ? nowMonotonic : null;
-    global.display.connectObject('notify::focus-window', () => this._onFocusChanged(), this);
+		global.display.connectObject('notify::focus-window', () => this._onFocusChanged(), this);
 
-    if (this._tickId) {
-      GLib.Source.remove(this._tickId);
-      this._tickId = 0
-    };
+		if (this._tickId) {
+			GLib.Source.remove(this._tickId);
+			this._tickId = 0;
+		};
 
 		this._tickId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TICK_INTERVAL_MS, () => {
 			this._tick();
@@ -276,8 +320,8 @@ export const screenTimeEngine = {
 
 		this._flushFocused(GLib.get_real_time(), GLib.get_monotonic_time());
 		if (this._context) {
-			if (this._context.loaded) {
-				saveContext(this._context);
+			if (this._context.loaded && (this._context.dirty || this._context.pendingSave)) {
+				saveContext(this._context, true);
 			};
 			this._context = null;
 		};
@@ -290,16 +334,20 @@ export const screenTimeEngine = {
 
 	_beginDate(day) {
 		if (this._context) {
-			saveContext(this._context);
+			saveContext(this._context, false, this._loadCancellable);
 		};
 
-		const context = {date: day, apps: new Map(), loaded: false, pendingSave: false};
+		const context = {date: day, apps: new Map(), loaded: false, pendingSave: false, dirty: false};
 		this._context = context;
 		this._loadRawAsync(day, savedApps => {
+			const hadAccumulated = context.apps.size > 0;
 			context.apps = mergeMaps(savedApps, context.apps);
 			context.loaded = true;
+			if (hadAccumulated) {
+				context.dirty = true;
+			};
 			if (context.pendingSave) {
-				saveContext(context);
+				saveContext(context, false, this._loadCancellable);
 			};
 			if (this._context === context) {
 				this._notifyListeners();
@@ -310,23 +358,48 @@ export const screenTimeEngine = {
 		});
 	},
 
+	_isUserIdle() {
+		try {
+			const idleMonitor = global.backend?.get_core_idle_monitor?.();
+			return idleMonitor ? idleMonitor.get_idletime() >= IDLE_THRESHOLD_MS : false;
+		} catch {
+			return false;
+		}
+	},
+
 	_onFocusChanged() {
 		const nowWall = GLib.get_real_time();
 		const nowMonotonic = GLib.get_monotonic_time();
-		this._flushFocused(nowWall, nowMonotonic);
+		if (!this._isUserIdle()) {
+			this._flushFocused(nowWall, nowMonotonic);
+		};
 		this._focusedKey = this._resolveFocusedKey();
 		this._focusStartWall = this._focusedKey ? nowWall : null;
 		this._focusStartMonotonic = this._focusedKey ? nowMonotonic : null;
 	},
 
 	_tick() {
-		this._flushFocused(GLib.get_real_time(), GLib.get_monotonic_time());
+		const nowWall = GLib.get_real_time();
+		const nowMonotonic = GLib.get_monotonic_time();
 		const today = todayDateString();
 		if (this._context?.date !== today) {
 			this._beginDate(today);
 		};
-		this._scheduleSave();
-		this._notifyListeners();
+		if (this._isUserIdle()) {
+			this._focusStartWall = this._focusedKey ? nowWall : null;
+			this._focusStartMonotonic = this._focusedKey ? nowMonotonic : null;
+			return;
+		};
+		const prevDirty = this._context?.dirty ?? false;
+		this._flushFocused(nowWall, nowMonotonic);
+		if (this._context?.dirty) {
+			this._scheduleSave();
+			if (this._listeners.size > 0) {
+				this._notifyListeners();
+			};
+		} else if (prevDirty) {
+			this._scheduleSave();
+		};
 	},
 
 	_notifyListeners() {
@@ -379,6 +452,7 @@ export const screenTimeEngine = {
 			this._context.apps.set(appKey, hours);
 		};
 		hours[hour] = Math.min(SECONDS_PER_HOUR, hours[hour] + seconds);
+		this._context.dirty = true;
 	},
 
 	_resolveFocusedKey() {
@@ -396,11 +470,11 @@ export const screenTimeEngine = {
 	},
 
 	_scheduleSave() {
-		if (this._saveThrottleId || !this._context) return;
+		if (this._saveThrottleId || !this._context?.dirty) return;
 		this._saveThrottleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SAVE_THROTTLE_MS, () => {
 			this._saveThrottleId = 0;
-			if (this._context) {
-				saveContext(this._context);
+			if (this._context?.dirty) {
+				saveContext(this._context, false, this._loadCancellable);
 			};
 			return GLib.SOURCE_REMOVE;
 		});

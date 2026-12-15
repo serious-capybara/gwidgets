@@ -91,6 +91,8 @@ export function fetchGithubContributions(session, username, cancellable, isStill
 	});
 };
 
+const AVATAR_CACHE_TTL_US = 24 * 60 * 60 * 1000 * 1000;
+
 export function loadGithubAvatar({
 	session,
 	username,
@@ -101,38 +103,50 @@ export function loadGithubAvatar({
 	onInitials,
 }) {
 	const avatarFile = Gio.File.new_for_path(avatarPath);
-	if (avatarFile.query_exists(null)) {
-		onCachedOrSaved(avatarFile.get_uri());
-	} else {
-		onInitials(username.slice(0, 2).toUpperCase());
+	const fetchRemoteAvatar = () => {
+		if (!session || cancellable.is_cancelled() || !isCurrentUser()) return;
+		const url = `https://github.com/${encodeURIComponent(username)}.png`;
+		const message = Soup.Message.new('GET', url);
+		session.send_and_read_async(message, GLib.PRIORITY_LOW, cancellable, (s, res) => {
+			try {
+				const bytes = s.send_and_read_finish(res);
+				if (cancellable.is_cancelled() || !isCurrentUser()) return;
+				if (message.get_status() !== HTTP_OK) return;
+
+				avatarFile.replace_contents_bytes_async(
+					bytes, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, cancellable,
+					(f, res2) => {
+						try {
+							f.replace_contents_finish(res2);
+							if (cancellable.is_cancelled() || !isCurrentUser()) return;
+							onCachedOrSaved(avatarFile.get_uri());
+						} catch (error) {
+							if (!error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
+								console.warn(`Could not save GitHub avatar: ${error.message}`);
+							};
+						};
+					}
+				);
+			} catch (error) {
+				if (!error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
+					console.debug(`Could not load GitHub avatar: ${error.message}`);
+				};
+			};
+		});
 	};
 
-	const url = `https://github.com/${encodeURIComponent(username)}.png`;
-	const message = Soup.Message.new('GET', url);
-	session.send_and_read_async(message, GLib.PRIORITY_LOW, cancellable, (s, res) => {
+	avatarFile.query_info_async('time::modified', Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_LOW, cancellable, (source, res) => {
+		if (cancellable.is_cancelled() || !isCurrentUser()) return;
 		try {
-			const bytes = s.send_and_read_finish(res);
-			if (cancellable.is_cancelled() || !isCurrentUser()) return;
-			if (message.get_status() !== HTTP_OK) return;
-
-			avatarFile.replace_contents_bytes_async(
-				bytes, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, cancellable,
-				(f, res2) => {
-					try {
-						f.replace_contents_finish(res2);
-						if (cancellable.is_cancelled() || !isCurrentUser()) return;
-						onCachedOrSaved(avatarFile.get_uri());
-					} catch (error) {
-						if (!error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
-							console.warn(`Could not save GitHub avatar: ${error.message}`);
-						};
-					};
-				}
-			);
-		} catch (error) {
-			if (!error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
-				console.debug(`Could not load GitHub avatar: ${error.message}`);
+			const info = source.query_info_finish(res);
+			onCachedOrSaved(avatarFile.get_uri());
+			const modifiedUs = info.get_attribute_uint64('time::modified') * 1000000;
+			if (GLib.get_real_time() - modifiedUs < AVATAR_CACHE_TTL_US) {
+				return;
 			};
+		} catch {
+			onInitials(username.slice(0, 2).toUpperCase());
 		};
+		fetchRemoteAvatar();
 	});
 };

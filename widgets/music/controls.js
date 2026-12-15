@@ -199,6 +199,7 @@ export class MusicControls {
 			target.disconnectObject(this);
 		};
 		this._emitters.clear();
+		this._callbacks = null;
 		this._card = null;
 	};
 };

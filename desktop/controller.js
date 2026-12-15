@@ -28,11 +28,12 @@ export class ExtensionController {
 
 	enable() {
 		this._layout.enable();
-		this._resources.enable(this._layout.widgets.map(widget => widget.type));
+		const activeTypes = this._layout.widgets.map(widget => widget.type);
+		this._resources.enable(activeTypes);
 		this._theme.enable(() => {
 			this._renderer.rebuild();
 			this._gallery.invalidate();
-		}, accent => this._gallery.setAccentColor(accent));
+		}, accent => this._gallery.setAccentColor(accent, false));
 		this._renderer.enable();
 		this._gallery.enable();
 		this._workspaceIntegration.enable(this._renderer.layer);

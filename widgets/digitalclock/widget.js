@@ -1,3 +1,4 @@
+import Cairo from 'gi://cairo';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
@@ -85,14 +86,23 @@ const DigitalClockFace = GObject.registerClass(
 			this._tickAlpha = this._dark ? 0.34 : 0.2;
 			this._dpi = PangoCairo.font_map_get_default()?.get_resolution() || 96;
 			this._repaintTimeoutId = 0;
+			this._borderSurface = null;
+			this._borderWidth = 0;
+			this._borderHeight = 0;
+			this._isPreview = Boolean(options?.isPreview);
 
-			if (!options?.isPreview) {
-				this._scheduleRepaint();
+			if (!this._isPreview) {
 				this.connectObject('notify::mapped', () => {
 					if (this.mapped) {
 						this.queue_repaint();
+						this._scheduleRepaint();
+					} else {
+						this._stopRepaint();
 					};
 				}, this);
+				if (this.mapped) {
+					this._scheduleRepaint();
+				};
 			};
 			this.connectObject('destroy', this._onDestroy.bind(this), this);
 			this.connectObject('notify::width', this._onSizeChange.bind(this), this);
@@ -103,14 +113,27 @@ const DigitalClockFace = GObject.registerClass(
 			this.queue_repaint();
 		};
 
-		_onDestroy() {
+		_disposeBorderSurface() {
+			this._borderSurface?.$dispose();
+			this._borderSurface = null;
+			this._borderWidth = 0;
+			this._borderHeight = 0;
+		};
+
+		_stopRepaint() {
 			if (this._repaintTimeoutId) {
 				GLib.Source.remove(this._repaintTimeoutId);
 				this._repaintTimeoutId = 0;
 			};
 		};
 
+		_onDestroy() {
+			this._stopRepaint();
+			this._disposeBorderSurface();
+		};
+
 		_scheduleRepaint() {
+			if (this._isPreview || !this.mapped || this._repaintTimeoutId) return;
 			const nowMs = Date.now();
 			const stepMs = this._showSeconds ? 1000 : 60000;
 			const delay = Math.max(50, stepMs - (nowMs % stepMs) + 30);
@@ -118,11 +141,9 @@ const DigitalClockFace = GObject.registerClass(
 			this._repaintTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
 				this._repaintTimeoutId = 0;
 
-				if (!this.get_parent()) return GLib.SOURCE_REMOVE;
+				if (!this.get_parent() || !this.mapped) return GLib.SOURCE_REMOVE;
 
-				if (this.mapped) {
-					this.queue_repaint();
-				};
+				this.queue_repaint();
 				this._scheduleRepaint();
 				return GLib.SOURCE_REMOVE;
 			});
@@ -220,6 +241,32 @@ const DigitalClockFace = GObject.registerClass(
 			});
 		};
 
+		_ensureBorderSurface(width, height, inset) {
+			if (this._borderSurface && this._borderWidth === width && this._borderHeight === height) {
+				return this._borderSurface;
+			};
+			this._disposeBorderSurface();
+			const surface = new Cairo.ImageSurface(Cairo.Format.ARGB32, width, height);
+			const borderCr = new Cairo.Context(surface);
+			const minSide = Math.min(width, height);
+			const dash = clamp(minSide * 4 / 180, 2.4, 12);
+			const gap = dash * 1.5;
+			const lineWidth = clamp(minSide * 3.5 / 180, 1.6, 5);
+			const frameRadius = clamp(this._radius, 0, Math.floor(minSide / 2));
+			const tickColor = this._tickColor;
+
+			roundedRectangle(borderCr, inset, inset, width - inset * 2, height - inset * 2, frameRadius);
+			borderCr.setLineWidth(lineWidth);
+			borderCr.setDash([dash, gap], 0);
+			borderCr.setSourceRGBA(tickColor[0], tickColor[1], tickColor[2], this._tickAlpha);
+			borderCr.stroke();
+			borderCr.$dispose();
+			this._borderSurface = surface;
+			this._borderWidth = width;
+			this._borderHeight = height;
+			return surface;
+		};
+
 		vfunc_repaint() {
 			const cr = this.get_context();
 			const [width, height] = this.get_surface_size();
@@ -233,19 +280,10 @@ const DigitalClockFace = GObject.registerClass(
 			const parts = this._buildTimeParts(now);
 			const minSide = Math.min(width, height);
 			const inset = clamp(Math.round(minSide * 0.045), 3, 10);
-			const dash = clamp(minSide * 4 / 180, 2.4, 12);
-			const gap = dash * 1.5;
-			const lineWidth = clamp(minSide * 3.5 / 180, 1.6, 5);
-			const frameRadius = clamp(this._radius, 0, Math.floor(minSide / 2));
 			const textColor = this._textColor;
-			const tickColor = this._tickColor;
 
-			roundedRectangle(cr, inset, inset, width - inset * 2, height - inset * 2, frameRadius);
-			cr.setLineWidth(lineWidth);
-			cr.setDash([dash, gap], 0);
-			cr.setSourceRGBA(tickColor[0], tickColor[1], tickColor[2], this._tickAlpha);
-			cr.stroke();
-			cr.setDash([], 0);
+			cr.setSourceSurface(this._ensureBorderSurface(width, height, inset), 0, 0);
+			cr.paint();
 
 			const availWidth = Math.max(10, width - inset * 2 - 6);
 			const availHeight = Math.max(10, height - inset * 2);

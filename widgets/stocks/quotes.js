@@ -135,6 +135,7 @@ export function fetchYahooQuotes({session, symbols, cancellable, isValid, onDone
 	for (const symbol of symbols) {
 		const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=1mo`;
 		const message = Soup.Message.new('GET', url);
+		message.get_request_headers().append('User-Agent', 'GNOME-Shell-Stocks-Widget/1.0');
 
 		session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable, (source, result) => {
 			try {

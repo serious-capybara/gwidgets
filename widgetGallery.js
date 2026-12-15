@@ -42,6 +42,19 @@ export class WidgetGallery {
 
 		this._cards = [];
 		this._rows = [];
+		this._overlay = null;
+		this._drawer = null;
+		this._animation = null;
+		this._drag = null;
+		this._searchEntry = null;
+		this._scrollView = null;
+		this._grid = null;
+		this._header = null;
+		this._editButton = null;
+		this._resetButton = null;
+		this._columnCount = 0;
+		this._previewHeight = 0;
+		this._drawerRestY = 0;
 		this._isOpen = false;
 		this._resetArmed = false;
 		this._launcherEnabled = true;
@@ -50,18 +63,6 @@ export class WidgetGallery {
 		this._openResourcesIdleId = 0;
 
 		try {
-			this._buildOverlay();
-			this._animation = new DrawerAnimation(this._drawer, this._overlay);
-			this._drag = new GalleryDrag({
-				close: immediate => this.close(immediate),
-				hideLauncher: () => this._launcher.hide(),
-				onDrop: (type, size, x, y) => safeCall(() => this._onDrop(type, size, x, y)),
-				onFinish: () => {
-					if (this._launcherEnabled) {
-						this._launcher.show();
-					};
-				},
-			});
 			const gallery = this;
 			this._panelLauncher = new GalleryLauncher({
 				toggle: () => this.toggle(),
@@ -69,13 +70,35 @@ export class WidgetGallery {
 				get isOpen() { return gallery.isOpen; },
 			});
 			this._launcher = this.createLauncher();
-
-			Main.layoutManager.connectObject('monitors-changed', () => this._syncGeometry(), this._overlay);
-			this._syncGeometry();
 		} catch (error) {
 			this.destroy();
 			throw error;
 		};
+	};
+
+	_ensureOverlay() {
+		if (this._overlay) return;
+
+		this._buildOverlay();
+		this._animation = new DrawerAnimation(this._drawer, this._overlay);
+		this._drag = new GalleryDrag({
+			close: immediate => this.close(immediate),
+			hideLauncher: () => this._launcher.hide(),
+			onDrop: (type, size, x, y) => safeCall(() => this._onDrop(type, size, x, y)),
+			onFinish: () => {
+				if (this._launcherEnabled) {
+					this._launcher.show();
+				};
+			},
+		});
+		Main.layoutManager.connectObject('monitors-changed', () => {
+			if (this._isOpen) {
+				this._syncGeometry();
+			} else {
+				this._columnCount = 0;
+			};
+		}, this._overlay);
+		this._syncGeometry();
 	};
 
 
@@ -104,13 +127,6 @@ export class WidgetGallery {
 		this._buildSearch();
 		this._buildCatalogArea();
 		this._buildFooter();
-
-		global.stage.connectObject('captured-event', (_stage, event) => {
-			if (!this._isOpen || this._drag.pending || event.type() !== Clutter.EventType.KEY_PRESS) {
-				return Clutter.EVENT_PROPAGATE;
-			};
-			return this._onKeyPress(event);
-		}, this._overlay);
 
 		Main.uiGroup.add_child(this._overlay);
 	};
@@ -481,6 +497,7 @@ export class WidgetGallery {
 	};
 
 	_syncGeometry() {
+		if (!this._overlay) return;
 
 		const monitor = this._monitor();
 		if (!monitor) return;
@@ -520,13 +537,15 @@ export class WidgetGallery {
 		this._rebuildGrid();
 	};
 
-	setAccentColor(accentColor) {
+	setAccentColor(accentColor, rebuild = true) {
 		if (!accentColor || accentColor === this._accentColor) return;
 
 		this._accentColor = accentColor;
 		this._updateEditButton();
 		this._gridDirty = true;
-		this._rebuildGrid();
+		if (rebuild && this._isOpen) {
+			this._rebuildGrid();
+		};
 	};
 
 	setLauncherEnabled(enabled) {
@@ -541,7 +560,10 @@ export class WidgetGallery {
 	};
 
 	open() {
-		if (!this._overlay || this._isOpen) return;
+		if (this._isOpen) return;
+
+		this._ensureOverlay();
+		if (!this._overlay) return;
 
 		if (!this._openResourcesIdleId) {
 			this._openResourcesIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
@@ -557,6 +579,13 @@ export class WidgetGallery {
 		this._isOpen = true;
 		this._overlay.visible = true;
 		this._overlay.get_parent()?.set_child_above_sibling(this._overlay, null);
+		global.stage.disconnectObject(this._drawer);
+		global.stage.connectObject('captured-event', (_stage, event) => {
+			if (!this._isOpen || this._drag?.pending || event.type() !== Clutter.EventType.KEY_PRESS) {
+				return Clutter.EVENT_PROPAGATE;
+			};
+			return this._onKeyPress(event);
+		}, this._drawer);
 		this._drawer.opacity = 255;
 		this._drawer.translation_y = this._drawer.height;
 		this._animation.run({
@@ -576,12 +605,17 @@ export class WidgetGallery {
 		this._isOpen = false;
 		this._cancelGridBuild();
 		this._disarmReset();
+		if (this._drawer) {
+			global.stage.disconnectObject(this._drawer);
+		};
 
-		this._animation.cancel();
+		this._animation?.cancel();
 		const finish = () => {
-			if (!this._isOpen) {
+			if (!this._isOpen && this._overlay) {
 				this._overlay.hide();
 				this._drawer.translation_y = this._drawerRestY;
+				this._clearCards();
+				this._gridDirty = true;
 				if (this._launcherEnabled) {
 					this._launcher?.show();
 				} else {
@@ -626,8 +660,13 @@ export class WidgetGallery {
 		this._isOpen = false;
 		this._drag?.destroy();
 		this._drag = null;
-		global.stage.disconnectObject(this._overlay);
-		Main.layoutManager.disconnectObject(this._overlay);
+		if (this._drawer) {
+			global.stage.disconnectObject(this._drawer);
+		};
+		if (this._overlay) {
+			global.stage.disconnectObject(this._overlay);
+			Main.layoutManager.disconnectObject(this._overlay);
+		};
 		this._panelLauncher?.destroy();
 		this._panelLauncher = null;
 		this._launcher = null;
@@ -635,7 +674,7 @@ export class WidgetGallery {
 		if (this._grid && !this._grid.get_parent()) {
 			this._grid.destroy();
 		};
-		this._overlay.destroy();
+		this._overlay?.destroy();
 		this._overlay = null;
 		this._drawer = null;
 		this._searchEntry = null;

@@ -2,10 +2,11 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Soup from 'gi://Soup?version=3.0';
 import {warn} from '../../logger.js';
+import {getSharedHttpSession} from '../../utils/http.js';
 
-export const cacheTtlMs = 60 * 1000;
+export const cacheTtlMs = 15 * 60 * 1000;
 
-const REFRESH_SECONDS = 60;
+const REFRESH_SECONDS = 900;
 const GEOCODE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 const FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
 
@@ -121,7 +122,6 @@ function unavailableWeather(name) {
 export class OpenMeteoService {
 	constructor(onUpdate) {
 		this._onUpdate = onUpdate;
-		this._session = new Soup.Session({timeout: 15, idle_timeout: 15});
 		this._cancellable = null;
 		this._timerId = 0;
 		this._query = '';
@@ -152,7 +152,7 @@ export class OpenMeteoService {
 			this._timerId = 0;
 		};
 		this._timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, REFRESH_SECONDS, () => {
-			this.refresh(true);
+			this.refresh(false);
 			return GLib.SOURCE_CONTINUE;
 		});
 	};
@@ -202,8 +202,6 @@ export class OpenMeteoService {
 	destroy() {
 		this.stopTimer();
 		this._cancel();
-		this._session.abort();
-		this._session = null;
 		this._onUpdate = null;
 		this._weather = null;
 		this._place = null;
@@ -240,7 +238,7 @@ export class OpenMeteoService {
 		return new Promise((resolve, reject) => {
 			const message = Soup.Message.new('GET', url);
 
-			this._session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable, (session, result) => {
+			getSharedHttpSession().send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable, (session, result) => {
 				try {
 					const bytes = session.send_and_read_finish(result);
 
@@ -285,7 +283,6 @@ export class OpenMeteoService {
 				`latitude=${this._place.latitude}`,
 				`longitude=${this._place.longitude}`,
 				'current=temperature_2m,apparent_temperature,weather_code,is_day',
-				'hourly=temperature_2m,weather_code',
 				'daily=weather_code,temperature_2m_max,temperature_2m_min',
 				'forecast_days=6',
 				'timezone=auto',

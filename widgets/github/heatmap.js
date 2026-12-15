@@ -226,6 +226,7 @@ export function createHeatmapView({
 	matrixBox.add_child(matrixBody);
 
 	const geometry = {size: 0, gap: 0, dataKey: '', cells: []};
+	const parsedColorCache = new Map();
 
 	gridCanvas.connectObject('repaint', canvas => {
 		const {size, cells} = geometry;
@@ -235,7 +236,11 @@ export function createHeatmapView({
 		const radius = isMini ? 1.2 : 2.5;
 		for (const cell of cells) {
 			if (cell.x + size > cw || cell.y + size > ch) continue;
-			const c = parseCssColor(cell.color);
+			let c = parsedColorCache.get(cell.color);
+			if (!c) {
+				c = parseCssColor(cell.color);
+				parsedColorCache.set(cell.color, c);
+			};
 			ctx.setSourceRGBA(c.r, c.g, c.b, c.a !== undefined ? c.a : 1);
 			traceRoundedRect(ctx, cell.x, cell.y, size, size, radius);
 			ctx.fill();

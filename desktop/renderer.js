@@ -8,7 +8,7 @@ import {clipRounded} from '../utils/roundedClip.js';
 import {ease} from '../utils/animation.js';
 import {CHILD_ADDED, VERTICAL} from '../compatibility.js';
 import {warn} from '../logger.js';
-import {WIDGETS} from './catalog.js';
+import {WIDGETS, getLoadedWidgetModule, loadWidgetModule} from './catalog.js';
 import {DEFAULT_ZOOM, effectiveBorderRadius, normalizeFonts, normalizeRatio, previewDimensions} from '../utils/widgetSize.js';
 import {sizeForWidget} from './layout.js';
 import {createBlurredSurface, raiseActor} from './surface.js';
@@ -51,11 +51,7 @@ export class DesktopRenderer {
 		this._appLauncher.enable();
 		Main.layoutManager.connectObject('monitors-changed', () => this._scheduleGeometrySync(), this);
 		Main.panel?.connectObject('notify::height', () => this._scheduleGeometrySync(), this);
-		this._rebuildIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-			this._rebuildIdleId = 0;
-			this.rebuild();
-			return GLib.SOURCE_REMOVE;
-		});
+		this.rebuild();
 	};
 
 	destroy() {
@@ -368,11 +364,14 @@ export class DesktopRenderer {
 		this._layer.add_child(actor);
 		actor.set_clip_to_allocation(true);
 		actor.set_size(width, height);
-		clipRounded(actor, theme.radius);
+		const strokeInset = theme.stroke !== false ? 1 : 0;
+		const needsEdgeClip = Boolean(surface?.clipContent || widget.type === 'music');
+		if (needsEdgeClip || (blurredSurface && strokeInset === 0)) {
+			clipRounded(actor, theme.radius);
+		};
 
 		if (blurredSurface) {
 			try {
-				const strokeInset = theme.stroke !== false ? 1 : 0;
 				const blurredBackground = createBlurredSurface(actor, {
 					radius: theme.bms?.enabled ? theme.bms.radius : 18,
 					brightness: theme.bms?.enabled ? theme.bms.brightness : 1,
@@ -422,9 +421,30 @@ export class DesktopRenderer {
 	_renderWidget(widget, host, theme, editMode, interactive = true) {
 		this._ensureStylesheet?.(widget.type);
 		host.destroy_all_children();
-		const widgetModule = WIDGETS.get(widget.type);
+		const renderToken = (host._renderToken ?? 0) + 1;
+		host._renderToken = renderToken;
+		if (!WIDGETS.has(widget.type)) {
+			host.set_child(this._label('Unknown widget', 'widget-text'));
+			return;
+		};
 
-		if (!widgetModule?.render) {
+		const loadedModule = getLoadedWidgetModule(widget.type);
+		if (!loadedModule) {
+			let cancelled = false;
+			host.connectObject('destroy', () => { cancelled = true; }, host);
+			loadWidgetModule(widget.type).then(mod => {
+				if (cancelled || host._renderToken !== renderToken || (!host.get_stage() && !host.get_parent())) return;
+				if (!this._layer && interactive) return;
+				if (mod?.render) {
+					this._renderWidget(widget, host, theme, editMode, interactive);
+				};
+			}).catch(error => {
+				warn(`load-${widget.type}`, error.message);
+			});
+			return;
+		};
+
+		if (!loadedModule.render) {
 			host.set_child(this._label('Unknown widget', 'widget-text'));
 			return;
 		};
@@ -434,7 +454,7 @@ export class DesktopRenderer {
 		host.set_child(body);
 		body.connectObject('destroy', () => { body = null; }, body);
 		host.connectObject('destroy', () => { body = null; }, body);
-		widgetModule.render({
+		loadedModule.render({
 			body,
 			actor: host.get_parent(),
 			widget,

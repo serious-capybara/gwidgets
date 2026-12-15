@@ -91,11 +91,15 @@ export class DesktopAppLauncher {
 			return Clutter.EVENT_PROPAGATE;
 		};
 
-		if ((event.get_button() ?? 1) !== 1) {
+		if ((event.get_button() ?? 1) !== 1 || Main.overview.visible || Main.overview.visibleTarget) {
 			return Clutter.EVENT_PROPAGATE;
 		};
 
 		const [stageX, stageY] = event.get_coords();
+		if (!this._viewForStagePoint(stageX, stageY)) {
+			return Clutter.EVENT_PROPAGATE;
+		};
+
 		const pickedActor = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, stageX, stageY);
 		const view = this._viewForPickedActor(pickedActor) ??
 			(this._pickedActorIsOnDesktop(pickedActor) ? this._viewForStagePoint(stageX, stageY) : null);

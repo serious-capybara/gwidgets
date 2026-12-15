@@ -618,6 +618,9 @@ export function createLyricsView({
 		view._boundAdjustment = null;
 		view.list?.disconnectObject(view.list);
 		view.scroll?.disconnectObject(view.scroll);
+		view.lines = [];
+		view.lineEntries = [];
+		view.fontDescs?.clear();
 		view._onLyricClicked = null;
 	};
 

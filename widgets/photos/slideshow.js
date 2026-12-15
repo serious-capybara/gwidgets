@@ -24,7 +24,7 @@ import {
 
 export {SLIDESHOW_ENABLED_KEY, SLIDESHOW_INTERVAL_KEY};
 
-const EXISTENCE_CHECK_SECONDS = 120;
+const EXISTENCE_CHECK_SECONDS = 300;
 
 export class SlideshowController {
 	constructor(widgetId, settings, onUpdate) {
@@ -38,6 +38,7 @@ export class SlideshowController {
 		this._pools = [];
 		this._currentFile = null;
 		this._timerId = 0;
+		this._paused = false;
 		this._settingsSignalIds = [];
 		this._loadGeneration = 0;
 		this._destroyed = false;
@@ -226,6 +227,19 @@ export class SlideshowController {
 		this._notify();
 	};
 
+	setPaused(paused) {
+		const next = Boolean(paused);
+		if (next === this._paused || this._destroyed) {
+			return;
+		};
+		this._paused = next;
+		if (this._paused) {
+			this._stopTimer();
+		} else {
+			this._rescheduleTimer();
+		};
+	};
+
 	_stopTimer() {
 		if (this._timerId) {
 			GLib.Source.remove(this._timerId);
@@ -236,7 +250,7 @@ export class SlideshowController {
 	_rescheduleTimer() {
 		this._stopTimer();
 
-		if (this._destroyed) {
+		if (this._destroyed || this._paused) {
 			return;
 		};
 

@@ -9,6 +9,7 @@ export class LyricsController {
 		this._onSyncAfterOpen = onSyncAfterOpen;
 		this._lyrics = null;
 		this._lyricsKey = null;
+		this._pendingMeta = null;
 		this._lyricsToken = 0;
 		this._provider = new LyricsProvider();
 	};
@@ -19,8 +20,19 @@ export class LyricsController {
 
 	sync(positionUs, meta) {
 		if (!this._card) return;
+		this._pendingMeta = meta ?? null;
 		const title = meta?.title;
 		const key = title ? lyricsKey(meta.artist, title) : null;
+
+		if (!this._card.isLyricsMode()) {
+			if (key !== this._lyricsKey) {
+				this._lyricsKey = null;
+				this._lyrics = null;
+				this._provider.cancel();
+				this._onTimingChanged?.();
+			};
+			return;
+		};
 
 		if (key !== this._lyricsKey) {
 			this.load(key, title, meta?.artist, meta?.asText);
@@ -98,6 +110,14 @@ export class LyricsController {
 	toggleMode(enabled) {
 		if (!this._card) return;
 		this._card.setLyricsMode(enabled);
+		if (enabled && this._pendingMeta) {
+			const meta = this._pendingMeta;
+			const title = meta?.title;
+			const key = title ? lyricsKey(meta.artist, title) : null;
+			if (key !== this._lyricsKey) {
+				this.load(key, title, meta?.artist, meta?.asText);
+			};
+		};
 		this._onTimingChanged?.();
 		if (enabled) {
 			this._onSyncAfterOpen?.();
@@ -128,6 +148,7 @@ export class LyricsController {
 		this._lyricsToken++;
 		this._provider.destroy();
 		this._lyrics = null;
+		this._pendingMeta = null;
 		this._card = null;
 	};
 };

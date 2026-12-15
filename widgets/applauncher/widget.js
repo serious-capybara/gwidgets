@@ -7,6 +7,10 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
+import {
+	ensureGioUnix,
+	resolveDesktopAppInfo,
+} from '../../utils/desktopAppInfo.js';
 import {loadJsonFromFileAsync, getDataDir, safeStorageId} from '../../utils/storage.js';
 import {cssColorToRgba} from '../../utils/colors.js';
 
@@ -37,17 +41,6 @@ const DEFAULT_APP_CANDIDATES = [
 	{ ids: ['firefox.desktop', 'org.mozilla.firefox.desktop', 'org.gnome.Epiphany.desktop'], name: 'Web' },
 	{ ids: ['org.gnome.Settings.desktop', 'gnome-control-center.desktop'], name: 'Settings' },
 ];
-
-let GioUnix = null;
-try {
-	GioUnix = (await import('gi://GioUnix')).default;
-} catch (_error) {
-};
-
-function resolveDesktopAppInfo(appKey) {
-	const DesktopAppInfo = GioUnix?.DesktopAppInfo ?? Gio.DesktopAppInfo;
-	return DesktopAppInfo.new(appKey);
-};
 
 function defaultApps(skipFullScan = false) {
 	const defaults = [];
@@ -179,7 +172,7 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 	const dataFileName = `applauncher-${safeStorageId(widget?.id)}.json`;
 	const dataFilePath = GLib.build_filenamev([dataDirectory, dataFileName]);
 
-	let apps = defaultApps(isPreview);
+	let apps = isPreview ? defaultApps(true) : [];
 
 	const container = new St.BoxLayout({
 		...VERTICAL,
@@ -382,6 +375,19 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 	};
 
 	let reloadTimer = null;
+	const fetchApps = () => {
+		loadJsonFromFileAsync(dataFilePath, (loaded) => {
+			if (!grid) return;
+			const savedApps = validatedApps(loaded);
+			if (savedApps) {
+				apps = savedApps;
+				buildGrid();
+				return;
+			};
+			apps = defaultApps(false);
+			buildGrid();
+		}, cancellable);
+	};
 	const reload = () => {
 		if (!grid || reloadTimer) return;
 		reloadTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
@@ -389,15 +395,7 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 			if (!grid) {
 				return GLib.SOURCE_REMOVE;
 			};
-
-			loadJsonFromFileAsync(dataFilePath, (loaded) => {
-				if (!grid) return;
-				const savedApps = validatedApps(loaded);
-				if (savedApps) {
-					apps = savedApps;
-				};
-				buildGrid();
-			}, cancellable);
+			fetchApps();
 			return GLib.SOURCE_REMOVE;
 		});
 	};
@@ -445,8 +443,16 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 		apps = [];
 	}, container);
 
-	buildGrid();
-	if (!isPreview) {
-		reload();
+	if (isPreview) {
+		ensureGioUnix().then(() => {
+			if (grid) buildGrid();
+		}).catch(() => {});
+		buildGrid();
+	} else {
+		ensureGioUnix().then(() => {
+			if (grid) fetchApps();
+		}).catch(() => {
+			if (grid) fetchApps();
+		});
 	};
 };
