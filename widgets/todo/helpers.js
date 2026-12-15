@@ -1,9 +1,13 @@
 export const MAX_TASK_WORDS = 300;
 export const MAX_TASK_ENTRY_CHARS = 12000;
 export const CHECKBOX_BORDER_PX = 1.5;
+export const MAX_PREVIEW_LINES = 2;
 
 const CHECKBOX_TOTAL_BORDER_PX = CHECKBOX_BORDER_PX * 2;
+const MAX_PREVIEW_SAMPLE_CHARS = 800;
 const WORD_TOKEN_RE = /\S+/g;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 export function analyzeTaskWords(text, maxWords = MAX_TASK_WORDS) {
 	const source = String(text ?? '');
@@ -77,4 +81,39 @@ export function escapePangoText(text) {
 		.replace(/&/g, '&amp;')
 		.replace(/</g, '&lt;')
 		.replace(/>/g, '&gt;');
+}
+
+export function truncateTaskPreviewText(measureLayout, rawText, maxLines = MAX_PREVIEW_LINES) {
+	const normalized = String(rawText ?? '').replace(/\s+/g, ' ').trim();
+	if (!normalized) return '';
+
+	const wasClippedSample = normalized.length > MAX_PREVIEW_SAMPLE_CHARS;
+	const sample = wasClippedSample ? normalized.slice(0, MAX_PREVIEW_SAMPLE_CHARS) : normalized;
+
+	measureLayout.set_text(sample, -1);
+	const lineCount = measureLayout.get_line_count();
+	if (lineCount <= maxLines && !wasClippedSample) {
+		return normalized;
+	}
+
+	const bytes = encoder.encode(sample);
+	let byteEnd = bytes.length;
+	if (lineCount > maxLines) {
+		const targetLine = measureLayout.get_line_readonly(maxLines - 1);
+		if (targetLine) {
+			byteEnd = targetLine.start_index + targetLine.length;
+		}
+	}
+
+	const prefix = decoder.decode(bytes.subarray(0, byteEnd)).replace(/\s+$/, '');
+	const chars = Array.from(prefix);
+	while (chars.length > 1) {
+		const candidate = `${chars.join('').replace(/\s+$/, '')}…`;
+		measureLayout.set_text(candidate, -1);
+		if (measureLayout.get_line_count() <= maxLines) {
+			return candidate;
+		}
+		chars.pop();
+	}
+	return '…';
 }

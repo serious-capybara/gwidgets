@@ -2,22 +2,23 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
+import PangoCairo from 'gi://PangoCairo';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
 import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL, setScrollViewChild} from '../../compatibility.js';
 import {setButtonStyle} from '../../utils/buttonStyle.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
-import {getDataDir, loadJsonFromFileAsync, saveJsonToFile, safeStorageId} from '../../utils/storage.js';
+import {getDataDir, loadJsonFromFileAsync, saveJsonToFileAsync, safeStorageId} from '../../utils/storage.js';
 import {parseCssColor, cssColorToRgba} from '../../utils/colors.js';
 import {
-	MAX_TASK_WORDS,
-	MAX_TASK_ENTRY_CHARS,
-	analyzeTaskWords,
+	MAX_PREVIEW_LINES,
 	circleSizeStyle,
 	computeTodoLayout,
 	escapePangoText,
+	truncateTaskPreviewText,
 } from './helpers.js';
+import {TodoPopup} from './popup.js';
 
 export const type = 'todo';
 export const label = 'Task';
@@ -47,7 +48,7 @@ export function style(theme) {
 	return surfaceStyle(theme);
 }
 
-export function render({body, widget, theme, sizeForWidget, isPreview = false}) {
+export function render({body, widget, theme, sizeForWidget, editMode = false, isPreview = false}) {
 	const accentHex = theme.accent || '#3584e4';
 	const accentRgb = parseCssColor(accentHex);
 	const accentBytes = `${Math.round(accentRgb.r * 255)},${Math.round(accentRgb.g * 255)},${Math.round(accentRgb.b * 255)}`;
@@ -57,20 +58,30 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 	const rowBg = `background-color: ${cssColorToRgba(textColor, 0.08)};`;
 	const addBtnBg = `background-color: rgba(${accentBytes}, 0.18);`;
 	const addBtnHoverBg = `rgba(${accentBytes}, 0.30)`;
-	const entryBorder = `border: 1.5px solid rgba(${accentBytes}, 0.72);`;
 
 	const [refW, refH] = sizeForWidget ? sizeForWidget(widget) : [288, 216];
 	const typo = widgetTypography(refW, refH, theme);
 	const m = computeTodoLayout(refW, refH, theme, typo);
 
-	const todosFilePath = GLib.build_filenamev([
-		getDataDir('todos'),
-		`todo-${safeStorageId(widget?.id)}.json`,
-	]);
+	const pangoContext = PangoCairo.font_map_get_default().create_context();
+	const measureLayout = Pango.Layout.new(pangoContext);
+	measureLayout.set_width(Math.max(16, m.textWidth) * Pango.SCALE);
+	measureLayout.set_wrap(Pango.WrapMode.WORD_CHAR);
+	measureLayout.set_ellipsize(Pango.EllipsizeMode.NONE);
+	measureLayout.set_height(-1);
+	measureLayout.set_font_description(Pango.FontDescription.from_string(`Sans ${m.textFont}px`));
+
+	const todosFilePath = isPreview
+		? null
+		: GLib.build_filenamev([
+			getDataDir('todos'),
+			`todo-${safeStorageId(widget?.id)}.json`,
+		]);
 
 	let tasks = DEFAULT_TASKS.map(t => ({...t, text: defaultTaskText(t.text)}));
 	const cancellable = new Gio.Cancellable();
-	const state = {entryVisible: false, scrollIdleId: 0, updatingEntry: false};
+	const state = {scrollIdleId: 0};
+	const popup = isPreview ? null : new TodoPopup();
 
 	const mainBox = new St.BoxLayout({
 		...(m.mode === 'medium' ? HORIZONTAL : VERTICAL),
@@ -188,66 +199,30 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 		style: `spacing: ${m.rowGap}px;`,
 	});
 	setScrollViewChild(scrollView, taskList);
-
-	const entryRow = new St.BoxLayout({
-		...HORIZONTAL,
-		x_expand: true,
-		y_align: Clutter.ActorAlign.CENTER,
-		style: `${rowBg} ${entryBorder} border-radius: ${m.rowRadius}px; padding: ${Math.max(3, m.rowPadV - 3)}px ${m.rowPadH}px; spacing: 6px;`,
-	});
-
-	const taskEntry = new St.Entry({
-		style_class: 'widget-todo-entry',
-		hint_text: _('New task…'),
-		can_focus: true,
-		x_expand: true,
-		y_align: Clutter.ActorAlign.CENTER,
-		style: `color: ${textColor}; font-size: ${m.textFont}px;`,
-	});
-	if ('max_length' in taskEntry.clutter_text)
-		taskEntry.clutter_text.max_length = MAX_TASK_ENTRY_CHARS;
-
-	const confirmButton = new St.Button({
-		style_class: 'widget-action-button widget-todo-confirm-button',
-		child: new St.Icon({
-			icon_name: 'object-select-symbolic',
-			icon_size: m.delIconSize,
-			style: `color: ${textOnAccentColor(accentHex)};`,
-			x_align: Clutter.ActorAlign.CENTER,
-			y_align: Clutter.ActorAlign.CENTER,
-		}),
-		reactive: true,
-		can_focus: true,
-		x_expand: false,
-		y_expand: false,
-		x_align: Clutter.ActorAlign.END,
-		y_align: Clutter.ActorAlign.CENTER,
-		accessible_name: _('Save task'),
-		style: `background-color: ${accentHex}; ${circleSizeStyle(m.confirmSize)}`,
-	});
-	setButtonStyle(confirmButton, confirmButton.style);
-
-	const wordCountLabel = new St.Label({
-		style_class: 'widget-todo-word-count',
-		text: '',
-		x_align: Clutter.ActorAlign.END,
-		style: `font-size: ${Math.max(8, m.textFont - 2)}px; color: ${mutedColor};`,
-	});
-	wordCountLabel.hide();
-
-	entryRow.add_child(taskEntry);
-	entryRow.add_child(confirmButton);
-	entryRow.hide();
-	listColumn.add_child(entryRow);
-	listColumn.add_child(wordCountLabel);
 	body.set_clip_to_allocation(true);
 
-	const save = () => saveJsonToFile(todosFilePath, {tasks});
+	const save = () => {
+		if (todosFilePath) {
+			saveJsonToFileAsync(todosFilePath, {tasks});
+		}
+	};
+
+	const deleteTask = (task, fallbackIndex) => {
+		let idx = tasks.indexOf(task);
+		if (idx < 0 && tasks[fallbackIndex]?.text === task.text)
+			idx = fallbackIndex;
+		if (idx !== -1) {
+			tasks.splice(idx, 1);
+			save();
+			renderTasks();
+		}
+	};
 
 	function buildTaskRow(task, rowIndex) {
 		const row = new St.BoxLayout({
 			...HORIZONTAL,
 			x_expand: true,
+			reactive: !isPreview && !editMode,
 			style: `${rowBg} border-radius: ${m.rowRadius}px; padding: ${m.rowPadV}px ${m.rowPadH}px; spacing: ${m.rowGap}px;`,
 		});
 
@@ -276,7 +251,8 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 			});
 		}
 
-		const escaped = escapePangoText(task.text);
+		const previewText = truncateTaskPreviewText(measureLayout, task.text, MAX_PREVIEW_LINES);
+		const escaped = escapePangoText(previewText);
 		const labelText = task.done ? `<s>${escaped}</s>` : escaped;
 
 		const textLabel = new St.Label({
@@ -316,16 +292,38 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 			style: circleSizeStyle(m.delSize),
 		});
 		setButtonStyle(deleteButton, deleteButton.style, cssColorToRgba(textColor, 0.12));
-		deleteButton.connectObject('clicked', () => {
-			let idx = tasks.indexOf(task);
-			if (idx < 0 && tasks[rowIndex]?.text === task.text)
-				idx = rowIndex;
-			if (idx !== -1) {
-				tasks.splice(idx, 1);
-				save();
-				renderTasks();
-			}
-		}, deleteButton);
+		deleteButton.connectObject('clicked', () => deleteTask(task, rowIndex), deleteButton);
+
+		if (!isPreview && !editMode) {
+			let lastClickAt = 0;
+			let lastClickX = 0;
+			let lastClickY = 0;
+			row.connectObject('button-press-event', (_actor, event) => {
+				if (event.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
+				const source = event.get_source?.();
+				if (source && (source === checkbox || source === deleteButton ||
+					checkbox.contains(source) || deleteButton.contains(source))) {
+					return Clutter.EVENT_PROPAGATE;
+				}
+				const [x, y] = event.get_coords();
+				const now = GLib.get_monotonic_time() / 1000;
+				const nativeDouble = typeof event.get_click_count === 'function' && event.get_click_count() === 2;
+				const timedDouble = now - lastClickAt <= 400 && Math.hypot(x - lastClickX, y - lastClickY) <= 12;
+				if (nativeDouble || timedDouble) {
+					lastClickAt = 0;
+					popup?.openView({
+						task,
+						theme,
+						onDelete: () => deleteTask(task, rowIndex),
+					});
+					return Clutter.EVENT_STOP;
+				}
+				lastClickAt = now;
+				lastClickX = x;
+				lastClickY = y;
+				return Clutter.EVENT_PROPAGATE;
+			}, row);
+		}
 
 		row.add_child(checkbox);
 		row.add_child(textLabel);
@@ -369,101 +367,25 @@ export function render({body, widget, theme, sizeForWidget, isPreview = false}) 
 		}
 	}
 
-	const updateWordCount = words => {
-		const atLimit = words >= MAX_TASK_WORDS;
-		wordCountLabel.text = (atLimit ? _('%s/%s max') : _('%s/%s words'))
-			.replace('%s', String(words))
-			.replace('%s', String(MAX_TASK_WORDS));
-		wordCountLabel.style = `font-size: ${Math.max(8, m.textFont - 2)}px; color: ${atLimit ? accentHex : mutedColor};`;
-	};
-
-	const showEntry = () => {
-		state.entryVisible = true;
-		updateWordCount(analyzeTaskWords(taskEntry.text).words);
-		entryRow.show();
-		wordCountLabel.show();
-		global.stage.set_key_focus(taskEntry);
-	};
-
-	const hideEntry = () => {
-		state.entryVisible = false;
-		state.updatingEntry = true;
-		try {
-			taskEntry.text = '';
-		} finally {
-			state.updatingEntry = false;
-		}
-		wordCountLabel.hide();
-		entryRow.hide();
-		if (global.stage.get_key_focus() === taskEntry)
-			global.stage.set_key_focus(null);
-	};
-
-	const commitTask = () => {
-		const {clamped} = analyzeTaskWords(taskEntry.text.trim());
-		const text = clamped.trim();
-		if (text !== '') {
-			tasks.push({text, done: false});
-			save();
-			renderTasks(true);
-		}
-		hideEntry();
-	};
-
-	taskEntry.clutter_text.connectObject('text-changed', () => {
-		if (state.updatingEntry || !state.entryVisible)
-			return;
-		const analysis = analyzeTaskWords(taskEntry.text);
-		if (analysis.exceeded) {
-			state.updatingEntry = true;
-			try {
-				const prevPos = taskEntry.clutter_text.get_cursor_position();
-				const nextPos = prevPos < 0 ? -1 : Math.min(prevPos, analysis.clamped.length);
-				taskEntry.text = analysis.clamped;
-				taskEntry.clutter_text.set_cursor_position(nextPos);
-			} finally {
-				state.updatingEntry = false;
-			}
-		}
-		updateWordCount(analysis.words);
-	}, taskEntry);
-
 	addButton.connectObject('clicked', () => {
-		if (!state.entryVisible) {
-			showEntry();
-			return;
-		}
-		if (taskEntry.text.trim() !== '') {
-			commitTask();
-		} else {
-			hideEntry();
-		}
+		if (isPreview || editMode || !popup) return;
+		popup.openCompose({
+			theme,
+			onSave: text => {
+				tasks.push({text, done: false});
+				save();
+				renderTasks(true);
+			},
+		});
 	}, addButton);
-
-	confirmButton.connectObject('clicked', commitTask, confirmButton);
-	taskEntry.clutter_text.connectObject('activate', commitTask, taskEntry);
-
-	taskEntry.clutter_text.connectObject('key-press-event', (_actor, event) => {
-		const sym = event.get_key_symbol();
-		if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter || sym === Clutter.KEY_ISO_Enter) {
-			commitTask();
-			return Clutter.EVENT_STOP;
-		}
-		if (sym === Clutter.KEY_Escape) {
-			hideEntry();
-			return Clutter.EVENT_STOP;
-		}
-		return Clutter.EVENT_PROPAGATE;
-	}, taskEntry);
 
 	mainBox.connectObject('destroy', () => {
 		if (state.scrollIdleId) {
 			GLib.Source.remove(state.scrollIdleId);
 			state.scrollIdleId = 0;
 		}
+		popup?.close();
 		cancellable.cancel();
-		if (global.stage.get_key_focus() === taskEntry)
-			global.stage.set_key_focus(null);
 	}, mainBox);
 
 	if (isPreview) {

@@ -88,3 +88,37 @@
 	min-width: 0;
 	min-height: 0;
 }
+
+.widget-todo-popup-backdrop {
+	background-color: transparent;
+}
+
+.widget-todo-popup-icon-button,
+.widget-todo-popup-icon-button:hover,
+.widget-todo-popup-icon-button:focus,
+.widget-todo-popup-icon-button:active {
+	border-radius: 9999px;
+	padding: 0;
+}
+
+.widget-todo-popup-badge {
+	border-radius: 9999px;
+	padding: 3px 9px;
+	font-weight: 700;
+}
+
+.widget-todo-popup-entry,
+.widget-todo-popup-entry:hover,
+.widget-todo-popup-entry:focus {
+	padding: 0;
+	min-height: 84px;
+}
+
+.widget-todo-popup-save,
+.widget-todo-popup-save:hover,
+.widget-todo-popup-save:focus,
+.widget-todo-popup-save:active {
+	border-radius: 9999px;
+	min-width: 0;
+	min-height: 0;
+}
