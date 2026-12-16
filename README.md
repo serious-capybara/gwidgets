@@ -95,7 +95,6 @@ Optional widgets only access public network endpoints when enabled/placed, and n
 - **Media Player Lyrics:** [LRCLIB](https://lrclib.net/) for synced lyrics lookups (credited in the Lyrics view).
 - **Stocks:** Yahoo Finance chart quotes endpoint for ticker prices and sparklines.
 - **GitHub Activity:** Public GitHub profile contributions calendar (`https://github.com/users/<username>/contributions`).
-- **Tasks Clipboard:** Pressing `Ctrl+C` while text is highlighted in the Tasks viewer performs write-only clipboard copy (`St.Clipboard.set_text`); clipboard contents are never read.
 
 ---
 

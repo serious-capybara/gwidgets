@@ -24,7 +24,6 @@ import {
 	analyzeTaskWords,
 	circleSizeStyle,
 	darkenPopupBackground,
-	escapePangoText,
 } from './helpers.js';
 
 const POPUP_OPEN_MS = 170;
@@ -374,7 +373,7 @@ export class TodoPopup {
 				accentBytes,
 				accentHex,
 			});
-			this._focusActor = viewControls.clutterText;
+			this._focusActor = viewControls.fullLabel;
 		} else {
 			this._focusActor = this._buildComposeBody(cardSurface, {
 				overlay,
@@ -444,13 +443,6 @@ export class TodoPopup {
 			}
 			if (viewControls) {
 				const ctrlHeld = Boolean(event.get_state() & Clutter.ModifierType.CONTROL_MASK);
-				if (ctrlHeld && (sym === Clutter.KEY_c || sym === Clutter.KEY_C)) {
-					const selected = viewControls.clutterText.get_selection?.() ?? '';
-					if (selected) {
-						St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, selected);
-						return Clutter.EVENT_STOP;
-					}
-				}
 				if (ctrlHeld && (sym === Clutter.KEY_a || sym === Clutter.KEY_A)) {
 					viewControls.clutterText.set_selection(0, -1);
 					return Clutter.EVENT_STOP;
@@ -517,34 +509,33 @@ export class TodoPopup {
 			y_align: Clutter.ActorAlign.START,
 			style: 'padding: 2px 6px;',
 		});
-		const escaped = escapePangoText(task.text);
-		const fullLabel = new St.Label({
-			style_class: task.done ? 'widget-todo-task-done' : 'widget-todo-task-text',
+		const fullLabel = new St.Entry({
+			style_class: `widget-todo-entry ${task.done ? 'widget-todo-task-done' : 'widget-todo-task-text'}`,
+			text: task.text,
 			x_expand: true,
 			y_expand: false,
 			y_align: Clutter.ActorAlign.START,
 			width: textWidth,
 			reactive: true,
 			can_focus: true,
-			style: `font-size: ${bodyFont}px; color: ${task.done ? mutedColor : textColor};`,
+			style: `font-size: ${bodyFont}px; color: ${task.done ? mutedColor : textColor};${task.done ? ' text-decoration: line-through;' : ''}`,
 		});
 		const clutterText = fullLabel.clutter_text;
-		clutterText.use_markup = true;
 		clutterText.ellipsize = Pango.EllipsizeMode.NONE;
+		clutterText.single_line_mode = false;
 		clutterText.line_wrap = true;
 		clutterText.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
 		clutterText.selectable = true;
 		clutterText.editable = false;
 		clutterText.reactive = true;
 		clutterText.cursor_visible = false;
-		clutterText.set_markup(task.done ? `<s>${escaped}</s>` : escaped);
 		applySelectionColors(clutterText, accentHex, textColor);
 
 		clutterText.connectObject('button-press-event', () => {
-			if (typeof clutterText.grab_key_focus === 'function') {
-				clutterText.grab_key_focus();
+			if (typeof fullLabel.grab_key_focus === 'function') {
+				fullLabel.grab_key_focus();
 			} else {
-				global.stage.set_key_focus(clutterText);
+				global.stage.set_key_focus(fullLabel);
 			}
 			return Clutter.EVENT_PROPAGATE;
 		}, overlay);

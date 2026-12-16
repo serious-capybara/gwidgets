@@ -1,5 +1,5 @@
 {
-  "description": "Modular frosted-glass desktop widgets for GNOME Shell: clocks, calendar, weather, photos, media player with synced lyrics, tasks, stocks, battery, GitHub activity, and system stats. Optional online widgets connect to Open-Meteo (CC BY 4.0), LRCLIB, Yahoo Finance, and GitHub when placed; the Tasks viewer uses write-only clipboard copy on Ctrl+C for highlighted text.",
+  "description": "Modular frosted-glass desktop widgets for GNOME Shell: clocks, calendar, weather, photos, media player with synced lyrics, tasks, stocks, battery, GitHub activity, and system stats. Optional online widgets connect to Open-Meteo (CC BY 4.0), LRCLIB, Yahoo Finance, and GitHub when placed.",
   "gettext-domain": "gwidgets@serious-capybara.com",
   "name": "gWidgets",
   "settings-schema": "org.gnome.shell.extensions.gwidgets",

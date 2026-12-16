@@ -559,7 +559,7 @@ export function createAboutPage({window, metadata, _}) {
 
 	const privacyGroup = new Adw.PreferencesGroup({
 		title: _('Privacy and Data Sources'),
-		description: _('Network endpoints and clipboard behavior used by optional widgets.'),
+		description: _('External endpoints used by optional widgets.'),
 	});
 	const networkRow = new Adw.ActionRow({
 		title: _('Network requests'),
@@ -567,13 +567,6 @@ export function createAboutPage({window, metadata, _}) {
 	});
 	networkRow.add_prefix(new Gtk.Image({icon_name: 'network-workgroup-symbolic'}));
 	privacyGroup.add(networkRow);
-
-	const clipboardRow = new Adw.ActionRow({
-		title: _('Clipboard access'),
-		subtitle: _('Write-only clipboard access copies highlighted task text when pressing Ctrl+C inside the Tasks viewer; clipboard contents are never read.'),
-	});
-	clipboardRow.add_prefix(new Gtk.Image({icon_name: 'edit-copy-symbolic'}));
-	privacyGroup.add(clipboardRow);
 	page.add(privacyGroup);
 
 	const creditsGroup = new Adw.PreferencesGroup({
