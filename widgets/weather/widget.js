@@ -32,6 +32,15 @@ export const weatherService = {
 	locationName: null,
 	weather: null,
 	_stopTimerId: 0,
+	_spinEndMs: 0,
+
+	markSpin(durationMs = 700) {
+		this._spinEndMs = Date.now() + durationMs;
+	},
+
+	remainingSpinMs() {
+		return Math.max(0, this._spinEndMs - Date.now());
+	},
 
 	subscribe(callback, extensionSettings = null) {
 		if (this._stopTimerId) {
@@ -143,6 +152,7 @@ export const weatherService = {
 			GLib.Source.remove(this._stopTimerId);
 			this._stopTimerId = 0;
 		};
+		this._spinEndMs = 0;
 		this.extensionSettings?.disconnectObject(this);
 		this.extensionSettings = null;
 		this.openMeteo?.destroy();
@@ -346,9 +356,10 @@ export function render(context) {
 	body.connectObject('destroy', unsubscribe, body);
 };
 
-function renderWeather({body, widget, createLabel, theme, weather, weatherLocation, sizeForWidget}) {
+function renderWeather({body, widget, createLabel, theme, weather, weatherLocation, sizeForWidget, editMode = false, isPreview = false}) {
+	const interactive = !editMode && !isPreview;
 	const sourceActive = weatherService.hasSource();
-	const openMeteoActive = weatherService.openMeteo.hasLocation();
+	const openMeteoActive = Boolean(weatherService.openMeteo?.hasLocation());
 	const renderedWeather = weather ?? {
 		temp: '--',
 		summary: sourceActive ? 'Loading weather…' : 'No city set',
@@ -375,9 +386,9 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 	const refreshIconSize = Math.max(9, Math.round(layout.locationFont * 0.85));
 	const refreshButton = new St.Button({
 		style_class: 'widget-weather-refresh-button',
-		reactive: true,
-		can_focus: true,
-		track_hover: true,
+		reactive: interactive,
+		can_focus: interactive,
+		track_hover: interactive,
 		x_align: Clutter.ActorAlign.END,
 		y_align: Clutter.ActorAlign.CENTER,
 		accessible_name: 'Refresh weather',
@@ -435,7 +446,21 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 	const refreshIcon = refreshButton.get_child();
 	refreshIcon.set_pivot_point(0.5, 0.5);
 	refreshIcon.connectObject('destroy', () => refreshIcon.remove_all_transitions(), refreshIcon);
-	refreshButton.connectObject('clicked', () => {
+	const remainingSpin = interactive ? weatherService.remainingSpinMs() : 0;
+	if (remainingSpin > 40) {
+		const progress = Math.max(0, Math.min(1, 1 - remainingSpin / 700));
+		refreshIcon.rotation_angle_z = Math.round(progress * 360);
+		ease(refreshIcon, {
+			rotation_angle_z: 360,
+			duration: remainingSpin,
+			mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+		});
+	};
+	const triggerRefresh = () => {
+		if (!interactive || !refreshButton.reactive) {
+			return false;
+		};
+		weatherService.markSpin(700);
 		refreshIcon.remove_all_transitions();
 		refreshIcon.rotation_angle_z = 0;
 		ease(refreshIcon, {
@@ -444,7 +469,32 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 			mode: Clutter.AnimationMode.EASE_OUT_QUAD,
 		});
 		weatherService.refresh(true);
-	}, refreshButton);
+		return true;
+	};
+	if (interactive) {
+		refreshButton.connectObject(
+			'captured-event', (_actor, event) => {
+				const eventType = event.type();
+				if (eventType === Clutter.EventType.BUTTON_PRESS) {
+					if (event.get_button() !== 1) {
+						return Clutter.EVENT_PROPAGATE;
+					};
+					return triggerRefresh() ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+				};
+				if (eventType === Clutter.EventType.TOUCH_BEGIN) {
+					return triggerRefresh() ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+				};
+				return Clutter.EVENT_PROPAGATE;
+			},
+			'key-press-event', (_actor, event) => {
+				const sym = event.get_key_symbol();
+				if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter || sym === Clutter.KEY_space) {
+					return triggerRefresh() ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+				};
+				return Clutter.EVENT_PROPAGATE;
+			},
+			refreshButton);
+	};
 	const main = sideBySide ? new St.BoxLayout({x_expand: true, y_expand: true}) : body;
 	const left = sideBySide
 		? new St.BoxLayout({...VERTICAL, x_expand: false, y_expand: true})

@@ -327,6 +327,7 @@ export class GWeatherService {
 		this._weather = null;
 		this._updatedAt = 0;
 		this._updating = false;
+		this._generation = 0;
 		this._timerId = 0;
 	};
 
@@ -461,7 +462,11 @@ export class GWeatherService {
 			return;
 		};
 
-		const generation = this._generation;
+		if (!force && (this._updating || Date.now() - this._updatedAt < GWEATHER_CACHE_TTL_MS)) {
+			return;
+		};
+
+		const generation = ++this._generation;
 		await ensureGWeather();
 		if (!this._active || generation !== this._generation) {
 			return;
@@ -471,11 +476,7 @@ export class GWeatherService {
 			this._locationKey = null;
 		};
 
-		if (!force && (this._updating || Date.now() - this._updatedAt < GWEATHER_CACHE_TTL_MS)) {
-			return;
-		};
-
-		this._cancel();
+		this._abortInfo();
 
 		const location = this._resolveLocation();
 
@@ -493,6 +494,9 @@ export class GWeatherService {
 			if (this._infoSignalId) {
 				info.disconnect(this._infoSignalId);
 				this._infoSignalId = 0;
+			};
+			if (generation !== this._generation) {
+				return;
 			};
 			this._info = null;
 			this._updating = false;
@@ -553,7 +557,7 @@ export class GWeatherService {
 		return this._location;
 	};
 
-	_cancel() {
+	_abortInfo() {
 		if (this._info) {
 			if (this._infoSignalId) {
 				this._info.disconnect(this._infoSignalId);
@@ -563,6 +567,11 @@ export class GWeatherService {
 			this._info = null;
 		};
 		this._updating = false;
+	};
+
+	_cancel() {
+		this._generation++;
+		this._abortInfo();
 	};
 
 	_finish(weather) {
