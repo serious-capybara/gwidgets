@@ -9,7 +9,8 @@ A customizable GNOME Shell extension that brings sleek desktop widgets to your L
 gWidgets focuses on:
 
 - **Adaptive Aesthetic:** Follows your GNOME system theme cleanly, or adopts an Apple-style glassmorphic look when paired with translucent blur and Liquid Glass pipelines.
-- **Native Integration:** Seamlessly blends into the GNOME top panel, Overview, workspace animations, and GNOME system apps.
+- **Native Integration:** Seamlessly blends into the GNOME top panel, Overview, workspace animations, and GNOME system apps with flicker-free gesture transitions and per-display/orientation layout memory.
+- **Lightweight & Fast:** Built with deferred startup loading, async I/O, cached image scaling, and zero idle polling for low memory and CPU usage.
 - **Freedom:** Free and open-source software licensed under the GNU General Public License v3.0.
 
 ---
@@ -20,25 +21,29 @@ gWidgets focuses on:
 - **Digital Clock:** A scalable time display supporting 12-hour/24-hour formats, optional seconds, and AM/PM indicators.
 - **Calendar:** A compact monthly calendar highlighting today's date with muted weekend styling.
 - **Events:** Displays upcoming schedule items synced directly from GNOME Calendar and Evolution Data Server.
-- **Weather:** Shows live temperature, conditions, feels-like status, and multi-day forecasts powered by GNOME Weather or Open-Meteo.
-- **Photos:** Showcases personal images or rotating slideshows configured independently per placed photo frame.
+- **Weather:** Shows live temperature, conditions, feels-like status, manual refresh control, and multi-day forecasts powered by GNOME Weather or Open-Meteo.
+- **Photos:** Showcases personal images or rotating slideshows configured independently per placed photo frame with fast cached decoding.
 - **Battery:** Monitors battery charge levels for your computer alongside up to four connected Bluetooth devices.
 - **Media Player:** Controls local players or phone media (via KDE Connect / GSConnect) with album artwork backgrounds, interactive seeking, and word-by-word synced lyrics via LRCLIB.
-- **Tasks:** Provides a persistent interactive desktop checklist with inline task creation and completion toggles.
+- **Tasks:** Provides a persistent desktop checklist with compact 2-line previews, animated scrollable **Compose** (`+`, up to 300 words) and **View** popups, drag-selectable copyable text, in-place **Edit**, completion toggles, and animated delete.
 - **GitHub Activity:** Renders the contribution heatmap graph and commit statistics for any public GitHub profile.
 - **App Launcher:** Creates a clean desktop grid for quick one-click launching of installed applications.
 - **Screen Time:** Tracks local focused-application usage with hourly breakdowns and multi-day history.
-- **Stocks:** Displays live market quotes, percentage changes, and recent trend sparklines for configured symbols.
+- **Stocks:** Displays live market quotes, automatic 5-minute updates, percentage changes, and recent trend sparklines for configured symbols.
 
 ---
 
-## Ratios, Sizing, and Per-Widget Customization
+## Smart Layout, Resizing, and Per-Widget Customization
 
-- **Multiple Aspect Ratios:** Every widget can be switched across **`1:1`**, **`4:3`**, **`3:4`**, and **`20:9`** aspect ratios directly in Edit Mode.
-- **Flexible Zoom Scaling:** Resize any placed widget smoothly from **`40%`** to **`100%`** scale in Edit Mode while grid snapping, spacing gaps, and screen edge margins prevent overlaps automatically.
-- **Individual Font Controls:** Customize **title**, **subtitle**, and **body** font sizes independently on each placed widget so every card fits your layout density cleanly.
-- **Surface & Blur Controls:** Choose between **System**, **Light**, or **Dark** themes, enable translucent desktop blur or **Blur my Shell** sync, customize corner roundness (`12px`–`40px`), and toggle the **Widget stroke** border on or off for clean glassmorphism.
-- **Gallery & Overview:** Open the searchable, categorized widget gallery anytime with **Super+W** or the top-panel launcher, drag previews onto your desktop or workspace previews, and manage everything through Preferences.
+- **Fixed Edit Mode Control Bar:** Selecting any placed widget in Edit Mode opens a pinned top-center bar with **Ratio**, **Resize**, and **Font** tabs so controls stay anchored in place while resizing.
+- **Multiple Aspect Ratios:** Switch any widget across **`1:1`**, **`4:3`**, **`3:4`**, and **`20:9`** aspect ratios directly from the **Ratio** tab.
+- **Smart Neighbor-Aware Resize Compensation:** Scale any widget smoothly across **`40%`–`100%`** in the **Resize** tab; resizing or switching ratios automatically preserves monitor edge/corner gaps, shifts into collision-free slack when available, and stops cleanly flush at neighboring widgets instead of overlapping or jumping away.
+- **Smart Edge & Span Auto-Fit + 3-Grid Snapping:** Dragging widgets within **3 grids (`60px`)** snaps edges and spacing cleanly; placing, moving, or settling a widget near (`≤ 60px`) an adjacent neighbor row or stacked column automatically matches its outer width or height so multi-widget groups align flush without leftover gaps.
+- **Radius-Aware Corner Padding:** All widgets dynamically scale internal content margins relative to corner roundness (`12px`–`40px`) so text, icons, and controls clear rounded corners cleanly at every size.
+- **Individual Font Controls:** Customize **title**, **subtitle**, and **body** font sizes independently on each placed widget.
+- **Multi-Monitor & Orientation Snapshots:** Automatically saves widget positions per screen resolution and orientation (landscape, portrait, external monitors), proportionally projects new screen dimensions, and supports JSON layout export/import in Preferences.
+- **Surface, Blur & Spacing Controls:** Choose **System**, **Light**, or **Dark** themes, enable translucent desktop blur or **Blur my Shell** sync, customize corner radius (`12px`–`40px`), toggle the **Widget stroke** border, and configure exact **Gap between widgets** and **Screen edge margin** spacing.
+- **Gallery & Overview:** Open the searchable, categorized widget gallery anytime with **Super+W** or the top-panel launcher, drag previews directly onto your desktop or workspace previews, and manage everything through Preferences.
 
 ---
 
