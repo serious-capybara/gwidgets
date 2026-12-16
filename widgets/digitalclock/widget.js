@@ -5,7 +5,7 @@ import GObject from 'gi://GObject';
 import PangoCairo from 'gi://PangoCairo';
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, cornerSafePadding} from '../../utils/widgetSize.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 export const type = 'digitalclock';
@@ -336,12 +336,17 @@ export function render({body, theme, settings, widget, sizeForWidget, refresh, i
 	const showSeconds = setting(settings, 'get_boolean', 'digitalclock-show-seconds', false) &&
 		(Math.max(width, height) >= 145 || vertical);
 	const showAmPm = setting(settings, 'get_boolean', 'digitalclock-show-ampm', true);
+	const outerPad = Number.isFinite(theme?.padding)
+		? theme.padding
+		: cornerSafePadding(width, height, theme?.radius ?? CORNER_RADIUS, theme?.stroke !== false);
+	const outerRadius = theme?.radius ?? CORNER_RADIUS;
+	const innerRadius = Math.max(6, outerRadius - Math.round(outerPad * 0.65));
 	const face = new DigitalClockFace({
 		theme,
 		use24h,
 		showSeconds,
 		showAmPm,
-		radius: theme?.radius ?? CORNER_RADIUS,
+		radius: innerRadius,
 		vertical,
 		sizeKey,
 		isPreview,

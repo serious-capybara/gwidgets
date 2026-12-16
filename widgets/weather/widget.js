@@ -2,7 +2,7 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, cornerSafePadding, widgetTypography} from '../../utils/widgetSize.js';
 import {ease} from '../../utils/animation.js';
 import {VERTICAL, boxOrientation} from '../../compatibility.js';
 
@@ -195,9 +195,12 @@ function numericTemperature(text) {
 
 function weatherLayout(width, height, theme = null) {
 	const tiny = width < 115 || height < 125;
-	const padEstimate = tiny ? 14 : width < 185 || height < 185 ? 20 : 30;
-	const contentWidth = Math.max(56, width - padEstimate);
-	const contentHeight = Math.max(60, height - padEstimate);
+	const singlePad = Number.isFinite(theme?.padding)
+		? theme.padding
+		: cornerSafePadding(width, height, theme?.radius ?? 26, theme?.stroke !== false);
+	const padTotal = singlePad * 2 + (theme?.stroke !== false ? 2 : 0);
+	const contentWidth = Math.max(56, width - padTotal);
+	const contentHeight = Math.max(60, height - padTotal);
 	const aspect = contentWidth / contentHeight;
 	const compact = contentWidth < 160 || contentHeight < 130;
 	const wide = aspect > 1.55;
@@ -215,6 +218,7 @@ function weatherLayout(width, height, theme = null) {
 		wide,
 		large,
 		shortSide,
+		padTotal,
 		tempFont,
 		tempHeight: Math.round(tempFont * 1.18),
 		locationFont: typo.subheading,
@@ -500,7 +504,7 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 		? new St.BoxLayout({...VERTICAL, x_expand: false, y_expand: true})
 		: body;
 	if (sideBySide) {
-		left.set_width(Math.round((widgetWidth - 30) * 0.5));
+		left.set_width(Math.round((widgetWidth - layout.padTotal) * 0.5));
 	};
 	body.add_child(locationRow);
 	left.add_child(temperatureActor(body, widget, renderedWeather.temp, createLabel, theme.text, layout));
@@ -525,7 +529,7 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 			renderedWeather.hint,
 			'widget-weather-hint',
 			`color: ${theme.muted}; font-size: ${layout.captionFont}px;`);
-		hint.set_width(Math.max(60, widgetWidth - 40));
+		hint.set_width(Math.max(60, widgetWidth - layout.padTotal - 8));
 		hint.clutter_text.line_wrap = true;
 		body.add_child(hint);
 	};

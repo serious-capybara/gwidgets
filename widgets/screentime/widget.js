@@ -1,6 +1,6 @@
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, cornerSafePadding, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL, boxOrientation} from '../../compatibility.js';
 import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
@@ -555,11 +555,12 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 
 		splitBox.set_size(currentWidth, currentHeight);
 
-		const padTop = Math.max(5, Math.min(28, Math.round(16 * s)));
-		const padBottom = Math.max(5, Math.min(28, Math.round(16 * s)));
-		const padLeft = Math.max(6, Math.min(34, Math.round(20 * s)));
-		const padRight = Math.max(5, Math.min(24, Math.round(12 * s)));
-		const sidePadding = Math.max(4, Math.min(24, Math.round(12 * s)));
+		const cornerMinPad = theme?.cornerPadding ?? cornerSafePadding(currentWidth, currentHeight, radius, theme?.stroke !== false);
+		const padTop = Math.max(cornerMinPad, Math.min(28, Math.round(16 * s)));
+		const padBottom = Math.max(cornerMinPad, Math.min(28, Math.round(16 * s)));
+		const padLeft = Math.max(cornerMinPad, Math.min(34, Math.round(20 * s)));
+		const padRight = Math.max(Math.round(cornerMinPad * 0.75), Math.min(24, Math.round(12 * s)));
+		const sidePadding = Math.max(Math.round(cornerMinPad * 0.85), Math.min(24, Math.round(12 * s)));
 		state.geometry.listHeight = Math.max(0, sideHeight - padTop - padBottom);
 		leftPanel.style = `background-color: ${panelBgColor}; border-radius: ${leftRadius};`
 			+ `padding: ${padTop}px ${padRight}px ${padBottom}px ${padLeft}px;`;

@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, cornerSafePadding, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, boxOrientation} from '../../compatibility.js';
 
 import { warn } from '../../logger.js';
@@ -488,7 +488,10 @@ function createSlot(device, theme, createLabel, metrics) {
 
 function batteryGridMetrics(width, height, theme = null) {
 	const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-	const pad = width < 145 || height < 135 ? 16 : 30;
+	const singlePad = Number.isFinite(theme?.padding)
+		? theme.padding
+		: cornerSafePadding(width, height, theme?.radius ?? 26, theme?.stroke !== false);
+	const pad = singlePad * 2 + (theme?.stroke !== false ? 2 : 0);
 	const availW = Math.max(48, width - pad);
 	const availH = Math.max(48, height - pad);
 	const aspect = availW / availH;

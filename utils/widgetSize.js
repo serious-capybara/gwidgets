@@ -41,6 +41,13 @@ export function normalizeRatio(value, fallback = '1:1') {
 	return Object.hasOwn(RATIO_VALUES, fallback) ? fallback : '1:1';
 }
 
+export function clampZoom(value, fallback = DEFAULT_ZOOM) {
+	const num = Number(value);
+	if (!Number.isFinite(num))
+		return fallback;
+	return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(num * 100) / 100));
+}
+
 export function normalizeZoom(value, fallback = DEFAULT_ZOOM) {
 	const num = Number(value);
 	if (!Number.isFinite(num))
@@ -50,12 +57,24 @@ export function normalizeZoom(value, fallback = DEFAULT_ZOOM) {
 }
 
 export function vhFractionForZoom(zoom) {
-	const z = normalizeZoom(zoom);
+	const z = clampZoom(zoom);
 	return 0.15 + ((z - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM)) * 0.30;
 }
 
 export function vhPercentForZoom(zoom) {
 	return Math.round(vhFractionForZoom(zoom) * 1000) / 10;
+}
+
+export function exactZoomForHeight(targetHeight, bounds = {}, fallback = DEFAULT_ZOOM) {
+	const monitorWidth = Number.isFinite(bounds.monitorWidth) && bounds.monitorWidth > 0 ? bounds.monitorWidth : 1920;
+	const monitorHeight = Number.isFinite(bounds.monitorHeight) && bounds.monitorHeight > 0 ? bounds.monitorHeight : 1080;
+	const referenceSide = Math.min(monitorWidth, monitorHeight);
+	if (referenceSide <= 0 || !Number.isFinite(targetHeight) || targetHeight <= 0) {
+		return fallback;
+	}
+	const vhFrac = targetHeight / referenceSide;
+	const zoom = MIN_ZOOM + ((vhFrac - 0.15) / 0.30) * (MAX_ZOOM - MIN_ZOOM);
+	return clampZoom(zoom, fallback);
 }
 
 export function normalizeFonts(fonts) {
@@ -90,7 +109,7 @@ export function widgetTypography(width, height, theme = null) {
 
 export function computeWidgetDimensions(ratio, zoom = DEFAULT_ZOOM, bounds = {}) {
 	const normRatio = normalizeRatio(ratio);
-	const normZoom = normalizeZoom(zoom);
+	const clampedZoom = clampZoom(zoom);
 	const [rw, rh] = RATIO_VALUES[normRatio];
 	const monitorWidth = Number.isFinite(bounds.monitorWidth) && bounds.monitorWidth > 0 ? bounds.monitorWidth : 1920;
 	const monitorHeight = Number.isFinite(bounds.monitorHeight) && bounds.monitorHeight > 0 ? bounds.monitorHeight : 1080;
@@ -98,7 +117,7 @@ export function computeWidgetDimensions(ratio, zoom = DEFAULT_ZOOM, bounds = {})
 	const gap = Number.isFinite(bounds.gap) && bounds.gap >= 0 ? bounds.gap : 20;
 
 	const referenceSide = Math.min(monitorWidth, monitorHeight);
-	const rawHeight = Math.round(referenceSide * vhFractionForZoom(normZoom));
+	const rawHeight = Math.round(referenceSide * vhFractionForZoom(clampedZoom));
 	const rawWidth = Math.round(rawHeight * (rw / rh));
 
 	const maxWidth = Math.max(MIN_WIDGET_DIMENSION, monitorWidth - gap * 2);
@@ -122,4 +141,20 @@ export function previewDimensions(ratio, referenceHeight = 216) {
 export function effectiveBorderRadius(baseRadius, width, height) {
 	const minSide = Math.min(Math.max(1, width), Math.max(1, height));
 	return Math.max(8, Math.min(baseRadius, Math.round(minSide * 0.16)));
+}
+
+export function cornerSafePadding(width, height, radius = 26, stroke = true) {
+	const w = Math.max(64, Number(width) || 216);
+	const h = Math.max(64, Number(height) || 216);
+	const minSide = Math.min(w, h);
+	const effectiveR = effectiveBorderRadius(Number.isFinite(radius) ? radius : 26, w, h);
+	const borderInset = stroke !== false ? 1 : 0;
+	const curveClearance = Math.ceil(effectiveR * 0.36) + borderInset + 5;
+	const sizeBase = minSide < 130
+		? Math.max(9, Math.round(minSide * 0.085))
+		: minSide < 185
+			? 14
+			: Math.min(22, Math.max(16, Math.round(minSide * 0.068)));
+	const maxAllowed = Math.max(8, Math.floor(minSide * 0.14));
+	return Math.min(maxAllowed, Math.max(sizeBase, curveClearance));
 }

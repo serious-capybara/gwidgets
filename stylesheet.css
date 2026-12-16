@@ -13,17 +13,17 @@
 }
 
 .widget.widget-body {
-	padding: 15px;
+	padding: 16px;
 }
 
 .widget.widget-density-compact,
 .widget-body.widget-density-compact {
-	padding: 10px;
+	padding: 14px;
 }
 
 .widget.widget-density-tiny,
 .widget-body.widget-density-tiny {
-	padding: 6px;
+	padding: 10px;
 }
 
 StWidget.widget.widget-blurred-surface {

@@ -1,6 +1,6 @@
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, cornerSafePadding, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
@@ -89,20 +89,19 @@ function validatedApps(data) {
 		}));
 };
 
-function gridContentSize(widgetWidth, widgetHeight) {
-	const margin = Math.min(widgetWidth, widgetHeight) < 150 ? 6 : OUTER_MARGIN;
+function gridContentSize(widgetWidth, widgetHeight, outerMargin = OUTER_MARGIN) {
 	return {
-		width: Math.max(1, widgetWidth - (margin * 2)),
-		height: Math.max(1, widgetHeight - (margin * 2)),
+		width: Math.max(1, widgetWidth - (outerMargin * 2)),
+		height: Math.max(1, widgetHeight - (outerMargin * 2)),
 	};
 };
 
-function computeGridLayout(appCount, widgetWidth, widgetHeight) {
+function computeGridLayout(appCount, widgetWidth, widgetHeight, outerMargin = OUTER_MARGIN) {
 	if (appCount <= 0) {
 		return { cols: 1, rows: 1 };
 	};
 
-	const content = gridContentSize(widgetWidth, widgetHeight);
+	const content = gridContentSize(widgetWidth, widgetHeight, outerMargin);
 	let best = null;
 
 	for (let cols = 1; cols <= appCount; cols++) {
@@ -137,8 +136,8 @@ function maxAppsFor(_sizeKey, width, height) {
 	return 16;
 };
 
-function computeIconMetrics(cols, rows, widgetWidth, widgetHeight) {
-	const content = gridContentSize(widgetWidth, widgetHeight);
+function computeIconMetrics(cols, rows, widgetWidth, widgetHeight, outerMargin = OUTER_MARGIN) {
+	const content = gridContentSize(widgetWidth, widgetHeight, outerMargin);
 
 	const cellWidth = (content.width - (GRID_GAP * (cols - 1))) / cols;
 	const cellHeight = (content.height - (GRID_GAP * (rows - 1))) / rows;
@@ -152,8 +151,8 @@ function computeIconMetrics(cols, rows, widgetWidth, widgetHeight) {
 	return { padding, iconSize };
 };
 
-function buildTileStyle(tileRgba, padding) {
-	return `background-color: ${tileRgba}; padding: ${padding}px;`;
+function buildTileStyle(tileRgba, padding, tileRadius = 14) {
+	return `background-color: ${tileRgba}; padding: ${padding}px; border-radius: ${tileRadius}px;`;
 };
 
 export function style(theme) {
@@ -167,6 +166,13 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 
 	const sizeKey = widget?.size ?? 'medium';
 	const [width, height] = sizeForWidget ? sizeForWidget(widget) : [394, 190];
+	const cornerPad = Number.isFinite(theme?.cornerPadding)
+		? theme.cornerPadding
+		: cornerSafePadding(width, height, theme?.radius ?? 26, theme?.stroke !== false);
+	const outerMargin = Math.min(width, height) < 140
+		? Math.max(8, Math.round(cornerPad * 0.72))
+		: Math.max(OUTER_MARGIN, cornerPad);
+	const tileRadius = Math.max(8, Math.min(14, (theme?.radius ?? 26) - Math.round(outerMargin * 0.55)));
 
 	const dataDirectory = getDataDir('applauncher');
 	const dataFileName = `applauncher-${safeStorageId(widget?.id)}.json`;
@@ -181,6 +187,7 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 		x_align: Clutter.ActorAlign.FILL,
 		y_align: Clutter.ActorAlign.FILL,
 		style_class: 'widget-app-launcher-content',
+		style: `padding: ${outerMargin}px;`,
 	});
 
 	body.add_child(container);
@@ -243,13 +250,13 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 
 		const maxApps = maxAppsFor(sizeKey, width, height);
 		const displayApps = apps.slice(0, Math.min(maxApps, MAX_APPS));
-		const { cols, rows } = computeGridLayout(displayApps.length, width, height);
+		const { cols, rows } = computeGridLayout(displayApps.length, width, height, outerMargin);
 
 		const cells = [];
 
 		const updateCell = (cell, padding, iconSize) => {
 			cell.padding = padding;
-			cell.button.set_style(buildTileStyle(cell.hovered ? tileHoverBg : tileBaseBg, padding));
+			cell.button.set_style(buildTileStyle(cell.hovered ? tileHoverBg : tileBaseBg, padding, tileRadius));
 			cell.icon.set_icon_size(iconSize);
 		};
 
@@ -281,7 +288,7 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 					track_hover: true,
 					x_expand: true,
 					y_expand: true,
-					style: buildTileStyle(tileBaseBg, TILE_PADDING_MIN),
+					style: buildTileStyle(tileBaseBg, TILE_PADDING_MIN, tileRadius),
 					x_align: Clutter.ActorAlign.CENTER,
 					y_align: Clutter.ActorAlign.CENTER,
 				});
@@ -312,12 +319,12 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 
 				button.connectObject('enter-event', () => {
 					cell.hovered = true;
-					button.set_style(buildTileStyle(tileHoverBg, cell.padding));
+					button.set_style(buildTileStyle(tileHoverBg, cell.padding, tileRadius));
 					return Clutter.EVENT_PROPAGATE;
 				}, button);
 				button.connectObject('leave-event', () => {
 					cell.hovered = false;
-					button.set_style(buildTileStyle(tileBaseBg, cell.padding));
+					button.set_style(buildTileStyle(tileBaseBg, cell.padding, tileRadius));
 					return Clutter.EVENT_PROPAGATE;
 				}, button);
 
@@ -356,7 +363,7 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 			const preview = String(widget?.id).startsWith('preview-');
 			const currentWidth = preview || body.width < width / 2 ? width : body.width;
 			const currentHeight = preview || body.height < height / 2 ? height : body.height;
-			const {padding, iconSize} = computeIconMetrics(cols, rows, currentWidth, currentHeight);
+			const {padding, iconSize} = computeIconMetrics(cols, rows, currentWidth, currentHeight, outerMargin);
 			for (const cell of cells)
 				updateCell(cell, padding, iconSize);
 		};

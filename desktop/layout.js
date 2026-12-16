@@ -10,11 +10,19 @@ import {
 	supportedWidgetSize,
 } from './catalog.js';
 import {
+	clampZoom,
 	computeWidgetDimensions,
+	exactZoomForHeight,
 	normalizeFonts,
 	normalizeRatio,
 	normalizeZoom,
 } from '../utils/widgetSize.js';
+import {
+	compensateResizeBox,
+	detectEdgePins,
+	findResizeSnapTarget,
+	snapPositionToNeighbors,
+} from './layoutSnap.js';
 import {
 	monitorProfileKey,
 	normalizeAnchor,
@@ -262,7 +270,7 @@ export class DesktopLayout {
 			.map(widget => {
 				const widgetModule = WIDGETS.get(widget.type);
 				const size = supportedWidgetSize(widget.size, widgetModule);
-				const zoom = normalizeZoom(widget.zoom, DEFAULT_ZOOM);
+				const zoom = clampZoom(widget.zoom, DEFAULT_ZOOM);
 				const [width, height] = computeWidgetDimensions(size, zoom, bounds);
 				const x = Number.isFinite(widget.x) ? widget.x : margin;
 				const y = Number.isFinite(widget.y) ? widget.y : minY;
@@ -393,17 +401,89 @@ export class DesktopLayout {
 
 	previewDimensionsFor(widget, zoom, requestedSize = null) {
 		const margin = this.edgeMargin;
+		const gap = this.widgetGap;
 		const bounds = monitorBounds(margin);
 		const widgetModule = WIDGETS.get(widget.type);
 		const size = supportedWidgetSize(requestedSize ?? widget.size, widgetModule);
-		const normZoom = normalizeZoom(zoom, widget.zoom ?? DEFAULT_ZOOM);
-		const [width, height] = computeWidgetDimensions(size, normZoom, bounds);
+		const normZoom = clampZoom(zoom, widget.zoom ?? DEFAULT_ZOOM);
+		const [rawW, rawH] = computeWidgetDimensions(size, normZoom, bounds);
 		const minY = firstDesktopGridRow(margin);
-		const maxX = Math.max(margin, bounds.monitorWidth - width - margin);
-		const maxY = Math.max(minY, bounds.monitorHeight - height - margin);
-		const x = clamp(widget.x, margin, maxX);
-		const y = clamp(widget.y, minY, maxY);
-		return {x, y, width, height, zoom: normZoom, size};
+		const boundRect = {
+			minX: margin,
+			maxRight: Math.max(margin + rawW, bounds.monitorWidth - margin),
+			minY,
+			maxBottom: Math.max(minY + rawH, bounds.monitorHeight - margin),
+		};
+		const safeBounds = {
+			minX: margin,
+			maxRight: Math.max(margin, bounds.monitorWidth - margin),
+			minY,
+			maxBottom: Math.max(minY, bounds.monitorHeight - margin),
+		};
+		const origRect = rectForWidget(widget, margin);
+		const others = [];
+		for (const other of this.widgets) {
+			if (other !== widget) {
+				others.push(rectForWidget(other, margin));
+			};
+		};
+
+		const snap = findResizeSnapTarget({
+			origRect,
+			targetW: rawW,
+			targetH: rawH,
+			ratioKey: size,
+			others,
+			bounds: safeBounds,
+			gap,
+			gridSize: GRID_SIZE,
+		});
+		if (snap) {
+			const effectiveZoom = snap.height === rawH && snap.width === rawW
+				? normZoom
+				: exactZoomForHeight(snap.height, bounds, normZoom);
+			return {
+				x: snap.x,
+				y: snap.y,
+				width: snap.width,
+				height: snap.height,
+				zoom: effectiveZoom,
+				size,
+				blocked: false,
+			};
+		};
+
+		const fit = compensateResizeBox({
+			origRect,
+			targetW: rawW,
+			targetH: rawH,
+			ratioKey: size,
+			others,
+			bounds: safeBounds,
+			gap,
+			allowShift: true,
+		});
+		if (fit) {
+			const effectiveZoom = fit.height === rawH && fit.width === rawW
+				? normZoom
+				: exactZoomForHeight(fit.height, bounds, normZoom);
+			return {
+				x: fit.x,
+				y: fit.y,
+				width: fit.width,
+				height: fit.height,
+				zoom: effectiveZoom,
+				size,
+				blocked: false,
+			};
+		};
+
+		const pins = detectEdgePins(origRect, safeBounds.minX, safeBounds.maxRight, safeBounds.minY, safeBounds.maxBottom);
+		const maxX = Math.max(margin, boundRect.maxRight - rawW);
+		const maxY = Math.max(minY, boundRect.maxBottom - rawH);
+		const fallbackX = pins.right ? maxX : pins.left ? margin : clamp(widget.x, margin, maxX);
+		const fallbackY = pins.bottom ? maxY : pins.top ? minY : clamp(widget.y, minY, maxY);
+		return {x: fallbackX, y: fallbackY, width: rawW, height: rawH, zoom: normZoom, size, blocked: true};
 	};
 
 	_updateWidgetGeometry(widgetId, nextZoom, nextSize = null) {
@@ -420,11 +500,13 @@ export class DesktopLayout {
 		widget.x = next.x;
 		widget.y = next.y;
 
-		const others = this.widgets.filter(other => other !== widget);
-		if (others.some(other => rectsOverlap(rectForWidget(widget, margin), rectForWidget(other, margin), gap))) {
-			const open = this.findOpenPosition(widget, others);
-			widget.x = open.x;
-			widget.y = open.y;
+		if (next.blocked) {
+			const others = this.widgets.filter(other => other !== widget);
+			if (others.some(other => rectsOverlap(rectForWidget(widget, margin), rectForWidget(other, margin), gap))) {
+				const open = this.findOpenPosition(widget, others);
+				widget.x = open.x;
+				widget.y = open.y;
+			};
 		};
 		this.clampWidget(widget);
 		this.commitWidgetPosition(widget);
@@ -460,15 +542,21 @@ export class DesktopLayout {
 		const bounds = monitorBounds(margin);
 		const widgetModule = WIDGETS.get(widget.type);
 		const size = supportedWidgetSize(widget.size, widgetModule);
-		const zoom = normalizeZoom(widget.zoom, DEFAULT_ZOOM);
+		const zoom = clampZoom(widget.zoom, DEFAULT_ZOOM);
 		const [width, height] = computeWidgetDimensions(size, zoom, bounds);
 		const oldWidth = widget.width;
 		const oldHeight = widget.height;
 		const minY = firstDesktopGridRow(margin);
-		const maxX = Math.max(margin, monitor.width - width - margin);
-		const maxY = Math.max(minY, monitor.height - height - margin);
-		const x = clamp(widget.x, margin, maxX);
-		const y = clamp(widget.y, minY, maxY);
+		const maxRight = Math.max(margin, monitor.width - margin);
+		const maxBottom = Math.max(minY, monitor.height - margin);
+		const maxX = Math.max(margin, maxRight - width);
+		const maxY = Math.max(minY, maxBottom - height);
+		const pins = detectEdgePins(
+			{x: widget.x, y: widget.y, width: oldWidth || width, height: oldHeight || height},
+			margin, maxRight, minY, maxBottom
+		);
+		const x = pins.right ? maxX : pins.left ? margin : clamp(widget.x, margin, maxX);
+		const y = pins.bottom ? maxY : pins.top ? minY : clamp(widget.y, minY, maxY);
 
 		if (x === widget.x && y === widget.y && width === oldWidth && height === oldHeight &&
 			size === widget.size && zoom === widget.zoom) {
@@ -500,48 +588,31 @@ export class DesktopLayout {
 		const gap = this.widgetGap;
 		const [width, height] = sizeForWidget(widget, margin);
 		const minY = firstDesktopGridRow(margin);
-		const maxX = Math.max(margin, (monitor?.width ?? width) - width - margin);
-		const maxY = Math.max(minY, (monitor?.height ?? height) - height - margin);
+		const monitorW = monitor?.width ?? width + margin * 2;
+		const monitorH = monitor?.height ?? height + minY + margin;
 		const step = snapStepForGap(gap);
-
-		let x = snapCoordinate(rawX, margin, maxX, step);
-		let y = snapCoordinate(rawY, minY, maxY, step);
-		const snapTol = 8;
-		let bestDx = snapTol + 1;
-		let bestDy = snapTol + 1;
-
+		const others = [];
 		for (const other of this.widgets) {
-			if (other === widget) continue;
-			const o = rectForWidget(other, margin);
-			const overlapsY = rawY < o.y + o.height && rawY + height > o.y;
-			const overlapsX = rawX < o.x + o.width && rawX + width > o.x;
-
-			const xTargets = overlapsY
-				? [o.x + o.width + gap, o.x - width - gap, o.x]
-				: [o.x, o.x + o.width - width];
-			for (const tx of xTargets) {
-				const clamped = clamp(tx, margin, maxX);
-				const dist = Math.abs(rawX - clamped);
-				if (dist < bestDx) {
-					bestDx = dist;
-					x = clamped;
-				};
-			};
-
-			const yTargets = overlapsX
-				? [o.y + o.height + gap, o.y - height - gap, o.y]
-				: [o.y, o.y + o.height - height];
-			for (const ty of yTargets) {
-				const clamped = clamp(ty, minY, maxY);
-				const dist = Math.abs(rawY - clamped);
-				if (dist < bestDy) {
-					bestDy = dist;
-					y = clamped;
-				};
+			if (other !== widget) {
+				others.push(rectForWidget(other, margin));
 			};
 		};
-
-		return {x, y};
+		return snapPositionToNeighbors({
+			rawX,
+			rawY,
+			width,
+			height,
+			others,
+			bounds: {
+				minX: margin,
+				maxRight: Math.max(margin + width, monitorW - margin),
+				minY,
+				maxBottom: Math.max(minY + height, monitorH - margin),
+			},
+			gap,
+			gridStep: step,
+			gridSize: GRID_SIZE,
+		});
 	};
 
 	applySpacing() {
@@ -747,7 +818,7 @@ export class DesktopLayout {
 		const {restored, projected} = projectWidgetsForBounds(this.widgets, bounds, gap, (widget, b) => {
 			const widgetModule = WIDGETS.get(widget.type);
 			const size = supportedWidgetSize(widget.size, widgetModule);
-			const zoom = normalizeZoom(widget.zoom, DEFAULT_ZOOM);
+			const zoom = clampZoom(widget.zoom, DEFAULT_ZOOM);
 			widget.size = size;
 			widget.zoom = zoom;
 			return computeWidgetDimensions(size, zoom, b);

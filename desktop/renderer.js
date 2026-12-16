@@ -9,7 +9,7 @@ import {ease} from '../utils/animation.js';
 import {CHILD_ADDED, VERTICAL} from '../compatibility.js';
 import {warn} from '../logger.js';
 import {WIDGETS, getLoadedWidgetModule, loadWidgetModule} from './catalog.js';
-import {DEFAULT_ZOOM, effectiveBorderRadius, normalizeFonts, normalizeRatio, previewDimensions} from '../utils/widgetSize.js';
+import {DEFAULT_ZOOM, cornerSafePadding, effectiveBorderRadius, normalizeFonts, normalizeRatio, previewDimensions} from '../utils/widgetSize.js';
 import {sizeForWidget} from './layout.js';
 import {createBlurredSurface, raiseActor} from './surface.js';
 import {DesktopEditor} from './editor.js';
@@ -220,10 +220,15 @@ export class DesktopRenderer {
 		const normalizedRatio = normalizeRatio(ratio, WIDGETS.get(type)?.defaultSize ?? '1:1');
 		const [width, height] = previewDimensions(normalizedRatio, 216);
 		const baseTheme = this._theme.current();
+		const effectiveRadius = effectiveBorderRadius(baseTheme.radius, width, height);
+		const cornerPadding = cornerSafePadding(width, height, effectiveRadius, baseTheme.stroke !== false);
+		const isZeroPad = ZERO_PADDING_WIDGETS.has(type);
 		const theme = {
 			...baseTheme,
 			blur: false,
-			radius: effectiveBorderRadius(baseTheme.radius, width, height),
+			radius: effectiveRadius,
+			cornerPadding,
+			padding: isZeroPad ? null : cornerPadding,
 		};
 		theme.background = theme.dark ? '#242424' : '#ffffff';
 		const widget = {
@@ -343,7 +348,15 @@ export class DesktopRenderer {
 		const [width, height] = sizeForWidget(widget);
 		const baseTheme = this._theme.current();
 		const radius = effectiveBorderRadius(baseTheme.radius, width, height);
-		const theme = {...baseTheme, radius, fonts: normalizeFonts(widget.fonts ?? baseTheme.fonts)};
+		const cornerPadding = cornerSafePadding(width, height, radius, baseTheme.stroke !== false);
+		const isZeroPad = ZERO_PADDING_WIDGETS.has(widget.type);
+		const theme = {
+			...baseTheme,
+			radius,
+			cornerPadding,
+			padding: isZeroPad ? null : cornerPadding,
+			fonts: normalizeFonts(widget.fonts ?? baseTheme.fonts),
+		};
 		const surface = WIDGETS.get(widget.type)?.surface;
 		const blurredSurface = theme.blur && surface?.blur !== false;
 		const densityClass = densityStyleClass(widget.type, width, height);

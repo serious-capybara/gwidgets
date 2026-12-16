@@ -4,7 +4,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
-import {widgetTypography} from '../../utils/widgetSize.js';
+import {cornerSafePadding, widgetTypography} from '../../utils/widgetSize.js';
 import {parseCssColor, cssColorToRgba} from '../../utils/colors.js';
 
 const DAY_LABEL_ROWS = {1: 'Mon', 3: 'Wed', 5: 'Fri'};
@@ -81,9 +81,12 @@ export function computeGithubLayout(refW, refH, theme, useGreen) {
 			cssColorToRgba(accentHex, 0.25),
 		];
 
-	const pad = Math.min(refW, refH) < 140 ? 14 : WIDGET_PADDING * 2;
-	const contentW = Math.max(48, refW - pad - 2);
-	const contentH = Math.max(48, refH - pad - 2);
+	const singlePad = Number.isFinite(theme?.padding)
+		? theme.padding
+		: cornerSafePadding(refW, refH, theme?.radius ?? 26, theme?.stroke !== false);
+	const pad = singlePad * 2 + (theme?.stroke !== false ? 2 : 0);
+	const contentW = Math.max(48, refW - pad);
+	const contentH = Math.max(48, refH - pad);
 	const isTiny = refW < 115 || refH < 125;
 	const isMini = isTiny || refW < 200;
 	const isLarge = refW >= 340 && refH >= 285;

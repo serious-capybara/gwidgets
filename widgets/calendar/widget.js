@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, cornerSafePadding, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, boxOrientation} from '../../compatibility.js';
 import * as EventsWidget from '../events/widget.js';
 
@@ -106,9 +106,12 @@ function calendarCell(text, labelStyle, cellStyle, createLabel, width, height, h
 };
 
 function layoutForDimensions(width, height, weekCount, showMonth = true, theme = null) {
-	const pad = width < 180 || height < 180 ? 20 : 30;
+	const singlePad = Number.isFinite(theme?.padding)
+		? theme.padding
+		: cornerSafePadding(width, height, theme?.radius ?? 26, theme?.stroke !== false);
+	const pad = singlePad * 2 + (theme?.stroke !== false ? 2 : 0);
 	const contentWidth = Math.max(96, width - pad);
-	const contentHeight = Math.max(90, height - Math.max(18, pad - 6));
+	const contentHeight = Math.max(90, height - pad);
 	const aspect = contentWidth / contentHeight;
 	const compact = contentWidth < 170 || contentHeight < 140;
 	const large = contentWidth >= 330 && contentHeight >= 330;

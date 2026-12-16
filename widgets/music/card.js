@@ -12,7 +12,7 @@ import {parseCssColor} from '../../utils/colors.js';
 import {setButtonStyle} from '../../utils/buttonStyle.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {boundedPosition, formatUs} from './helpers.js';
-import {widgetTypography} from '../../utils/widgetSize.js';
+import {cornerSafePadding, widgetTypography} from '../../utils/widgetSize.js';
 import {MusicGlyph} from './icons.js';
 import {createLyricsView} from './lyricsView.js';
 
@@ -147,7 +147,13 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	const typo = widgetTypography(width, height, theme);
 
 	const tiny = width < 110 || height < 115;
-	const pad = tiny ? 7 : clamp(Math.round(minSide * 0.068), 9, 22);
+	const radius = theme.radius ?? 24;
+	const cornerPad = Number.isFinite(theme.cornerPadding)
+		? theme.cornerPadding
+		: cornerSafePadding(width, height, radius, theme?.stroke !== false);
+	const pad = tiny
+		? Math.max(8, Math.round(cornerPad * 0.72))
+		: Math.max(clamp(Math.round(minSide * 0.068), 9, 22), cornerPad);
 	const baseGap = tiny ? 5 : clamp(Math.round(minSide * 0.044), 6, 15);
 	const availableWidth = Math.max(44, width - pad * 2);
 	const availableHeight = Math.max(44, height - pad * 2);
@@ -204,7 +210,6 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	const cornerBtnSize = clamp(Math.round(cover * 0.48), 20, 26);
 
 	const card = {};
-	const radius = theme.radius ?? 24;
 	const borderInset = theme?.stroke !== false ? 2 : 0;
 	const innerWidth = Math.max(1, width - borderInset);
 	const innerHeight = Math.max(1, height - borderInset);

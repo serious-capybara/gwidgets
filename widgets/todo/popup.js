@@ -265,7 +265,7 @@ export class TodoPopup {
 		const cardSurface = new St.BoxLayout({
 			...VERTICAL,
 			style_class: 'widget widget-todo-popup',
-			style: `${surfaceStyle({...theme, background: popupBg, radius: popupRadius})} padding: ${padV}px ${padH}px; spacing: 14px;`,
+			style: `${surfaceStyle({...theme, padding: null, background: popupBg, radius: popupRadius})} padding: ${padV}px ${padH}px; spacing: 14px;`,
 			x_expand: true,
 			y_expand: true,
 			x_align: Clutter.ActorAlign.FILL,

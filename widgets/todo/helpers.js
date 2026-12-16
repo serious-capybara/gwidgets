@@ -1,4 +1,5 @@
 import {parseCssColor} from '../../utils/colors.js';
+import {cornerSafePadding} from '../../utils/widgetSize.js';
 
 export const MAX_TASK_WORDS = 300;
 export const MAX_TASK_ENTRY_CHARS = 12000;
@@ -36,9 +37,10 @@ export function circleSizeStyle(size) {
 
 export function computeTodoLayout(width, height, theme, typo) {
 	const aspect = width / Math.max(1, height);
-	const minSide = Math.min(width, height);
-	const baseBodyPad = minSide < 130 ? 12 : minSide < 185 ? 20 : 30;
-	const bodyPadding = baseBodyPad + (theme?.stroke !== false ? 2 : 0);
+	const bodyPad = Number.isFinite(theme?.padding)
+		? theme.padding
+		: cornerSafePadding(width, height, theme?.radius ?? 26, theme?.stroke !== false);
+	const bodyPadding = bodyPad * 2 + (theme?.stroke !== false ? 2 : 0);
 	const px = v => Math.max(1, Math.round(v * typo.scale));
 
 	const isMedium = width >= 320 && aspect >= 1.55;

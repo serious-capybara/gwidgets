@@ -7,7 +7,7 @@ import {VERTICAL} from '../../compatibility.js';
 import {ease} from '../../utils/animation.js';
 import {surfaceStyle} from '../../utils/widget.js';
 import {clearScaledImageCache, loadScaledImageContentAsync} from '../../utils/scaledImage.js';
-import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, cornerSafePadding, widgetTypography} from '../../utils/widgetSize.js';
 import {cleanupPhotoStore, filePath, safeImageUri} from './photoStore.js';
 import {SlideshowController} from './slideshow.js';
 
@@ -90,8 +90,8 @@ const PhotoFrame = GObject.registerClass(
 				...VERTICAL,
 				style_class: 'widget-photo-empty',
 				style: `border-radius: ${this._radius}px; ${compact
-					? 'padding: 6px; spacing: 3px;'
-					: `padding: ${Math.max(10, Math.min(24, Math.round(minSide * 0.08)))}px; spacing: ${Math.max(4, Math.min(10, Math.round(minSide * 0.03)))}px;`}`,
+					? 'padding: 10px; spacing: 3px;'
+					: `padding: ${Math.max(12, Math.min(24, cornerSafePadding(minSide, minSide, this._radius, this._theme?.stroke !== false)))}px; spacing: ${Math.max(4, Math.min(10, Math.round(minSide * 0.03)))}px;`}`,
 				x_align: Clutter.ActorAlign.CENTER,
 				y_align: Clutter.ActorAlign.CENTER,
 				visible: false,

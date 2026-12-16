@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, cornerSafePadding, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -230,6 +230,11 @@ function formatEventTime(event) {
 function layoutFor(width, height, theme = null) {
 	const minSide = Math.min(width, height);
 	const typo = widgetTypography(width, height, theme);
+	const singlePad = Number.isFinite(theme?.padding)
+		? theme.padding
+		: cornerSafePadding(width, height, theme?.radius ?? 26, theme?.stroke !== false);
+	const padTotal = singlePad * 2 + (theme?.stroke !== false ? 2 : 0);
+	const availHeight = Math.max(48, height - padTotal);
 	const tiny = minSide < 115;
 	const compactHeader = width < 185 || height < 140;
 	const headerFont = typo.title;
@@ -244,7 +249,7 @@ function layoutFor(width, height, theme = null) {
 	const rowPadding = Math.max(3, Math.min(10, Math.round(height * 0.02)));
 	const rowHeight = eventSize + (tiny ? 4 : metaSize + 6) + rowPadding * 2;
 	const headerReserve = headerFont + (compactHeader ? 16 : dayFont + 22);
-	const maxEvents = Math.max(1, Math.floor((height - headerReserve) / Math.max(16, rowHeight)));
+	const maxEvents = Math.max(1, Math.floor((availHeight - headerReserve) / Math.max(16, rowHeight)));
 	return {
 		tiny,
 		maxEvents,

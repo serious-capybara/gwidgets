@@ -15,9 +15,9 @@ import {
 	MIN_ZOOM,
 	SUPPORTED_RATIOS,
 	ZOOM_STEP,
+	clampZoom,
 	normalizeFonts,
 	normalizeRatio,
-	normalizeZoom,
 } from '../utils/widgetSize.js';
 
 const BAR_WIDTH = 316;
@@ -89,6 +89,7 @@ export class DesktopZoomControl {
 		min,
 		max,
 		step,
+		buttonStep = step,
 		unit,
 		trackWidth,
 		initialValue,
@@ -190,7 +191,7 @@ export class DesktopZoomControl {
 			setValue: (nextValue, accent = null) => {
 				const normalized = normalize(nextValue);
 				const resolvedAccent = accent ?? this._accent ?? '#3584e4';
-				const valueChanged = normalized !== ctrl.value || valueLabel.text !== `${normalized}${unit}`;
+				const valueChanged = normalized !== ctrl.value || valueLabel.text !== `${Math.round(normalized)}${unit}`;
 				ctrl.value = normalized;
 				if (valueChanged) {
 					const fraction = (ctrl.value - min) / Math.max(1, max - min);
@@ -200,7 +201,7 @@ export class DesktopZoomControl {
 
 					trackFill.set_size(Math.max(4, fillW), TRACK_BAR_HEIGHT);
 					thumb.set_position(thumbX, Math.round((TRACK_AREA_HEIGHT - THUMB_SIZE) / 2));
-					valueLabel.text = `${ctrl.value}${unit}`;
+					valueLabel.text = `${Math.round(ctrl.value)}${unit}`;
 					const nextMinusOpacity = ctrl.value <= min ? 115 : 255;
 					const nextPlusOpacity = ctrl.value >= max ? 115 : 255;
 					if (minusButton.opacity !== nextMinusOpacity) minusButton.opacity = nextMinusOpacity;
@@ -222,7 +223,7 @@ export class DesktopZoomControl {
 
 		const stepBy = delta => {
 			if (!this._widget) return;
-			const snappedBase = Math.round(ctrl.value / step) * step;
+			const snappedBase = Math.round(ctrl.value / buttonStep) * buttonStep;
 			const candidate = normalize(
 				delta > 0 && snappedBase <= ctrl.value
 					? snappedBase + delta
@@ -235,8 +236,8 @@ export class DesktopZoomControl {
 			onCommit?.(candidate);
 		};
 
-		this._bindAction(minusButton, () => stepBy(-step));
-		this._bindAction(plusButton, () => stepBy(step));
+		this._bindAction(minusButton, () => stepBy(-buttonStep));
+		this._bindAction(plusButton, () => stepBy(buttonStep));
 
 		trackHit.connectObject('captured-event', (_src, event) => {
 			if (event.type() !== Clutter.EventType.BUTTON_PRESS || event.get_button() !== 1 || !this._widget) {
@@ -339,14 +340,15 @@ export class DesktopZoomControl {
 			labelWidth: SLIDER_LABEL_WIDTH,
 			min: MIN_ZOOM,
 			max: MAX_ZOOM,
-			step: ZOOM_STEP,
+			step: 1,
+			buttonStep: ZOOM_STEP,
 			unit: '%',
 			trackWidth: SLIDER_TRACK_WIDTH,
 			initialValue: DEFAULT_ZOOM,
 			decreaseName: _('Decrease widget zoom'),
 			increaseName: _('Increase widget zoom'),
-			onPreview: val => this._onPreview?.(this._widget.id, normalizeZoom(val)),
-			onCommit: val => this._onCommit?.(this._widget.id, normalizeZoom(val)),
+			onPreview: val => this._onPreview?.(this._widget.id, clampZoom(val)),
+			onCommit: val => this._onCommit?.(this._widget.id, clampZoom(val)),
 		});
 		this._resizePanel.add_child(this._zoomSlider.row);
 		this._actor.add_child(this._resizePanel);
@@ -518,7 +520,7 @@ export class DesktopZoomControl {
 		this._ratio = normalizeRatio(widget.size, '1:1');
 		this._fonts = normalizeFonts(widget.fonts);
 		this._syncRatioButtons(this._accent);
-		this._zoomSlider.setValue(normalizeZoom(widget.zoom), this._accent);
+		this._zoomSlider.setValue(clampZoom(widget.zoom), this._accent);
 		this._titleSlider.setValue(this._fonts.title, this._accent);
 		this._subtitleSlider.setValue(this._fonts.subtitle, this._accent);
 		this._bodySlider.setValue(this._fonts.body, this._accent);

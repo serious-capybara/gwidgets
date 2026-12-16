@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, cornerSafePadding, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL, setScrollViewChild} from '../../compatibility.js';
 import {
 	getDataDir,
@@ -93,7 +93,10 @@ function createSparkline(width, height, color) {
 
 function layoutForDimensions(width, height, symbolCount, theme = null) {
 	const tiny = width < 115 || height < 125;
-	const pad = tiny ? 14 : width < 190 ? 20 : 28;
+	const singlePad = Number.isFinite(theme?.padding)
+		? theme.padding
+		: cornerSafePadding(width, height, theme?.radius ?? 26, theme?.stroke !== false);
+	const pad = singlePad * 2 + (theme?.stroke !== false ? 2 : 0);
 	const contentWidth = Math.max(56, width - pad);
 	const contentHeight = Math.max(54, height - pad);
 	const typo = widgetTypography(width, height, theme);
