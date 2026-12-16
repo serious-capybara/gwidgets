@@ -385,7 +385,9 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 	const locationRow = new St.BoxLayout({
 		style_class: 'widget-weather-location-row',
 		x_expand: true,
+		y_expand: false,
 		x_align: Clutter.ActorAlign.FILL,
+		y_align: Clutter.ActorAlign.START,
 	});
 	const refreshIconSize = Math.max(9, Math.round(layout.locationFont * 0.85));
 	const refreshButton = new St.Button({
@@ -412,6 +414,8 @@ function renderWeather({body, widget, createLabel, theme, weather, weatherLocati
 		renderedWeather.location,
 		'widget-weather-location-name',
 		`color: ${theme.muted}; font-size: ${layout.locationFont}px;`);
+	locationLabel.clutter_text.line_wrap = false;
+	locationLabel.clutter_text.single_line_mode = true;
 	const bottomRow = new St.BoxLayout({
 		...boxOrientation(!layout.wide),
 		style_class: `widget-weather-bottom ${layout.wide ? 'widget-weather-bottom-wide' : ''}`,
