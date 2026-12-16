@@ -520,7 +520,7 @@ export function createAboutPage({window, metadata, _}) {
 
 	const infoGroup = new Adw.PreferencesGroup({
 		title: _('gWidgets'),
-		description: _('Apple-inspired desktop widgets for GNOME Shell'),
+		description: _('Frosted-glass desktop widgets for GNOME Shell'),
 	});
 
 	const versionName = metadata?.['version-name'] ?? (metadata?.version ? String(metadata.version) : null);
@@ -556,6 +556,25 @@ export function createAboutPage({window, metadata, _}) {
 	));
 
 	page.add(infoGroup);
+
+	const privacyGroup = new Adw.PreferencesGroup({
+		title: _('Privacy and Data Sources'),
+		description: _('Network endpoints and clipboard behavior used by optional widgets.'),
+	});
+	const networkRow = new Adw.ActionRow({
+		title: _('Network requests'),
+		subtitle: _('Optional online widgets fetch public data from Open-Meteo (CC BY 4.0, non-commercial), LRCLIB, Yahoo Finance, and GitHub only when active.'),
+	});
+	networkRow.add_prefix(new Gtk.Image({icon_name: 'network-workgroup-symbolic'}));
+	privacyGroup.add(networkRow);
+
+	const clipboardRow = new Adw.ActionRow({
+		title: _('Clipboard access'),
+		subtitle: _('Write-only clipboard access copies highlighted task text when pressing Ctrl+C inside the Tasks viewer; clipboard contents are never read.'),
+	});
+	clipboardRow.add_prefix(new Gtk.Image({icon_name: 'edit-copy-symbolic'}));
+	privacyGroup.add(clipboardRow);
+	page.add(privacyGroup);
 
 	const creditsGroup = new Adw.PreferencesGroup({
 		title: _('Credits'),

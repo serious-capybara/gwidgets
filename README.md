@@ -8,7 +8,7 @@ A customizable GNOME Shell extension that brings sleek desktop widgets to your L
 
 gWidgets focuses on:
 
-- **Adaptive Aesthetic:** Follows your GNOME system theme cleanly, or adopts an Apple-style glassmorphic look when paired with translucent blur and Liquid Glass pipelines.
+- **Adaptive Aesthetic:** Follows your GNOME system theme cleanly, or adopts a clean frosted glassmorphic look when paired with translucent blur and Liquid Glass pipelines.
 - **Native Integration:** Seamlessly blends into the GNOME top panel, Overview, workspace animations, and GNOME system apps with flicker-free gesture transitions and per-display/orientation layout memory.
 - **Lightweight & Fast:** Built with deferred startup loading, async I/O, cached image scaling, and zero idle polling for low memory and CPU usage.
 - **Freedom:** Free and open-source software licensed under the GNU General Public License v3.0.
@@ -49,7 +49,7 @@ gWidgets focuses on:
 
 ## Getting the Preview Look
 
-To achieve a cohesive Apple/macOS-inspired glassmorphic GNOME setup like the preview screenshot above, consider pairing **gWidgets** with these extensions:
+To achieve a cohesive frosted glassmorphic GNOME setup like the preview screenshot above, consider pairing **gWidgets** with these extensions:
 
 - **[Blur my Shell](https://github.com/aunetx/blur-my-shell)** by [aunetx](https://github.com/aunetx) — Enable Window List blur (such as the Liquid Glass pipeline) and turn on **Connect to Blur My Shell** while toggling **Widget stroke** off in gWidgets' Appearance settings for borderless frosted glass widgets.
 - **[Isle](https://github.com/zickrian/isle)** by [zickrian](https://github.com/zickrian) — Adds the compact Dynamic Island-style pill integration in the GNOME top bar.
@@ -84,6 +84,18 @@ Log out and back in (on Wayland) if enabling for the first time, then enable **g
 ## Issues & Contact
 
 Bug reports, feature requests, and questions can be opened on the [GitHub issue tracker](https://github.com/serious-capybara/gwidgets/issues).
+
+---
+
+## Privacy & Data Sources
+
+Optional widgets only access public network endpoints when enabled/placed, and never collect telemetry or user accounts:
+
+- **Weather:** GNOME Weather (`libgweather`) or [Open-Meteo](https://open-meteo.com/) (free non-commercial weather & geocoding API under CC BY 4.0, attributed in the widget and Preferences).
+- **Media Player Lyrics:** [LRCLIB](https://lrclib.net/) for synced lyrics lookups (credited in the Lyrics view).
+- **Stocks:** Yahoo Finance chart quotes endpoint for ticker prices and sparklines.
+- **GitHub Activity:** Public GitHub profile contributions calendar (`https://github.com/users/<username>/contributions`).
+- **Tasks Clipboard:** Pressing `Ctrl+C` while text is highlighted in the Tasks viewer performs write-only clipboard copy (`St.Clipboard.set_text`); clipboard contents are never read.
 
 ---
 
