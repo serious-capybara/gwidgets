@@ -353,14 +353,26 @@ export class DesktopEditor {
 			this._updateBorderColor(view, false, theme);
 
 			if (moved) {
+				const prevWidth = widget.width;
+				const prevHeight = widget.height;
+				if (widget.customFit) {
+					widget.customFit = false;
+				};
 				this._layout.clampWidget(widget);
 				if (this._hasOverlap(widget)) {
 					widget.x = actorX;
 					widget.y = actorY;
+				} else {
+					this._layout.fitAdjacentEdges(widget);
 				};
-				this._renderer.animateWidget(widget, true);
-				if (widget.x !== actorX || widget.y !== actorY) {
+				if (widget.width !== prevWidth || widget.height !== prevHeight) {
 					this._layout.commitWidgetPosition(widget);
+					this._renderer.recreateWidget(widget);
+				} else {
+					this._renderer.animateWidget(widget, true);
+					if (widget.x !== actorX || widget.y !== actorY) {
+						this._layout.commitWidgetPosition(widget);
+					};
 				};
 			};
 

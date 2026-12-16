@@ -217,6 +217,211 @@ export function compensateResizeBox({
 	return best;
 }
 
+function mergeContiguousIntervals(intervals, maxGap) {
+	if (intervals.length === 0) return [];
+	const sorted = [...intervals].sort((a, b) => a.start - b.start);
+	const merged = [{start: sorted[0].start, end: sorted[0].end, count: 1}];
+	for (let i = 1; i < sorted.length; i++) {
+		const cur = sorted[i];
+		const last = merged[merged.length - 1];
+		if (cur.start - last.end <= maxGap) {
+			last.end = Math.max(last.end, cur.end);
+			last.count += 1;
+		} else {
+			merged.push({start: cur.start, end: cur.end, count: 1});
+		}
+	}
+	return merged;
+}
+
+function rectFitsCleanly(rect, others, bounds, gap) {
+	if (rect.width < MIN_WIDGET_DIMENSION || rect.height < MIN_WIDGET_DIMENSION) return false;
+	if (rect.x < bounds.minX || rect.x + rect.width > bounds.maxRight) return false;
+	if (rect.y < bounds.minY || rect.y + rect.height > bounds.maxBottom) return false;
+	return !others.some(o => rectsOverlapGap(rect, o, gap));
+}
+
+export function findAdjacentSpanMatch({
+	rect,
+	others,
+	bounds,
+	gap,
+	gridSize = 20,
+	allowWidthMatch = true,
+	allowHeightMatch = true,
+	multiRowOnlyForWidth = false,
+	multiColumnOnlyForHeight = false,
+	requireFlushOppositeEdge = false,
+}) {
+	if (!others || others.length === 0) return null;
+	const snapPx = SNAP_GRID_COUNT * gridSize;
+	const adjSepMax = requireFlushOppositeEdge ? gap + 4 : gap + 24;
+	const rowMergeGap = gap + 16;
+
+	let out = {...rect};
+	let changed = false;
+
+	if (allowWidthMatch) {
+		const above = [];
+		const below = [];
+		const curRight = out.x + out.width;
+		let hasLeftSibling = false;
+		let hasRightSibling = false;
+
+		for (const o of others) {
+			const hOverlap = o.x < curRight + snapPx && o.x + o.width > out.x - snapPx;
+			if (hOverlap) {
+				const distAbove = out.y - (o.y + o.height);
+				if (distAbove >= -4 && distAbove <= adjSepMax) {
+					above.push({start: o.x, end: o.x + o.width});
+				}
+				const distBelow = o.y - (out.y + out.height);
+				if (distBelow >= -4 && distBelow <= adjSepMax) {
+					below.push({start: o.x, end: o.x + o.width});
+				}
+			}
+			const sameRow = o.y < out.y + out.height && o.y + o.height > out.y;
+			if (sameRow) {
+				const dRightSib = o.x - curRight;
+				if (dRightSib >= 0 && dRightSib <= gap + 8) hasRightSibling = true;
+				const dLeftSib = out.x - (o.x + o.width);
+				if (dLeftSib >= 0 && dLeftSib <= gap + 8) hasLeftSibling = true;
+			}
+		}
+
+		const widthCandidates = [];
+		for (const side of [above, below]) {
+			const runs = mergeContiguousIntervals(side, rowMergeGap);
+			for (const run of runs) {
+				if (run.end <= out.x - snapPx || run.start >= curRight + snapPx) continue;
+				if (multiRowOnlyForWidth && run.count < 2) continue;
+
+				const dLeft = Math.abs(out.x - run.start);
+				const dRight = Math.abs(curRight - run.end);
+				const minEdgeDiff = Math.min(dLeft, dRight);
+				if (requireFlushOppositeEdge && minEdgeDiff > 4) continue;
+
+				if (!hasLeftSibling && !hasRightSibling && dLeft <= snapPx && dRight <= snapPx && (dLeft > 0 || dRight > 0)) {
+					widthCandidates.push({
+						x: run.start,
+						width: run.end - run.start,
+						cost: dLeft + dRight,
+						priority: run.count > 1 ? 0 : 1,
+					});
+				} else {
+					if (hasRightSibling && !hasLeftSibling && dLeft > 0 && dLeft <= snapPx && run.start < out.x) {
+						widthCandidates.push({
+							x: run.start,
+							width: curRight - run.start,
+							cost: dLeft,
+							priority: 1,
+						});
+					}
+					if (hasLeftSibling && !hasRightSibling && dRight > 0 && dRight <= snapPx && run.end > curRight) {
+						widthCandidates.push({
+							x: out.x,
+							width: run.end - out.x,
+							cost: dRight,
+							priority: 1,
+						});
+					}
+				}
+			}
+		}
+
+		widthCandidates.sort((a, b) => (a.priority - b.priority) || (a.cost - b.cost));
+		for (const cand of widthCandidates) {
+			const candidateRect = {...out, x: cand.x, width: cand.width};
+			if (rectFitsCleanly(candidateRect, others, bounds, gap)) {
+				out = candidateRect;
+				changed = true;
+				break;
+			}
+		}
+	}
+
+	if (allowHeightMatch) {
+		const leftCols = [];
+		const rightCols = [];
+		const curBottom = out.y + out.height;
+		let hasTopSibling = false;
+		let hasBottomSibling = false;
+
+		for (const o of others) {
+			const vOverlap = o.y < curBottom + snapPx && o.y + o.height > out.y - snapPx;
+			if (vOverlap) {
+				const distLeft = out.x - (o.x + o.width);
+				if (distLeft >= -4 && distLeft <= adjSepMax) {
+					leftCols.push({start: o.y, end: o.y + o.height});
+				}
+				const distRight = o.x - (out.x + out.width);
+				if (distRight >= -4 && distRight <= adjSepMax) {
+					rightCols.push({start: o.y, end: o.y + o.height});
+				}
+			}
+			const sameCol = o.x < out.x + out.width && o.x + o.width > out.x;
+			if (sameCol) {
+				const dBottomSib = o.y - curBottom;
+				if (dBottomSib >= 0 && dBottomSib <= gap + 8) hasBottomSibling = true;
+				const dTopSib = out.y - (o.y + o.height);
+				if (dTopSib >= 0 && dTopSib <= gap + 8) hasTopSibling = true;
+			}
+		}
+
+		const heightCandidates = [];
+		for (const side of [leftCols, rightCols]) {
+			const runs = mergeContiguousIntervals(side, rowMergeGap);
+			for (const run of runs) {
+				if (run.end <= out.y - snapPx || run.start >= curBottom + snapPx) continue;
+				if (multiColumnOnlyForHeight && run.count < 2) continue;
+
+				const dTop = Math.abs(out.y - run.start);
+				const dBottom = Math.abs(curBottom - run.end);
+				const minEdgeDiff = Math.min(dTop, dBottom);
+				if (requireFlushOppositeEdge && minEdgeDiff > 4) continue;
+
+				if (!hasTopSibling && !hasBottomSibling && dTop <= snapPx && dBottom <= snapPx && (dTop > 0 || dBottom > 0)) {
+					heightCandidates.push({
+						y: run.start,
+						height: run.end - run.start,
+						cost: dTop + dBottom,
+						priority: run.count > 1 ? 0 : 1,
+					});
+				} else {
+					if (hasBottomSibling && !hasTopSibling && dTop > 0 && dTop <= snapPx && run.start < out.y) {
+						heightCandidates.push({
+							y: run.start,
+							height: curBottom - run.start,
+							cost: dTop,
+							priority: 1,
+						});
+					}
+					if (hasTopSibling && !hasBottomSibling && dBottom > 0 && dBottom <= snapPx && run.end > curBottom) {
+						heightCandidates.push({
+							y: out.y,
+							height: run.end - out.y,
+							cost: dBottom,
+							priority: 1,
+						});
+					}
+				}
+			}
+		}
+
+		heightCandidates.sort((a, b) => (a.priority - b.priority) || (a.cost - b.cost));
+		for (const cand of heightCandidates) {
+			const candidateRect = {...out, y: cand.y, height: cand.height};
+			if (rectFitsCleanly(candidateRect, others, bounds, gap)) {
+				out = candidateRect;
+				changed = true;
+				break;
+			}
+		}
+	}
+
+	return changed ? out : null;
+}
+
 export function findResizeSnapTarget({
 	origRect,
 	targetW,
@@ -268,7 +473,6 @@ export function findResizeSnapTarget({
 		}
 	}
 
-	// Column-span height matching (e.g., tall widget alongside two stacked widgets)
 	if (anchorTop !== null) {
 		for (const o of others) {
 			const hGap = rectDistance1D(origRect.x, origRect.x + origRect.width, o.x, o.x + o.width);
@@ -288,7 +492,6 @@ export function findResizeSnapTarget({
 		}
 	}
 
-	// Row-span width matching (e.g., wide widget above/below side-by-side widgets)
 	if (anchorLeft !== null) {
 		for (const o of others) {
 			const vGap = rectDistance1D(origRect.y, origRect.y + origRect.height, o.y, o.y + o.height);
