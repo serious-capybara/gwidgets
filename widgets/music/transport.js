@@ -36,10 +36,15 @@ export class MprisTransport {
 		this._bus = bus;
 		this._cancellable = cancellable;
 		this._sawUnready = false;
+		this._lastCandidateCount = 0;
 	};
 
 	get sawUnready() {
 		return this._sawUnready;
+	};
+
+	get lastCandidateCount() {
+		return this._lastCandidateCount;
 	};
 
 	_report(error, iface, method, quiet) {
@@ -105,9 +110,11 @@ export class MprisTransport {
 
 	async pickActive(ignoreBrowsers, lastPlayingAt) {
 		this._sawUnready = false;
+		const candidates = await this.listCandidates();
+		this._lastCandidateCount = candidates.length;
 		const rows = [];
 
-		for (const candidate of await this.listCandidates()) {
+		for (const candidate of candidates) {
 			if (this._cancellable.is_cancelled()) return null;
 			const props = await this._readProps(candidate);
 			if (this._cancellable.is_cancelled()) return null;
@@ -124,7 +131,7 @@ export class MprisTransport {
 			const isRemote = isRemoteBridge(candidate);
 			let value = 0;
 
-			if (status === 'Playing' && (hasTitle || isRemote)) {
+			if (status === 'Playing') {
 				value = hasTitle ? 500 : 250;
 				if (!isBrowser) {
 					lastPlayingAt[candidate] = Date.now();
@@ -178,6 +185,13 @@ export class MprisTransport {
 		const props = result ? result.deep_unpack()[0] : null;
 
 		return props && typeof props === 'object' ? props : null;
+	};
+
+	async readIdentity(player) {
+		const reply = await this.call(player, PLAYER_PATH, DBUS_IFACE, 'Get',
+			GLib.Variant.new('(ss)', ['org.mpris.MediaPlayer2', 'Identity']), null, true);
+		const identity = reply ? variantValue(reply.deep_unpack()[0]) : null;
+		return typeof identity === 'string' && identity.trim().length > 0 ? identity.trim() : null;
 	};
 
 	async readMetadata(player) {

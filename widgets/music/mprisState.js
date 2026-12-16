@@ -134,7 +134,7 @@ export function applyMetadataChange(ctrl, meta) {
 	const sameTrack = meta.title === displayed.title && meta.artist === displayed.artist &&
 		(!meta.trackId || !ctrl._trackId || meta.trackId === ctrl._trackId);
 
-	if (ctrl._browser) {
+	if (ctrl._browser && !ctrl._playing && displayed.title) {
 		const pinned = Boolean(ctrl._lockedTrackId) && meta.trackId === ctrl._lockedTrackId;
 		const acceptNew = nowUs < ctrl._acceptUntil;
 		if (!(pinned && sameTrack) && !acceptNew) return;
@@ -177,7 +177,8 @@ export function applyFullProps(ctrl, props) {
 	const status = variantValue(props.PlaybackStatus) ?? 'Stopped';
 	const meta = parseMetadata(variantValue(props.Metadata));
 	const position = Number(variantValue(props.Position) ?? 0);
-	const trackChanged = meta.trackId && meta.trackId !== ctrl._trackId;
+	const trackChanged = Boolean((meta.trackId && meta.trackId !== ctrl._trackId) ||
+		(meta.title && meta.title !== ctrl._meta?.title));
 	const nowUs = monotonicUs();
 
 	applyPlaybackStatus(ctrl, status);

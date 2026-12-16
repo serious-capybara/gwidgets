@@ -684,15 +684,17 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	card.update = function ({
 		title, artist, artUrl, playing, position, length, canControl, canPrev, canNext, canPlay, canPause,
 		loop = 'None', canSeek = false, lyricSeekable = true, seekPreview = false, loopSupported = true,
-		forcePrev = false, forceNext = false, remoteActive = false,
+		forcePrev = false, forceNext = false, remoteActive = false, playerIdentity = null,
 	}) {
 		const hasTitle = Boolean(title && title.length > 0);
-		const hasTrack = hasTitle || Boolean(remoteActive);
+		const hasTrack = hasTitle || Boolean(remoteActive) || Boolean(playing);
 		const control = canControl !== false || canPlay || canPause || canPrev || canNext || canSeek;
 
 		if (hasTrack) {
-			setLabelText('title', card.title, hasTitle ? title : _('Connected device'));
-			setLabelText('artist', card.artist, artist || (hasTitle ? _('Unknown artist') : _('Playing on phone')));
+			const fallbackTitle = remoteActive ? _('Connected device') : (playerIdentity || _('Playing media'));
+			const fallbackArtist = remoteActive ? _('Playing on phone') : _('Active playback');
+			setLabelText('title', card.title, hasTitle ? title : fallbackTitle);
+			setLabelText('artist', card.artist, artist || (hasTitle ? _('Unknown artist') : fallbackArtist));
 			card.showArt(artUrl);
 		} else {
 			setLabelText('title', card.title, _('Nothing playing'));
@@ -732,7 +734,8 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		setButtonState('play', card.btnPlay, playEnabled, playEnabled ? 255 : 130);
 		setButtonState('next', card.btnNext, nextEnabled, nextEnabled ? 255 : 110);
 
-		setLabelText('lyricsTitle', card.lyricsTitle, hasTitle ? title : (hasTrack ? _('Connected device') : _('Lyrics')));
+		const fallbackLyricsTitle = remoteActive ? _('Connected device') : (playerIdentity || _('Playing media'));
+		setLabelText('lyricsTitle', card.lyricsTitle, hasTitle ? title : (hasTrack ? fallbackLyricsTitle : _('Lyrics')));
 		setButtonState('lyrics', card.btnLyrics, true, hasTrack ? 255 : 210);
 		recolorIcon(card.btnLyrics, hasTrack ? colors.foreground : colors.secondary, hasTrack ? 1 : 0.92);
 

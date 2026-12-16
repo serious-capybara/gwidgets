@@ -26,6 +26,8 @@ import {LyricsController} from './lyricsController.js';
 
 const LYRICS_TICK_MS = 100;
 const PLAYBACK_TICK_MS = 250;
+const FALLBACK_SCAN_MS = 3000;
+const META_SYNC_US = 3000000;
 const LOOP_CYCLE = ['None', 'Playlist', 'Track'];
 
 export class Controller {
@@ -41,13 +43,17 @@ export class Controller {
 		this._timerId = 0;
 		this._timerInterval = 0;
 		this._reconsiderTimer = 0;
+		this._idlePollId = 0;
 		this._unreadyRetries = 0;
+		this._rescanRequested = false;
 		this._currentSender = null;
+		this._identity = null;
 		this._remoteSyncId = 0;
 		this._seekVerifyId = 0;
 		this._positionBeforeSeek = 0;
 		this._trustZeroUntil = 0;
 		this._lastPosSync = 0;
+		this._lastMetaSync = 0;
 		this._positionRequestId = 0;
 		this._lastPlayerScan = 0;
 		this._scanPending = false;
@@ -96,13 +102,16 @@ export class Controller {
 				if (this._name) {
 					this._syncStatus();
 					this._syncPosition(true);
-				} else {
+					if (this._playing) this._refreshMeta();
+				};
+				if (!this._playing) {
 					this._scheduleReconsider(50);
 				};
 				this._render();
 				this._ensureTimer();
 			} else {
 				this._clearTimer('_timerId');
+				this._clearTimer('_idlePollId');
 				this._timerInterval = 0;
 			};
 		}, this);
@@ -202,13 +211,23 @@ export class Controller {
 		this._generation++;
 		const wireGeneration = this._generation;
 		this._currentSender = null;
+		this._identity = null;
 		this._lastPlayerScan = monotonicUs();
+		this._lastMetaSync = 0;
 		this._clearTimer('_remoteSyncId');
 		this._clearTimer('_seekVerifyId');
 
 		this._transport.getNameOwner(name).then(owner => {
 			if (!this._cancellable.is_cancelled() && wireGeneration === this._generation && name === this._name) {
 				this._currentSender = owner;
+			};
+		});
+		this._transport.readIdentity(name).then(identity => {
+			if (!this._cancellable.is_cancelled() && wireGeneration === this._generation && name === this._name && identity) {
+				this._identity = identity;
+				if (!this._meta?.title && this._playing) {
+					this._render();
+				};
 			};
 		});
 
@@ -245,6 +264,7 @@ export class Controller {
 	_resetPlayerState() {
 		this._generation++;
 		this._currentSender = null;
+		this._identity = null;
 		this._clearTimer('_remoteSyncId');
 		this._clearTimer('_seekVerifyId');
 		this._watcher.clearPlayerWatch();
@@ -266,7 +286,32 @@ export class Controller {
 		applyFullProps(this, props);
 	};
 
+	_syncFallbackPoll() {
+		const needPoll = Boolean(
+			this._card?.container?.mapped &&
+			!this._cancellable.is_cancelled() &&
+			((!this._name && this._transport.lastCandidateCount > 0) || (this._name && !this._playing))
+		);
+		if (!needPoll) {
+			this._clearTimer('_idlePollId');
+			return;
+		};
+		if (this._idlePollId) return;
+		this._idlePollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, FALLBACK_SCAN_MS, () => {
+			if (this._cancellable.is_cancelled() || !this._card?.container?.mapped ||
+				(this._name && this._playing) || (!this._name && this._transport.lastCandidateCount === 0)) {
+				this._idlePollId = 0;
+				return GLib.SOURCE_REMOVE;
+			};
+			if (!this._scanPending) {
+				this._reconsider();
+			};
+			return GLib.SOURCE_CONTINUE;
+		});
+	};
+
 	_ensureTimer() {
+		this._syncFallbackPoll();
 		const desired = this._desiredTickMs();
 		if (!desired) {
 			this._clearTimer('_timerId');
@@ -291,6 +336,11 @@ export class Controller {
 			if (this._playing && nowUs - this._lastPosSync > syncIntervalUs) {
 				this._lastPosSync = nowUs;
 				this._syncPosition();
+			};
+			if (this._playing && (this._browser || !this._meta?.title) && nowUs - this._lastMetaSync > META_SYNC_US) {
+				this._lastMetaSync = nowUs;
+				this._syncStatus();
+				this._refreshMeta();
 			};
 
 			let optimisticCleared = false;
@@ -318,7 +368,11 @@ export class Controller {
 	};
 
 	async _reconsider() {
-		if (this._cancellable.is_cancelled() || !this._bus || this._scanPending) return;
+		if (this._cancellable.is_cancelled() || !this._bus) return;
+		if (this._scanPending) {
+			this._rescanRequested = true;
+			return;
+		};
 		this._scanPending = true;
 		const generation = this._generation;
 		let retryUnready = false;
@@ -333,7 +387,16 @@ export class Controller {
 			};
 
 			this._unreadyRetries = 0;
-			if (best.name === this._name) return;
+			if (best.name === this._name) {
+				const curTitle = this._meta?.title ?? null;
+				const nextStatus = best.status ?? 'Stopped';
+				const propsTitle = best.hasTitle;
+				if (nextStatus !== this._status || (!curTitle && propsTitle) || (this._browser && best.status === 'Playing')) {
+					this._applyProps(best.props);
+					this._ensureTimer();
+				};
+				return;
+			};
 
 			if (this._name) {
 				this._resetPlayerState();
@@ -346,9 +409,14 @@ export class Controller {
 			if (!this._cancellable.is_cancelled()) warn('music: failed to scan MPRIS players', error);
 		} finally {
 			this._scanPending = false;
-			if (retryUnready && !this._cancellable.is_cancelled()) {
+			if (this._rescanRequested && !this._cancellable.is_cancelled()) {
+				this._rescanRequested = false;
+				this._scheduleReconsider(80);
+			} else if (retryUnready && !this._cancellable.is_cancelled()) {
 				this._unreadyRetries++;
 				this._scheduleReconsider(400);
+			} else {
+				this._syncFallbackPoll();
 			};
 		};
 	};
@@ -356,7 +424,7 @@ export class Controller {
 	_render() {
 		if (!this._card) return;
 		const position = this._livePosition();
-		const hasTrack = Boolean((this._meta.title && this._meta.title.length > 0) || (this._remote && this._playing));
+		const hasTrack = Boolean((this._meta.title && this._meta.title.length > 0) || (this._remote && this._playing) || this._playing);
 		const fallbackControl = hasTrack && (this._canControl || this._canPlay || this._canPause || this._browser || this._remote);
 
 		this._card.update({
@@ -379,6 +447,7 @@ export class Controller {
 			forcePrev: fallbackControl,
 			forceNext: fallbackControl,
 			remoteActive: Boolean(this._remote && this._playing),
+			playerIdentity: this._identity,
 		});
 
 		this._lyricsCtrl.sync(position, this._meta);
@@ -620,6 +689,7 @@ export class Controller {
 		this._clearTimer('_seekVerifyId');
 		this._clearTimer('_timerId');
 		this._clearTimer('_reconsiderTimer');
+		this._clearTimer('_idlePollId');
 		this._controls?.destroy();
 		this._controls = null;
 		this._watcher.destroy();
