@@ -8,6 +8,7 @@ import {VERTICAL, boxOrientation} from '../../compatibility.js';
 
 import {OpenMeteoService, cacheTtlMs} from './openMeteo.js';
 import {GWeatherService} from './gweather.js';
+import {WeatherRefreshScheduler} from './cache.js';
 import {fullColorWeatherIcon, clearWeatherIconCache} from './weatherIcons.js';
 
 export const type = 'weather';
@@ -33,6 +34,7 @@ export const weatherService = {
 	weather: null,
 	_stopTimerId: 0,
 	_spinEndMs: 0,
+	_scheduler: null,
 
 	markSpin(durationMs = 700) {
 		this._spinEndMs = Date.now() + durationMs;
@@ -74,11 +76,44 @@ export const weatherService = {
 		return this.extensionSettings?.get_string(WEATHER_LOCATION_KEY).trim() ?? '';
 	},
 
+	activeService() {
+		if (this.openMeteo?.hasLocation()) {
+			return this.openMeteo;
+		};
+		if (this.gweather?.hasLocation()) {
+			return this.gweather;
+		};
+		return null;
+	},
+
 	start(extensionSettings = null) {
 		this.stop();
 		this.extensionSettings = extensionSettings;
 		this.extensionSettings?.connectObject(
 			`changed::${WEATHER_LOCATION_KEY}`, () => this.onLocationChanged(), this);
+		this._scheduler = new WeatherRefreshScheduler({
+			onDailyRefresh: () => this.refresh(true),
+			onHourTick: () => this.activeService()?.applyCachedHour(),
+			onWake: () => {
+				const service = this.activeService();
+				service?.applyCachedHour();
+				if (service && !service.isUpdating && service.needsDailyCatchUp()) {
+					this.refresh(true);
+				};
+			},
+			onNetworkAvailable: () => {
+				const service = this.activeService();
+				if (!service || service.isUpdating) {
+					return;
+				};
+				if (!this.weather || this.weather.temp === '--' || service.needsDailyCatchUp()) {
+					this.refresh(true);
+				} else {
+					this.refresh(false);
+				};
+			},
+		});
+		this._scheduler.start();
 		this.refresh();
 	},
 
@@ -148,6 +183,8 @@ export const weatherService = {
 	},
 
 	stop() {
+		this._scheduler?.stop();
+		this._scheduler = null;
 		if (this._stopTimerId) {
 			GLib.Source.remove(this._stopTimerId);
 			this._stopTimerId = 0;

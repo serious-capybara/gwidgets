@@ -1,6 +1,13 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {warn} from '../../logger.js';
+import {
+	WeatherCacheStore,
+	cityDateKey,
+	pruneWeatherCache,
+	resolveWeatherFromCache,
+	shouldCatchUpDailyRefresh,
+} from './cache.js';
 
 export const GWEATHER_CACHE_TTL_MS = 10 * 60 * 1000;
 
@@ -247,6 +254,138 @@ function forecastDays(info, unit) {
 	return [...byDay.values()].sort((a, b) => a.time - b.time).slice(0, 5);
 };
 
+function forecastFromCachedGWeatherDaily(dailyEntries, todayKey) {
+	const days = [];
+	for (const entry of dailyEntries ?? []) {
+		if (!entry?.date || entry.date <= todayKey || !entry.temp || entry.temp === '--') {
+			continue;
+		};
+		const [year, month, day] = String(entry.date).split('-').map(Number);
+		if (!year) {
+			continue;
+		};
+		days.push({
+			time: days.length + 1,
+			day: new Date(year, month - 1, day).toLocaleDateString(undefined, {weekday: 'short'}),
+			temp: entry.temp,
+			icon: entry.icon || 'weather-clear',
+		});
+		if (days.length >= 5) {
+			break;
+		};
+	};
+	return days;
+};
+
+/**
+ * Extract current and forecast entries from a GWeather.Info instance into a pruned offline cache.
+ *
+ * @param {object} info
+ * @param {object} location
+ * @param {string} cacheKey
+ * @param {number|null} unit
+ * @param {string|null} displayName
+ * @param {number} [nowMs=Date.now()]
+ * @returns {object}
+ */
+export function extractGWeatherCache(info, location, cacheKey, unit, displayName = null, nowMs = Date.now()) {
+	const resolvedLocation = displayName || location?.get_city_name?.() || info?.get_location_name?.() || 'Weather';
+	const utcOffsetSeconds = -new Date(nowMs).getTimezoneOffset() * 60;
+	const hourly = [];
+	const byDay = new Map();
+
+	const addHourlySlot = (sourceInfo, tsMs) => {
+		const temp = formatInfoTemperature(sourceInfo, unit);
+		if (temp === '--') {
+			return;
+		};
+		const apparent = formatInfoApparent(sourceInfo, unit);
+		const infoLoc = sourceInfo.get_location_name?.();
+		hourly.push({
+			tsMs,
+			temp,
+			apparent: apparent && apparent !== '--' ? apparent : null,
+			summary: cleanSummary(sourceInfo.get_weather_summary?.(), infoLoc),
+			icon: sourceInfo.get_icon_name?.() || 'weather-clear',
+		});
+	};
+
+	const currentInfo = currentConditionsInfo(info, unit);
+	if (currentInfo) {
+		addHourlySlot(currentInfo, nowMs);
+	};
+
+	for (const forecast of info.get_forecast_list?.() ?? []) {
+		const updateTime = forecastUpdateTime(forecast);
+		if (!updateTime) {
+			continue;
+		};
+		const tsMs = updateTime * 1000;
+		addHourlySlot(forecast, tsMs);
+
+		const temp = formatInfoTemperature(forecast, unit);
+		if (temp === '--') {
+			continue;
+		};
+		const date = new Date(tsMs);
+		const ymd = cityDateKey(tsMs, -date.getTimezoneOffset() * 60);
+		const distance = Math.abs(date.getHours() - 12);
+		if (byDay.has(ymd) && byDay.get(ymd).distance <= distance) {
+			continue;
+		};
+		byDay.set(ymd, {
+			date: ymd,
+			distance,
+			temp,
+			icon: forecast.get_icon_name?.() || 'weather-clear',
+		});
+	};
+
+	const daily = [...byDay.values()]
+		.sort((a, b) => a.date.localeCompare(b.date))
+		.map(({date, temp, icon}) => ({date, temp, icon}));
+
+	return pruneWeatherCache({
+		key: cacheKey,
+		locationName: resolvedLocation,
+		utcOffsetSeconds,
+		updatedAtMs: nowMs,
+		hourly,
+		daily,
+	}, nowMs);
+};
+
+/**
+ * Build a widget-ready weather payload from cached GWeather entries.
+ *
+ * @param {object} cache
+ * @param {number} [nowMs=Date.now()]
+ * @param {string} [fallbackName='Weather']
+ * @returns {{weather: object, resolved: object}|null}
+ */
+export function weatherFromGWeatherCache(cache, nowMs = Date.now(), fallbackName = 'Weather') {
+	const resolved = resolveWeatherFromCache(cache, nowMs);
+	const hour = resolved?.activeHour;
+	if (!hour) {
+		return null;
+	};
+
+	const localOffsetSeconds = -new Date(nowMs).getTimezoneOffset() * 60;
+	const todayKey = cityDateKey(nowMs, localOffsetSeconds);
+
+	return {
+		weather: {
+			temp: hour.temp,
+			summary: hour.summary || 'Weather unavailable',
+			location: resolved.locationName || fallbackName,
+			icon: hour.icon || 'weather-clear',
+			feelsLike: hour.apparent ? `It feels like ${hour.apparent}` : null,
+			forecast: forecastFromCachedGWeatherDaily(resolved.daily, todayKey),
+		},
+		resolved,
+	};
+};
+
 function currentConditionsInfo(info, unit) {
 	return formatInfoTemperature(info, unit) !== '--' ? info : currentForecastInfo(info, unit);
 };
@@ -329,6 +468,10 @@ export class GWeatherService {
 		this._updating = false;
 		this._generation = 0;
 		this._timerId = 0;
+		this._cancellable = null;
+		this._cache = null;
+		this._cacheLoadedKey = null;
+		this._cacheStore = new WeatherCacheStore('gweather-cache.json');
 	};
 
 	get weather() {
@@ -337,6 +480,10 @@ export class GWeatherService {
 
 	get locationName() {
 		return this._location ? this._location.get_city_name() : null;
+	};
+
+	get isUpdating() {
+		return this._updating;
 	};
 
 	hasLocation() {
@@ -434,6 +581,9 @@ export class GWeatherService {
 	};
 
 	_onExternalConfigChanged() {
+		this._cache = null;
+		this._cacheLoadedKey = null;
+		this._cacheStore.deleteFile();
 		if (!this._active) {
 			this._weather = null;
 			return;
@@ -454,7 +604,77 @@ export class GWeatherService {
 		this._active = next;
 		this._weather = null;
 		this._updatedAt = 0;
+		this._cache = null;
+		this._cacheLoadedKey = null;
 		return true;
+	};
+
+	needsDailyCatchUp() {
+		if (!this._active) {
+			return false;
+		};
+		return shouldCatchUpDailyRefresh(this._cache?.updatedAtMs ?? this._updatedAt);
+	};
+
+	applyCachedHour() {
+		if (!this._active || !this._cache) {
+			return false;
+		};
+		const cached = weatherFromGWeatherCache(this._cache, Date.now(), this.locationName || 'Weather');
+		if (!cached) {
+			this._cache = null;
+			this._cacheStore.deleteFile();
+			if (!this._updating) {
+				this._weather = messageWeather(this.locationName || 'Weather', 'GNOME Weather unavailable', UNAVAILABLE_HINT);
+				this._onUpdate?.();
+			};
+			return false;
+		};
+
+		const prevHourlyLen = this._cache.hourly?.length ?? 0;
+		this._cache = cached.resolved.pruned;
+		if ((this._cache.hourly?.length ?? 0) !== prevHourlyLen) {
+			this._cacheStore.save(this._cache);
+		};
+		this._weather = cached.weather;
+		this._onUpdate?.();
+		return true;
+	};
+
+	async _ensureCacheRestored(generation, cacheKey, fallbackName) {
+		if (!cacheKey || this._cacheLoadedKey === cacheKey) {
+			return;
+		};
+
+		if (this._cancellable) {
+			this._cancellable.cancel();
+		};
+		this._cancellable = new Gio.Cancellable();
+		const cancellable = this._cancellable;
+
+		const loaded = await this._cacheStore.load(cacheKey, cancellable);
+		if (!this._active || generation !== this._generation) {
+			return;
+		};
+		this._cancellable = null;
+		this._cacheLoadedKey = cacheKey;
+
+		if (!loaded) {
+			return;
+		};
+
+		const cached = weatherFromGWeatherCache(loaded, Date.now(), fallbackName || 'Weather');
+		if (!cached) {
+			this._cacheStore.deleteFile();
+			return;
+		};
+
+		this._cache = cached.resolved.pruned;
+		this._updatedAt = cached.resolved.updatedAtMs || 0;
+		if (!this._weather) {
+			this._weather = cached.weather;
+			this._onUpdate?.();
+		};
 	};
 
 	async refresh(force = false) {
@@ -481,11 +701,30 @@ export class GWeatherService {
 		const location = this._resolveLocation();
 
 		if (!location) {
+			this._cache = null;
+			this._cacheLoadedKey = null;
+			this._cacheStore.deleteFile();
 			this._finish(messageWeather('Weather', 'GNOME Weather unavailable', UNAVAILABLE_HINT));
 			return;
 		};
 
 		const unit = temperatureUnitFromSettings(this._unitSettings);
+		const unitTag = this._unitSettings?.get_string(TEMP_UNIT_KEY) ?? 'default';
+		const cacheKey = `${this._locationKey}::${unitTag}`;
+
+		await this._ensureCacheRestored(generation, cacheKey, location.get_city_name());
+		if (!this._active || generation !== this._generation) {
+			return;
+		};
+
+		if (!force && this._updatedAt > 0 && Date.now() - this._updatedAt < GWEATHER_CACHE_TTL_MS) {
+			return;
+		};
+
+		if (!force && this._weather && !Gio.NetworkMonitor.get_default()?.get_network_available()) {
+			return;
+		};
+
 		const info = infoForLocation(location);
 
 		this._info = info;
@@ -495,14 +734,28 @@ export class GWeatherService {
 				info.disconnect(this._infoSignalId);
 				this._infoSignalId = 0;
 			};
-			if (generation !== this._generation) {
+			if (!this._active || generation !== this._generation) {
 				return;
 			};
 			this._info = null;
 			this._updating = false;
-			this._finish(info.is_valid()
-				? weatherFromInfo(info, location, unit, location.get_city_name())
-				: messageWeather(location.get_city_name(), 'GNOME Weather unavailable', UNAVAILABLE_HINT));
+			if (info.is_valid()) {
+				const cachePayload = extractGWeatherCache(
+					info,
+					location,
+					cacheKey,
+					unit,
+					location.get_city_name(),
+					Date.now()
+				);
+				if (cachePayload.hourly.length > 0 || cachePayload.daily.length > 0) {
+					this._cache = cachePayload;
+					this._cacheStore.save(cachePayload);
+				};
+				this._finish(weatherFromInfo(info, location, unit, location.get_city_name()));
+			} else if (!this.applyCachedHour() && !this._weather) {
+				this._finish(messageWeather(location.get_city_name(), 'GNOME Weather unavailable', UNAVAILABLE_HINT));
+			};
 		});
 		info.update();
 	};
@@ -527,6 +780,7 @@ export class GWeatherService {
 		this._onUpdate = null;
 		this._location = null;
 		this._weather = null;
+		this._cache = null;
 	};
 
 	_resolveLocation() {
@@ -571,6 +825,10 @@ export class GWeatherService {
 
 	_cancel() {
 		this._generation++;
+		if (this._cancellable) {
+			this._cancellable.cancel();
+			this._cancellable = null;
+		};
 		this._abortInfo();
 	};
 
