@@ -12,10 +12,12 @@ export class MprisWatcher {
 
 	watchOwner(getCurrentName, onOtherPlayerAppeared, {getCurrentSender = null, isPlaying = null} = {}) {
 		if (this._ownerWatchIds.length > 0 || !this._bus || typeof this._bus.signal_subscribe !== 'function') return;
+		const nsFlag = Gio.DBusSignalFlags.MATCH_ARG0_NAMESPACE ?? Gio.DBusSignalFlags.NONE;
 		try {
 			this._ownerWatchIds.push(this._bus.signal_subscribe(
-				'org.freedesktop.DBus', 'org.freedesktop.DBus', 'NameOwnerChanged', '/org/freedesktop/DBus', null,
-				Gio.DBusSignalFlags.NONE,
+				'org.freedesktop.DBus', 'org.freedesktop.DBus', 'NameOwnerChanged', '/org/freedesktop/DBus',
+				'org.mpris.MediaPlayer2',
+				nsFlag,
 				(_conn, _sender, _path, _iface, _signal, params) => {
 					if (this._isCancelled()) return;
 					const [ownerName, _oldOwner, newOwner] = params.deep_unpack();
@@ -39,13 +41,33 @@ export class MprisWatcher {
 				Gio.DBusSignalFlags.NONE,
 				(_conn, sender, _path, _iface, _signal, params) => {
 					if (this._isCancelled()) return;
-					const [changedInterface, changed] = params.deep_unpack();
-					if (changedInterface !== PLAYER_IFACE) return;
+					const currentName = getCurrentName();
+					const currentSender = getCurrentSender ? getCurrentSender() : null;
+					if (currentName && currentSender && sender && sender === currentSender) return;
+
+					let changed = null;
+					if (typeof params?.get_child_value === 'function' && params.n_children?.() >= 2) {
+						const ifaceName = params.get_child_value(0).get_string?.()[0];
+						if (ifaceName && ifaceName !== PLAYER_IFACE) return;
+						const dict = params.get_child_value(1);
+						const statusVariant = dict.lookup_value('PlaybackStatus', null);
+						const hasMetadata = dict.lookup_value('Metadata', null) !== null;
+						if (!statusVariant && !hasMetadata) return;
+						changed = {
+							PlaybackStatus: statusVariant ?? undefined,
+							Metadata: hasMetadata ? true : undefined,
+						};
+					} else {
+						const [changedInterface, unpacked] = params.deep_unpack();
+						if (changedInterface !== PLAYER_IFACE) return;
+						changed = unpacked;
+					};
+
 					const reconsider = shouldReconsiderOnSignal({
 						changed,
 						sender,
-						currentName: getCurrentName(),
-						currentSender: getCurrentSender ? getCurrentSender() : null,
+						currentName,
+						currentSender,
 						isPlaying: isPlaying ? isPlaying() : false,
 					});
 					if (reconsider) {
@@ -73,7 +95,7 @@ export class MprisWatcher {
 		if (this._isCancelled() || !this._bus || typeof name !== 'string' || !name) return;
 		this.clearPlayerWatch();
 
-		this._subIds.push(this._bus.signal_subscribe(name, DBUS_IFACE, 'PropertiesChanged', PLAYER_PATH, null,
+		this._subIds.push(this._bus.signal_subscribe(name, DBUS_IFACE, 'PropertiesChanged', PLAYER_PATH, PLAYER_IFACE,
 			Gio.DBusSignalFlags.NONE,
 			(_connection, _sender, _objectPath, _iface, _signal, parameters) => {
 				if (this._isCancelled() || !isActive()) return;
