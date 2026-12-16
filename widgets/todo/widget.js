@@ -214,10 +214,23 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 		}
 	};
 
-	const deleteTask = (task, fallbackIndex) => {
+	const findTaskIndex = (task, fallbackIndex) => {
 		let idx = tasks.indexOf(task);
 		if (idx < 0 && tasks[fallbackIndex]?.text === task.text)
 			idx = fallbackIndex;
+		return idx;
+	};
+
+	const updateTaskText = (task, fallbackIndex, nextText) => {
+		const idx = findTaskIndex(task, fallbackIndex);
+		if (idx === -1 || tasks[idx].text === nextText) return;
+		tasks[idx].text = nextText;
+		save();
+		renderTasks();
+	};
+
+	const deleteTask = (task, fallbackIndex) => {
+		const idx = findTaskIndex(task, fallbackIndex);
 		if (idx === -1) return;
 
 		const targetTask = tasks[idx];
@@ -359,6 +372,7 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 					popup?.openView({
 						task,
 						theme,
+						onEdit: nextText => updateTaskText(task, rowIndex, nextText),
 						onDelete: () => deleteTask(task, rowIndex),
 					});
 					return Clutter.EVENT_STOP;

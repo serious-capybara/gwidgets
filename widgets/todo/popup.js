@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
 import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
@@ -35,15 +36,27 @@ function textOnAccentColor(hex) {
 	return lum > 0.55 ? 'rgba(30,30,30,0.92)' : 'rgba(255,255,255,0.95)';
 }
 
-function measureWrappedTextHeight(text, widthPx, fontSizePx) {
-	const ctx = PangoCairo.font_map_get_default().create_context();
-	const layout = Pango.Layout.new(ctx);
-	layout.set_width(Math.max(40, widthPx) * Pango.SCALE);
-	layout.set_wrap(Pango.WrapMode.WORD_CHAR);
-	layout.set_font_description(Pango.FontDescription.from_string(`Sans ${fontSizePx}px`));
-	layout.set_text(String(text || ' '), -1);
-	const [, height] = layout.get_pixel_size();
-	return Math.max(fontSizePx + 6, height + 8);
+function toClutterColor(cssColor, alphaOverride = null) {
+	const ColorClass = Cogl.Color ?? Clutter.Color;
+	if (!ColorClass) return null;
+	const {r, g, b, a} = parseCssColor(cssColor);
+	const alpha = alphaOverride === null ? a : alphaOverride;
+	return new ColorClass({
+		red: Math.round(r * 255),
+		green: Math.round(g * 255),
+		blue: Math.round(b * 255),
+		alpha: Math.round(Math.max(0, Math.min(1, alpha)) * 255),
+	});
+}
+
+function applySelectionColors(clutterText, accentHex, textColor) {
+	try {
+		const selBg = toClutterColor(accentHex, 0.42);
+		const selFg = toClutterColor(textColor, 1);
+		if (selBg) clutterText.set_selection_color(selBg);
+		if (selFg) clutterText.set_selected_text_color(selFg);
+	} catch {
+	}
 }
 
 function createCircleIconButton({iconName, iconSize, buttonSize, iconColor, accessibleName, baseBg = 'transparent', hoverBg}) {
@@ -115,13 +128,13 @@ export class TodoPopup {
 		return Boolean(this._overlay);
 	}
 
-	openView({task, theme, onDelete}) {
+	openView({task, theme, onEdit = null, onDelete = null}) {
 		if (!task) return;
-		this._open({mode: 'view', task, theme, onDelete});
+		this._open({mode: 'view', task, theme, onEdit, onDelete});
 	}
 
-	openCompose({theme, onSave}) {
-		this._open({mode: 'compose', theme, onSave});
+	openCompose({theme, initialText = '', title = null, submitLabel = null, onSave}) {
+		this._open({mode: 'compose', theme, initialText, title, submitLabel, onSave});
 	}
 
 	close(immediate = false) {
@@ -181,7 +194,7 @@ export class TodoPopup {
 		});
 	}
 
-	_open({mode, task = null, theme = {}, onDelete = null, onSave = null}) {
+	_open({mode, task = null, theme = {}, initialText = '', title = null, submitLabel = null, onEdit = null, onDelete = null, onSave = null}) {
 		this.close(true);
 
 		const monitor = Main.layoutManager.primaryMonitor ?? Main.layoutManager.monitors?.[0];
@@ -281,7 +294,7 @@ export class TodoPopup {
 		}));
 		headerLeft.add_child(new St.Label({
 			style_class: 'widget-todo-title',
-			text: mode === 'compose' ? _('New Task') : _('Task'),
+			text: title || (mode === 'compose' ? _('New Task') : _('Task')),
 			style: `font-size: 14px; color: ${textColor};`,
 			y_align: Clutter.ActorAlign.CENTER,
 		}));
@@ -292,6 +305,29 @@ export class TodoPopup {
 			y_align: Clutter.ActorAlign.CENTER,
 			style: 'spacing: 6px;',
 		});
+
+		if (mode === 'view' && onEdit) {
+			const editButton = createCircleIconButton({
+				iconName: 'document-edit-symbolic',
+				iconSize: 15,
+				buttonSize: 30,
+				iconColor: textColor,
+				accessibleName: _('Edit task'),
+				baseBg: cssColorToRgba(textColor, 0.08),
+				hoverBg: cssColorToRgba(textColor, 0.16),
+			});
+			bindPopupButton(editButton, () => {
+				if (!this._overlay) return;
+				this.openCompose({
+					theme,
+					initialText: task.text,
+					title: _('Edit Task'),
+					submitLabel: _('Save'),
+					onSave: onEdit,
+				});
+			}, overlay);
+			headerActions.add_child(editButton);
+		}
 
 		if (mode === 'view' && onDelete) {
 			const deleteButton = createCircleIconButton({
@@ -325,8 +361,10 @@ export class TodoPopup {
 		header.add_child(headerActions);
 		cardSurface.add_child(header);
 
+		let viewControls = null;
 		if (mode === 'view') {
-			this._buildViewBody(cardSurface, {
+			viewControls = this._buildViewBody(cardSurface, {
+				overlay,
 				task,
 				contentWidth,
 				bodyFont,
@@ -336,7 +374,7 @@ export class TodoPopup {
 				accentBytes,
 				accentHex,
 			});
-			this._focusActor = cardSurface;
+			this._focusActor = viewControls.clutterText;
 		} else {
 			this._focusActor = this._buildComposeBody(cardSurface, {
 				overlay,
@@ -347,6 +385,8 @@ export class TodoPopup {
 				mutedColor,
 				accentBytes,
 				accentHex,
+				initialText,
+				submitLabel,
 				onSave,
 			});
 		}
@@ -354,8 +394,18 @@ export class TodoPopup {
 		overlay.add_child(cardContainer);
 		Main.uiGroup.add_child(overlay);
 
+		const syncViewHeight = () => {
+			if (!viewControls) return;
+			const [, natHeight] = viewControls.fullLabel.get_preferred_height(viewControls.textWidth);
+			const nextHeight = Math.min(maxScrollHeight, Math.max(52, Math.ceil(natHeight) + 12));
+			if (viewControls.scrollView.height !== nextHeight) {
+				viewControls.scrollView.height = nextHeight;
+			}
+		};
+
 		const reposition = () => {
 			if (!this._overlay) return;
+			syncViewHeight();
 			const m = Main.layoutManager.primaryMonitor ?? Main.layoutManager.monitors?.[0];
 			if (!m) return;
 			if (overlay.x !== m.x || overlay.y !== m.y) {
@@ -387,9 +437,35 @@ export class TodoPopup {
 			if (!this._overlay || event.type() !== Clutter.EventType.KEY_PRESS) {
 				return Clutter.EVENT_PROPAGATE;
 			}
-			if (event.get_key_symbol() === Clutter.KEY_Escape) {
+			const sym = event.get_key_symbol();
+			if (sym === Clutter.KEY_Escape) {
 				this.close();
 				return Clutter.EVENT_STOP;
+			}
+			if (viewControls) {
+				const ctrlHeld = Boolean(event.get_state() & Clutter.ModifierType.CONTROL_MASK);
+				if (ctrlHeld && (sym === Clutter.KEY_c || sym === Clutter.KEY_C)) {
+					const selected = viewControls.clutterText.get_selection?.() ?? '';
+					if (selected) {
+						St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, selected);
+						return Clutter.EVENT_STOP;
+					}
+				}
+				if (ctrlHeld && (sym === Clutter.KEY_a || sym === Clutter.KEY_A)) {
+					viewControls.clutterText.set_selection(0, -1);
+					return Clutter.EVENT_STOP;
+				}
+				if (!ctrlHeld && [Clutter.KEY_Up, Clutter.KEY_Down, Clutter.KEY_Page_Up, Clutter.KEY_Page_Down].includes(sym)) {
+					const adj = viewControls.scrollView.vadjustment ?? viewControls.scrollView.vscroll?.adjustment;
+					if (adj && adj.upper > adj.page_size) {
+						const step = sym === Clutter.KEY_Page_Up || sym === Clutter.KEY_Page_Down
+							? Math.max(40, adj.page_size * 0.85)
+							: 28;
+						const dir = sym === Clutter.KEY_Up || sym === Clutter.KEY_Page_Up ? -1 : 1;
+						adj.set_value(Math.max(0, Math.min(adj.upper - adj.page_size, adj.value + dir * step)));
+						return Clutter.EVENT_STOP;
+					}
+				}
 			}
 			return Clutter.EVENT_PROPAGATE;
 		}, overlay);
@@ -419,38 +495,59 @@ export class TodoPopup {
 		}
 	}
 
-	_buildViewBody(cardSurface, {task, contentWidth, bodyFont, maxScrollHeight, textColor, mutedColor, accentBytes, accentHex}) {
+	_buildViewBody(cardSurface, {overlay, task, contentWidth, bodyFont, maxScrollHeight, textColor, mutedColor, accentBytes, accentHex}) {
 		const scrollWidth = Math.max(120, contentWidth);
-		const textWidth = Math.max(100, scrollWidth - 10);
-		const measuredHeight = measureWrappedTextHeight(task.text, textWidth, bodyFont);
-		const scrollHeight = Math.min(maxScrollHeight, Math.max(52, measuredHeight));
+		const textWidth = Math.max(100, scrollWidth - 26);
 
 		const scrollView = new St.ScrollView({
 			style_class: 'vfade widget-todo-popup-scroll',
 			x_expand: true,
 			y_expand: false,
-			height: scrollHeight,
+			height: Math.min(maxScrollHeight, 120),
+			reactive: true,
 			enable_mouse_scrolling: true,
+			overlay_scrollbars: false,
 		});
 		scrollView.set_policy(St.PolicyType.NEVER, St.PolicyType.AUTOMATIC);
 
 		const textWrap = new St.BoxLayout({
 			...VERTICAL,
 			x_expand: true,
-			style: 'padding: 2px 4px;',
+			y_expand: false,
+			y_align: Clutter.ActorAlign.START,
+			style: 'padding: 2px 6px;',
 		});
 		const escaped = escapePangoText(task.text);
 		const fullLabel = new St.Label({
 			style_class: task.done ? 'widget-todo-task-done' : 'widget-todo-task-text',
 			x_expand: true,
+			y_expand: false,
+			y_align: Clutter.ActorAlign.START,
 			width: textWidth,
+			reactive: true,
+			can_focus: true,
 			style: `font-size: ${bodyFont}px; color: ${task.done ? mutedColor : textColor};`,
 		});
-		fullLabel.clutter_text.use_markup = true;
-		fullLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-		fullLabel.clutter_text.line_wrap = true;
-		fullLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
-		fullLabel.clutter_text.set_markup(task.done ? `<s>${escaped}</s>` : escaped);
+		const clutterText = fullLabel.clutter_text;
+		clutterText.use_markup = true;
+		clutterText.ellipsize = Pango.EllipsizeMode.NONE;
+		clutterText.line_wrap = true;
+		clutterText.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+		clutterText.selectable = true;
+		clutterText.editable = false;
+		clutterText.reactive = true;
+		clutterText.cursor_visible = false;
+		clutterText.set_markup(task.done ? `<s>${escaped}</s>` : escaped);
+		applySelectionColors(clutterText, accentHex, textColor);
+
+		clutterText.connectObject('button-press-event', () => {
+			if (typeof clutterText.grab_key_focus === 'function') {
+				clutterText.grab_key_focus();
+			} else {
+				global.stage.set_key_focus(clutterText);
+			}
+			return Clutter.EVENT_PROPAGATE;
+		}, overlay);
 
 		textWrap.add_child(fullLabel);
 		setScrollViewChild(scrollView, textWrap);
@@ -478,10 +575,12 @@ export class TodoPopup {
 			y_align: Clutter.ActorAlign.CENTER,
 		}));
 		cardSurface.add_child(footer);
+
+		return {scrollView, fullLabel, clutterText, textWidth};
 	}
 
-	_buildComposeBody(cardSurface, {overlay, contentWidth, bodyFont, maxScrollHeight, textColor, mutedColor, accentBytes, accentHex, onSave}) {
-		const boxHeight = Math.min(maxScrollHeight, 220);
+	_buildComposeBody(cardSurface, {overlay, contentWidth, bodyFont, maxScrollHeight, textColor, mutedColor, accentBytes, accentHex, initialText = '', submitLabel = null, onSave}) {
+		const boxHeight = Math.min(maxScrollHeight, 232);
 		const inputBg = `background-color: ${cssColorToRgba(textColor, 0.07)};`;
 		const inputBorder = `border: 1.5px solid rgba(${accentBytes}, 0.72);`;
 		const inputFrame = new St.BoxLayout({
@@ -492,34 +591,43 @@ export class TodoPopup {
 			style: `${inputBg} ${inputBorder} border-radius: 14px; padding: 10px 12px;`,
 		});
 
-		const entryWidth = Math.max(140, contentWidth - 32);
+		const entryWidth = Math.max(140, contentWidth - 48);
 		const scrollView = new St.ScrollView({
 			style_class: 'vfade widget-todo-popup-scroll',
 			x_expand: true,
 			y_expand: false,
 			height: boxHeight,
+			reactive: true,
 			enable_mouse_scrolling: true,
+			overlay_scrollbars: false,
 		});
 		scrollView.set_policy(St.PolicyType.NEVER, St.PolicyType.AUTOMATIC);
 
 		const entryHolder = new St.BoxLayout({
 			...VERTICAL,
 			x_expand: true,
-			y_expand: true,
+			y_expand: false,
+			y_align: Clutter.ActorAlign.START,
 		});
 		const taskEntry = new St.Entry({
 			style_class: 'widget-todo-entry widget-todo-popup-entry',
 			hint_text: _('Write a task…'),
 			can_focus: true,
 			x_expand: true,
+			y_expand: false,
 			width: entryWidth,
 			style: `color: ${textColor}; font-size: ${bodyFont}px;`,
 		});
 		taskEntry.clutter_text.single_line_mode = false;
 		taskEntry.clutter_text.line_wrap = true;
 		taskEntry.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+		applySelectionColors(taskEntry.clutter_text, accentHex, textColor);
 		if ('max_length' in taskEntry.clutter_text) {
 			taskEntry.clutter_text.max_length = MAX_TASK_ENTRY_CHARS;
+		}
+		if (initialText) {
+			taskEntry.text = initialText;
+			taskEntry.clutter_text.set_cursor_position(0);
 		}
 
 		entryHolder.add_child(taskEntry);
@@ -527,7 +635,11 @@ export class TodoPopup {
 		inputFrame.add_child(scrollView);
 		cardSurface.add_child(inputFrame);
 
-		inputFrame.connectObject('button-press-event', () => {
+		inputFrame.connectObject('button-press-event', (_actor, event) => {
+			const source = event.get_source?.();
+			if (source && !(source === inputFrame || source === entryHolder || source === scrollView)) {
+				return Clutter.EVENT_PROPAGATE;
+			}
 			if (typeof taskEntry.grab_key_focus === 'function') {
 				taskEntry.grab_key_focus();
 			} else {
@@ -564,7 +676,7 @@ export class TodoPopup {
 			y_align: Clutter.ActorAlign.CENTER,
 		}));
 		saveContent.add_child(new St.Label({
-			text: _('Add Task'),
+			text: submitLabel || _('Add Task'),
 			style: `color: ${saveIconColor}; font-size: 12px; font-weight: 700;`,
 			y_align: Clutter.ActorAlign.CENTER,
 		}));
@@ -582,7 +694,30 @@ export class TodoPopup {
 		cardSurface.add_child(footer);
 
 		let updatingEntry = false;
-		const syncComposerState = () => {
+		const queueCursorScroll = () => {
+			if (this._scrollIdleId) return;
+			this._scrollIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+				this._scrollIdleId = 0;
+				const adj = scrollView.vadjustment ?? scrollView.vscroll?.adjustment;
+				if (!adj || adj.upper <= adj.page_size) {
+					return GLib.SOURCE_REMOVE;
+				}
+				const cursorPos = taskEntry.clutter_text.get_cursor_position();
+				const [ok, _cx, cy, lineH] = taskEntry.clutter_text.position_to_coords(cursorPos);
+				if (ok) {
+					const top = Math.max(0, cy + taskEntry.y - 4);
+					const bottom = cy + taskEntry.y + Math.max(16, lineH) + 6;
+					if (top < adj.value) {
+						adj.set_value(top);
+					} else if (bottom > adj.value + adj.page_size) {
+						adj.set_value(Math.min(adj.upper - adj.page_size, bottom - adj.page_size));
+					}
+				}
+				return GLib.SOURCE_REMOVE;
+			});
+		};
+
+		const syncComposerState = (scrollToCursor = false) => {
 			const analysis = analyzeTaskWords(taskEntry.text);
 			if (analysis.exceeded && !updatingEntry) {
 				updatingEntry = true;
@@ -605,17 +740,8 @@ export class TodoPopup {
 			saveButton.reactive = hasText;
 			saveButton.opacity = hasText ? 255 : 130;
 
-			const cursorPos = taskEntry.clutter_text.get_cursor_position();
-			const atEnd = cursorPos < 0 || cursorPos >= analysis.clamped.length;
-			if (atEnd && !this._scrollIdleId) {
-				this._scrollIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-					this._scrollIdleId = 0;
-					const adj = scrollView.vadjustment ?? scrollView.vscroll?.adjustment;
-					if (adj) {
-						adj.set_value(Math.max(0, adj.upper - adj.page_size));
-					}
-					return GLib.SOURCE_REMOVE;
-				});
+			if (scrollToCursor) {
+				queueCursorScroll();
 			}
 		};
 
@@ -628,21 +754,27 @@ export class TodoPopup {
 			this.close();
 		};
 
-		syncComposerState();
-		taskEntry.clutter_text.connectObject('text-changed', () => {
-			if (!updatingEntry) syncComposerState();
-		}, overlay);
-		taskEntry.clutter_text.connectObject('key-press-event', (_actor, event) => {
-			const sym = event.get_key_symbol();
-			if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter || sym === Clutter.KEY_ISO_Enter) {
-				if (event.get_state() & Clutter.ModifierType.SHIFT_MASK) {
-					return Clutter.EVENT_PROPAGATE;
+		syncComposerState(false);
+		taskEntry.clutter_text.connectObject(
+			'text-changed', () => {
+				if (!updatingEntry) syncComposerState(true);
+			},
+			'cursor-changed', () => {
+				if (!updatingEntry) queueCursorScroll();
+			},
+			'key-press-event', (_actor, event) => {
+				const sym = event.get_key_symbol();
+				if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter || sym === Clutter.KEY_ISO_Enter) {
+					if (event.get_state() & Clutter.ModifierType.SHIFT_MASK) {
+						return Clutter.EVENT_PROPAGATE;
+					}
+					submit();
+					return Clutter.EVENT_STOP;
 				}
-				submit();
-				return Clutter.EVENT_STOP;
-			}
-			return Clutter.EVENT_PROPAGATE;
-		}, overlay);
+				return Clutter.EVENT_PROPAGATE;
+			},
+			overlay
+		);
 		bindPopupButton(saveButton, submit, overlay);
 
 		return taskEntry;
