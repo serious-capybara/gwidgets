@@ -35,6 +35,11 @@ export class MprisTransport {
 	constructor(bus, cancellable) {
 		this._bus = bus;
 		this._cancellable = cancellable;
+		this._sawUnready = false;
+	};
+
+	get sawUnready() {
+		return this._sawUnready;
 	};
 
 	_report(error, iface, method, quiet) {
@@ -42,9 +47,17 @@ export class MprisTransport {
 			(error instanceof GLib.Error && error.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))) return;
 
 		const remote = error instanceof GLib.Error ? Gio.DBusError.get_remote_error(error) : null;
-		if (['org.freedesktop.DBus.Error.NameHasNoOwner', 'org.freedesktop.DBus.Error.ServiceUnknown'].includes(remote)) return;
-		if (quiet && ['org.freedesktop.DBus.Error.UnknownMethod', 'org.freedesktop.DBus.Error.UnknownProperty',
-			'org.freedesktop.DBus.Error.NotSupported', 'org.mpris.MediaPlayer2.Player.Error.NotSupported'].includes(remote)) return;
+		const lower = String(remote ?? '').toLowerCase();
+		if (lower.includes('namehasnoowner') || lower.includes('serviceunknown')) return;
+		if (lower.includes('unknownobject')) {
+			this._sawUnready = true;
+			return;
+		};
+		if (quiet && (
+			lower.includes('unknownmethod') ||
+			lower.includes('unknownproperty') ||
+			lower.includes('notsupported')
+		)) return;
 
 		warn(`music-dbus-${iface}-${method}`, `MPRIS ${iface}.${method} failed: ${error.message}`);
 	};
@@ -82,7 +95,15 @@ export class MprisTransport {
 		return names.filter(name => name.startsWith('org.mpris.MediaPlayer2.'));
 	};
 
+	async getNameOwner(busName) {
+		const reply = await this.call('org.freedesktop.DBus', '/org/freedesktop/DBus',
+			'org.freedesktop.DBus', 'GetNameOwner', GLib.Variant.new('(s)', [busName]),
+			GLib.VariantType.new('(s)'), true);
+		return reply ? reply.deep_unpack()[0] : null;
+	};
+
 	async pickActive(ignoreBrowsers, lastPlayingAt) {
+		this._sawUnready = false;
 		const rows = [];
 
 		for (const candidate of await this.listCandidates()) {

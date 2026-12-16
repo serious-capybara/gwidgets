@@ -40,7 +40,9 @@ export class Controller {
 		};
 		this._timerId = 0;
 		this._timerInterval = 0;
-		this._retryTimer = 0;
+		this._reconsiderTimer = 0;
+		this._unreadyRetries = 0;
+		this._currentSender = null;
 		this._remoteSyncId = 0;
 		this._seekVerifyId = 0;
 		this._positionBeforeSeek = 0;
@@ -94,6 +96,8 @@ export class Controller {
 				if (this._name) {
 					this._syncStatus();
 					this._syncPosition(true);
+				} else {
+					this._scheduleReconsider(50);
 				};
 				this._render();
 				this._ensureTimer();
@@ -157,14 +161,25 @@ export class Controller {
 
 		this._renderEmpty();
 		this._ensureTimer();
+		if (this._transport.sawUnready && this._unreadyRetries < 3) {
+			this._unreadyRetries++;
+			this._scheduleReconsider(400);
+		};
 	};
 
 	_installNameOwnerWatch() {
 		this._watcher.watchOwner(
 			() => this._name,
-			() => {
+			fromOwnerChange => {
 				this._lastPlayerScan = monotonicUs();
-				this._reconsider();
+				if (fromOwnerChange) {
+					this._unreadyRetries = 0;
+				};
+				this._scheduleReconsider(fromOwnerChange ? 150 : 80);
+			},
+			{
+				getCurrentSender: () => this._currentSender,
+				isPlaying: () => this._playing,
 			}
 		);
 	};
@@ -185,9 +200,17 @@ export class Controller {
 		if (this._cancellable.is_cancelled() || typeof name !== 'string' || !name) return;
 
 		this._generation++;
+		const wireGeneration = this._generation;
+		this._currentSender = null;
 		this._lastPlayerScan = monotonicUs();
 		this._clearTimer('_remoteSyncId');
 		this._clearTimer('_seekVerifyId');
+
+		this._transport.getNameOwner(name).then(owner => {
+			if (!this._cancellable.is_cancelled() && wireGeneration === this._generation && name === this._name) {
+				this._currentSender = owner;
+			};
+		});
 
 		this._browser = isBrowserName(name);
 		this._remote = isRemoteBridge(name);
@@ -210,9 +233,7 @@ export class Controller {
 				this._resetPlayerState();
 				this._renderEmpty();
 				this._ensureTimer();
-				if (wasRemote) {
-					this._scheduleRelisten(350);
-				};
+				this._scheduleReconsider(wasRemote ? 350 : 150);
 			},
 		});
 	};
@@ -223,6 +244,7 @@ export class Controller {
 
 	_resetPlayerState() {
 		this._generation++;
+		this._currentSender = null;
 		this._clearTimer('_remoteSyncId');
 		this._clearTimer('_seekVerifyId');
 		this._watcher.clearPlayerWatch();
@@ -285,16 +307,37 @@ export class Controller {
 		});
 	};
 
+	_scheduleReconsider(delayMs = 120) {
+		this._clearTimer('_reconsiderTimer');
+		if (this._cancellable.is_cancelled() || !this._bus) return;
+		this._reconsiderTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+			this._reconsiderTimer = 0;
+			this._reconsider();
+			return GLib.SOURCE_REMOVE;
+		});
+	};
+
 	async _reconsider() {
 		if (this._cancellable.is_cancelled() || !this._bus || this._scanPending) return;
 		this._scanPending = true;
 		const generation = this._generation;
+		let retryUnready = false;
 
 		try {
 			const best = await this._pickActive();
-			if (this._cancellable.is_cancelled() || generation !== this._generation || !best ||
-				typeof best.name !== 'string' || !best.name || best.name === this._name) return;
+			if (this._cancellable.is_cancelled() || generation !== this._generation) return;
 
+			if (!best || typeof best.name !== 'string' || !best.name) {
+				retryUnready = this._transport.sawUnready && this._unreadyRetries < 3;
+				return;
+			};
+
+			this._unreadyRetries = 0;
+			if (best.name === this._name) return;
+
+			if (this._name) {
+				this._resetPlayerState();
+			};
 			this._name = best.name;
 			this._wire(best.name);
 			this._applyProps(best.props);
@@ -303,6 +346,10 @@ export class Controller {
 			if (!this._cancellable.is_cancelled()) warn('music: failed to scan MPRIS players', error);
 		} finally {
 			this._scanPending = false;
+			if (retryUnready && !this._cancellable.is_cancelled()) {
+				this._unreadyRetries++;
+				this._scheduleReconsider(400);
+			};
 		};
 	};
 
@@ -566,25 +613,13 @@ export class Controller {
 		});
 	};
 
-	_scheduleRelisten(delayMs = 2000) {
-		if (this._cancellable.is_cancelled() || this._retryTimer) return;
-		this._retryTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
-			this._retryTimer = 0;
-			if (!this._cancellable.is_cancelled()) {
-				this._name = null;
-				this.start();
-			};
-			return GLib.SOURCE_REMOVE;
-		});
-	};
-
 	destroy() {
 		savePlaybackSnapshot(this);
 		this._generation++;
 		this._clearTimer('_remoteSyncId');
 		this._clearTimer('_seekVerifyId');
 		this._clearTimer('_timerId');
-		this._clearTimer('_retryTimer');
+		this._clearTimer('_reconsiderTimer');
 		this._controls?.destroy();
 		this._controls = null;
 		this._watcher.destroy();

@@ -24,6 +24,40 @@ export function variantValue(value) {
 	return value instanceof GLib.Variant ? value.deep_unpack() : value;
 };
 
+function fallbackTitleFromUrl(rawUrl) {
+	const value = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+	if (!value) return null;
+	const clean = value.split(/[?#]/)[0];
+	const segment = clean.split('/').pop() ?? '';
+	if (!segment) return null;
+	try {
+		const decoded = decodeURIComponent(segment);
+		const stripped = decoded.replace(/\.[a-z0-9]{1,8}$/i, '').trim();
+		return stripped || decoded;
+	} catch {
+		return segment.replace(/\.[a-z0-9]{1,8}$/i, '').trim() || segment;
+	};
+};
+
+/**
+ * Determine whether an unattached or background MPRIS PropertiesChanged event
+ * should trigger player selection reconsideration.
+ */
+export function shouldReconsiderOnSignal({changed, sender, currentName, currentSender, isPlaying}) {
+	if (!changed || typeof changed !== 'object') return false;
+	if (currentName && currentSender && sender && sender === currentSender) return false;
+
+	const statusChanged = changed.PlaybackStatus !== undefined;
+	const metaChanged = changed.Metadata !== undefined;
+	if (!statusChanged && !metaChanged) return false;
+
+	if (!currentName) return true;
+
+	const status = statusChanged ? variantValue(changed.PlaybackStatus) : null;
+	if (status === 'Playing') return true;
+	return !isPlaying && metaChanged;
+};
+
 export function parseMetadata(metadata) {
 	const md = variantValue(metadata) ?? {};
 	let artist = variantValue(md['xesam:artist']);
@@ -35,9 +69,13 @@ export function parseMetadata(metadata) {
 	};
 
 	const rawTrackId = variantValue(md['mpris:trackid']);
+	const rawTitle = variantValue(md['xesam:title']);
+	const title = (typeof rawTitle === 'string' && rawTitle.trim().length > 0)
+		? rawTitle
+		: fallbackTitleFromUrl(variantValue(md['xesam:url']));
 
 	return {
-		title: variantValue(md['xesam:title']) ?? null,
+		title: title ?? null,
 		artist: typeof artist === 'string' && artist.length > 0 ? artist : null,
 		artUrl: variantValue(md['mpris:artUrl']) ?? null,
 		length: Math.max(0, Number(variantValue(md['mpris:length']) ?? 0)),
