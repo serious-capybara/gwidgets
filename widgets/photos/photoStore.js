@@ -16,12 +16,21 @@ export const DEFAULT_SLIDESHOW_INTERVAL = 30;
 const MAX_SCAN_DEPTH = 4;
 const MAX_IMAGES_PER_ROOT = 300;
 const PHOTO_CACHE_TTL_MS = 60 * 1000;
+const EMPTY_CACHE_TTL_MS = 5 * 1000;
 const ENUMERATE_BATCH_SIZE = 64;
 
 const poolCache = new Map();
 const inFlightScans = new Map();
 const activeAssignments = new Map();
 const rememberedPaths = new Map();
+let storeScanCancellable = null;
+
+function getStoreScanCancellable() {
+	if (!storeScanCancellable || storeScanCancellable.is_cancelled()) {
+		storeScanCancellable = new Gio.Cancellable();
+	};
+	return storeScanCancellable;
+}
 
 function queryFileInfoAsync(file, attributes, cancellable) {
 	return new Promise((resolve, reject) => {
@@ -381,42 +390,52 @@ export function invalidatePoolCache(configKey = null) {
 }
 
 export async function loadPhotoPoolsAsync(settings, {widgetId = null, force = false, cancellable = null} = {}) {
+	if (cancellable?.is_cancelled()) {
+		return [];
+	};
+
 	const entries = getConfiguredEntries(settings, widgetId);
 	const configKey = JSON.stringify(entries);
 	const now = Date.now();
 	const cached = poolCache.get(configKey);
+	const cacheTtl = cached?.pools?.length > 0 ? PHOTO_CACHE_TTL_MS : EMPTY_CACHE_TTL_MS;
 
-	if (!force && cached && now - cached.time < PHOTO_CACHE_TTL_MS) {
+	if (!force && cached && now - cached.time < cacheTtl) {
 		return cached.pools;
 	};
 
-	if (!force && inFlightScans.has(configKey)) {
-		return inFlightScans.get(configKey);
+	let scanPromise = !force ? inFlightScans.get(configKey) : null;
+	if (!scanPromise) {
+		const sharedCancellable = getStoreScanCancellable();
+		scanPromise = (entries.length > 0
+			? scanCustomEntriesAsync(entries, sharedCancellable)
+			: scanDefaultDirectoriesAsync(sharedCancellable)
+		).then(pools => {
+			if (inFlightScans.get(configKey) === scanPromise) {
+				inFlightScans.delete(configKey);
+			};
+			if (!sharedCancellable.is_cancelled()) {
+				poolCache.set(configKey, {
+					time: Date.now(),
+					pools,
+				});
+			};
+			return pools;
+		}).catch(error => {
+			if (inFlightScans.get(configKey) === scanPromise) {
+				inFlightScans.delete(configKey);
+			};
+			throw error;
+		});
+
+		inFlightScans.set(configKey, scanPromise);
 	};
 
-	const scanPromise = (entries.length > 0
-		? scanCustomEntriesAsync(entries, cancellable)
-		: scanDefaultDirectoriesAsync(cancellable)
-	).then(pools => {
-		if (inFlightScans.get(configKey) === scanPromise) {
-			inFlightScans.delete(configKey);
-		};
-		if (!cancellable?.is_cancelled()) {
-			poolCache.set(configKey, {
-				time: Date.now(),
-				pools,
-			});
-		};
-		return pools;
-	}).catch(error => {
-		if (inFlightScans.get(configKey) === scanPromise) {
-			inFlightScans.delete(configKey);
-		};
-		throw error;
-	});
-
-	inFlightScans.set(configKey, scanPromise);
-	return scanPromise;
+	const pools = await scanPromise;
+	if (cancellable?.is_cancelled()) {
+		return [];
+	};
+	return pools;
 }
 
 export async function fileExistsAsync(file, cancellable = null) {
@@ -530,6 +549,9 @@ export function releasePictureFile(assignment) {
 }
 
 export function cleanupPhotoStore() {
+	storeScanCancellable?.cancel();
+	storeScanCancellable = null;
+	inFlightScans.clear();
 	invalidatePoolCache();
 	activeAssignments.clear();
 	rememberedPaths.clear();

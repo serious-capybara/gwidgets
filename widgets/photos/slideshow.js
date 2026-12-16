@@ -211,11 +211,16 @@ export class SlideshowController {
 		};
 
 		const generation = ++this._loadGeneration;
-		const pools = await loadPhotoPoolsAsync(this._settings, {
-			widgetId: this._assignment.id,
-			force,
-			cancellable: this._cancellable,
-		});
+		let pools = [];
+		try {
+			pools = await loadPhotoPoolsAsync(this._settings, {
+				widgetId: this._assignment.id,
+				force,
+				cancellable: this._cancellable,
+			});
+		} catch {
+			return;
+		}
 
 		if (this._destroyed || this._cancellable.is_cancelled() || generation !== this._loadGeneration) {
 			return;

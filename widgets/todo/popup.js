@@ -12,6 +12,7 @@ import {
 	createBlurEffect,
 	setScrollViewChild,
 } from '../../compatibility.js';
+import {ease} from '../../utils/animation.js';
 import {setButtonStyle} from '../../utils/buttonStyle.js';
 import {cssColorToRgba, parseCssColor} from '../../utils/colors.js';
 import {clipRounded} from '../../utils/roundedClip.js';
@@ -24,6 +25,9 @@ import {
 	darkenPopupBackground,
 	escapePangoText,
 } from './helpers.js';
+
+const POPUP_OPEN_MS = 170;
+const POPUP_CLOSE_MS = 130;
 
 function textOnAccentColor(hex) {
 	const {r, g, b} = parseCssColor(hex);
@@ -101,6 +105,8 @@ function bindPopupButton(button, callback, owner) {
 export class TodoPopup {
 	constructor() {
 		this._overlay = null;
+		this._cardContainer = null;
+		this._closingOverlays = new Set();
 		this._scrollIdleId = 0;
 		this._focusActor = null;
 	}
@@ -118,14 +124,22 @@ export class TodoPopup {
 		this._open({mode: 'compose', theme, onSave});
 	}
 
-	close() {
+	close(immediate = false) {
 		if (this._scrollIdleId) {
 			GLib.Source.remove(this._scrollIdleId);
 			this._scrollIdleId = 0;
 		}
+		if (immediate && this._closingOverlays.size > 0) {
+			for (const closing of [...this._closingOverlays]) {
+				this._closingOverlays.delete(closing);
+				closing.destroy();
+			}
+		}
 		const overlay = this._overlay;
-		this._overlay = null;
+		const cardContainer = this._cardContainer;
 		const focusActor = this._focusActor;
+		this._overlay = null;
+		this._cardContainer = null;
 		this._focusActor = null;
 		if (!overlay) return;
 
@@ -137,11 +151,38 @@ export class TodoPopup {
 		if (currentFocus && (currentFocus === focusActor || overlay.contains(currentFocus))) {
 			global.stage.set_key_focus(null);
 		}
-		overlay.destroy();
+
+		if (immediate || !cardContainer || !overlay.get_stage()) {
+			overlay.destroy();
+			return;
+		}
+
+		overlay.reactive = false;
+		cardContainer.reactive = false;
+		this._closingOverlays.add(overlay);
+		overlay.connectObject('destroy', () => {
+			this._closingOverlays.delete(overlay);
+		}, overlay);
+
+		cardContainer.remove_all_transitions();
+		cardContainer.set_pivot_point(0.5, 0.5);
+		ease(cardContainer, {
+			opacity: 0,
+			scale_x: 0.94,
+			scale_y: 0.94,
+			translation_y: 6,
+			duration: POPUP_CLOSE_MS,
+			mode: Clutter.AnimationMode.EASE_IN_QUAD,
+			onComplete: () => {
+				if (this._closingOverlays.delete(overlay)) {
+					overlay.destroy();
+				}
+			},
+		});
 	}
 
 	_open({mode, task = null, theme = {}, onDelete = null, onSave = null}) {
-		this.close();
+		this.close(true);
 
 		const monitor = Main.layoutManager.primaryMonitor ?? Main.layoutManager.monitors?.[0];
 		if (!monitor) return;
@@ -179,6 +220,7 @@ export class TodoPopup {
 			reactive: true,
 			width: cardWidth,
 		});
+		this._cardContainer = cardContainer;
 
 		if (theme.blur) {
 			try {
@@ -351,8 +393,22 @@ export class TodoPopup {
 			}
 			return Clutter.EVENT_PROPAGATE;
 		}, overlay);
-		Main.overview.connectObject('showing', () => this.close(), overlay);
+		Main.overview.connectObject('showing', () => this.close(true), overlay);
 		Main.layoutManager.connectObject('monitors-changed', reposition, overlay);
+
+		cardContainer.set_pivot_point(0.5, 0.5);
+		cardContainer.opacity = 0;
+		cardContainer.scale_x = 0.94;
+		cardContainer.scale_y = 0.94;
+		cardContainer.translation_y = 8;
+		ease(cardContainer, {
+			opacity: 255,
+			scale_x: 1,
+			scale_y: 1,
+			translation_y: 0,
+			duration: POPUP_OPEN_MS,
+			mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+		});
 
 		if (this._focusActor) {
 			if (typeof this._focusActor.grab_key_focus === 'function') {

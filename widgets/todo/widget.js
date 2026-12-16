@@ -5,6 +5,7 @@ import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
+import {ease} from '../../utils/animation.js';
 import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {VERTICAL, HORIZONTAL, setScrollViewChild} from '../../compatibility.js';
 import {setButtonStyle} from '../../utils/buttonStyle.js';
@@ -25,6 +26,8 @@ export const label = 'Task';
 export const stylesheet = 'widgets/todo/stylesheet.css';
 export const defaultSize = '4:3';
 export const supportedSizes = SUPPORTED_RATIOS;
+
+const DELETE_ROW_DURATION_MS = 140;
 
 const DEFAULT_TASKS = [
 	{text: 'Make tea', done: false},
@@ -81,8 +84,10 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 	let tasks = DEFAULT_TASKS.map(t => ({...t, text: defaultTaskText(t.text)}));
 	let tasksLoaded = false;
 	const queuedTasks = [];
+	const rowByTask = new WeakMap();
+	const deletingTasks = new WeakSet();
 	const cancellable = new Gio.Cancellable();
-	const state = {scrollIdleId: 0};
+	const state = {scrollIdleId: 0, pendingDeletes: 0, destroyed: false};
 	const popup = isPreview ? null : new TodoPopup();
 
 	const mainBox = new St.BoxLayout({
@@ -213,11 +218,49 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 		let idx = tasks.indexOf(task);
 		if (idx < 0 && tasks[fallbackIndex]?.text === task.text)
 			idx = fallbackIndex;
-		if (idx !== -1) {
-			tasks.splice(idx, 1);
-			save();
-			renderTasks();
+		if (idx === -1) return;
+
+		const targetTask = tasks[idx];
+		if (deletingTasks.has(targetTask)) return;
+		deletingTasks.add(targetTask);
+
+		tasks.splice(idx, 1);
+		save();
+		updateCounter();
+
+		const row = !isPreview ? rowByTask.get(targetTask) : null;
+		if (!row || !row.get_stage() || state.destroyed) {
+			if (!state.pendingDeletes) {
+				renderTasks();
+			}
+			return;
 		}
+
+		rowByTask.delete(targetTask);
+		row.reactive = false;
+		row.set_pivot_point(0.5, 0.5);
+		row.remove_all_transitions();
+		state.pendingDeletes++;
+		let deleteDone = false;
+		const finishDelete = shouldRender => {
+			if (deleteDone) return;
+			deleteDone = true;
+			state.pendingDeletes = Math.max(0, state.pendingDeletes - 1);
+			if (shouldRender && !state.destroyed && state.pendingDeletes === 0) {
+				renderTasks();
+			}
+		};
+		row.connectObject('destroy', () => finishDelete(false), row);
+
+		ease(row, {
+			opacity: 0,
+			translation_x: 14,
+			scale_x: 0.95,
+			scale_y: 0.95,
+			duration: DELETE_ROW_DURATION_MS,
+			mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+			onComplete: () => finishDelete(true),
+		});
 	};
 
 	function buildTaskRow(task, rowIndex) {
@@ -330,6 +373,7 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 		row.add_child(checkbox);
 		row.add_child(textLabel);
 		row.add_child(deleteButton);
+		rowByTask.set(task, row);
 		return row;
 	}
 
@@ -387,11 +431,12 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 	}, addButton);
 
 	mainBox.connectObject('destroy', () => {
+		state.destroyed = true;
 		if (state.scrollIdleId) {
 			GLib.Source.remove(state.scrollIdleId);
 			state.scrollIdleId = 0;
 		}
-		popup?.close();
+		popup?.close(true);
 		cancellable.cancel();
 	}, mainBox);
 

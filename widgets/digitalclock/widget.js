@@ -114,7 +114,9 @@ const DigitalClockFace = GObject.registerClass(
 		};
 
 		_disposeBorderSurface() {
-			this._borderSurface?.$dispose();
+			if (typeof this._borderSurface?.finish === 'function') {
+				this._borderSurface.finish();
+			};
 			this._borderSurface = null;
 			this._borderWidth = 0;
 			this._borderHeight = 0;

@@ -6,7 +6,7 @@ import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js'
 import {VERTICAL} from '../../compatibility.js';
 import {ease} from '../../utils/animation.js';
 import {surfaceStyle} from '../../utils/widget.js';
-import {loadScaledImageContentAsync} from '../../utils/scaledImage.js';
+import {clearScaledImageCache, loadScaledImageContentAsync} from '../../utils/scaledImage.js';
 import {SUPPORTED_RATIOS, widgetTypography} from '../../utils/widgetSize.js';
 import {cleanupPhotoStore, filePath, safeImageUri} from './photoStore.js';
 import {SlideshowController} from './slideshow.js';
@@ -247,4 +247,5 @@ export function render({body, widget, theme, settings, sizeForWidget, isPreview 
 
 export function cleanup() {
 	cleanupPhotoStore();
+	clearScaledImageCache();
 }

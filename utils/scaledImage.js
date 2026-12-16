@@ -4,6 +4,50 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
+const MAX_CONTENT_CACHE_ENTRIES = 24;
+const contentCache = new Map();
+const inFlightLoads = new Map();
+let sharedLoadCancellable = null;
+
+function getSharedCancellable() {
+	if (!sharedLoadCancellable || sharedLoadCancellable.is_cancelled()) {
+		sharedLoadCancellable = new Gio.Cancellable();
+	}
+	return sharedLoadCancellable;
+}
+
+function cacheSet(key, value) {
+	if (contentCache.has(key)) {
+		contentCache.delete(key);
+	} else if (contentCache.size >= MAX_CONTENT_CACHE_ENTRIES) {
+		const oldest = contentCache.keys().next().value;
+		if (oldest !== undefined) contentCache.delete(oldest);
+	}
+	contentCache.set(key, value);
+}
+
+function queryStampAsync(file, cancellable) {
+	return new Promise(resolve => {
+		file.query_info_async(
+			'time::modified,time::modified-usec,standard::size',
+			Gio.FileQueryInfoFlags.NONE,
+			GLib.PRIORITY_DEFAULT,
+			cancellable,
+			(source, res) => {
+				try {
+					const info = source.query_info_finish(res);
+					const sec = info.get_attribute_uint64('time::modified');
+					const usec = info.get_attribute_uint32('time::modified-usec');
+					const size = info.get_size();
+					resolve(`${sec}:${usec}:${size}`);
+				} catch {
+					resolve(null);
+				}
+			}
+		);
+	});
+}
+
 function getFileInfoAsync(path, cancellable) {
 	return new Promise(resolve => {
 		GdkPixbuf.Pixbuf.get_file_info_async(path, cancellable, (_obj, res) => {
@@ -19,7 +63,7 @@ function getFileInfoAsync(path, cancellable) {
 
 function readFileStreamAsync(file, cancellable) {
 	return new Promise(resolve => {
-		file.read_async(GLib.PRIORITY_LOW, cancellable, (source, res) => {
+		file.read_async(GLib.PRIORITY_DEFAULT, cancellable, (source, res) => {
 			try {
 				resolve(source.read_finish(res));
 			} catch {
@@ -78,8 +122,10 @@ function imageContentFromPixbuf(pixbuf, targetWidth, targetHeight) {
 	const args = [bytes, format, finalPixbuf.get_width(), finalPixbuf.get_height(), finalPixbuf.get_rowstride()];
 
 	if (content.set_bytes.length >= 6) {
-		const coglContext = global.stage?.context?.get_backend?.()?.get_cogl_context?.()
-			?? global.stage?.get_context?.()?.get_backend?.()?.get_cogl_context?.();
+		const coglContext = global.backend?.get_cogl_context?.()
+			?? global.context?.get_backend?.()?.get_cogl_context?.()
+			?? global.stage?.get_context?.()?.get_backend?.()?.get_cogl_context?.()
+			?? global.stage?.context?.get_backend?.()?.get_cogl_context?.();
 		if (!coglContext) return null;
 		content.set_bytes(coglContext, ...args);
 	} else {
@@ -88,8 +134,37 @@ function imageContentFromPixbuf(pixbuf, targetWidth, targetHeight) {
 	return content;
 }
 
+async function decodeAndUploadAsync(file, path, reqW, reqH, sharedCancellable) {
+	const info = await getFileInfoAsync(path, sharedCancellable);
+	if (!info || sharedCancellable.is_cancelled()) return null;
+
+	const coverScale = Math.max(reqW / info.width, reqH / info.height);
+	const rotScale = Math.max(reqW / info.height, reqH / info.width);
+	const scale = Math.min(1, Math.max(coverScale, rotScale));
+	const loadW = Math.max(1, Math.round(info.width * scale));
+	const loadH = Math.max(1, Math.round(info.height * scale));
+
+	const stream = await readFileStreamAsync(file, sharedCancellable);
+	if (!stream || sharedCancellable.is_cancelled()) return null;
+
+	try {
+		const pixbuf = await loadPixbufFromStreamAtScaleAsync(stream, loadW, loadH, sharedCancellable);
+		if (!pixbuf || sharedCancellable.is_cancelled()) return null;
+		return imageContentFromPixbuf(pixbuf, reqW, reqH);
+	} catch {
+		return null;
+	} finally {
+		try {
+			stream.close_async(GLib.PRIORITY_LOW, null, null);
+		} catch {
+		}
+	}
+}
+
 export async function loadScaledImageContentAsync(uriOrPath, targetWidth, targetHeight, cancellable = null) {
-	if (!uriOrPath || targetWidth <= 0 || targetHeight <= 0) return null;
+	if (!uriOrPath || targetWidth <= 0 || targetHeight <= 0 || cancellable?.is_cancelled()) {
+		return null;
+	}
 	const lower = uriOrPath.toLowerCase();
 	if (lower.startsWith('http://') || lower.startsWith('https://') || lower.endsWith('.gif')) {
 		return null;
@@ -104,29 +179,50 @@ export async function loadScaledImageContentAsync(uriOrPath, targetWidth, target
 	const scaleFactor = St.ThemeContext.get_for_stage(global.stage)?.scale_factor ?? 1;
 	const reqW = Math.max(1, Math.round(targetWidth * scaleFactor));
 	const reqH = Math.max(1, Math.round(targetHeight * scaleFactor));
+	const cacheKey = `${path}|${reqW}x${reqH}`;
 
-	const info = await getFileInfoAsync(path, cancellable);
-	if (!info || cancellable?.is_cancelled()) return null;
+	const sharedCancellable = getSharedCancellable();
+	const stamp = await queryStampAsync(file, cancellable);
+	if (cancellable?.is_cancelled()) return null;
 
-	const coverScale = Math.max(reqW / info.width, reqH / info.height);
-	const rotScale = Math.max(reqW / info.height, reqH / info.width);
-	const scale = Math.min(1, Math.max(coverScale, rotScale));
-	const loadW = Math.max(1, Math.round(info.width * scale));
-	const loadH = Math.max(1, Math.round(info.height * scale));
-
-	const stream = await readFileStreamAsync(file, cancellable);
-	if (!stream || cancellable?.is_cancelled()) return null;
-
-	try {
-		const pixbuf = await loadPixbufFromStreamAtScaleAsync(stream, loadW, loadH, cancellable);
-		if (!pixbuf || cancellable?.is_cancelled()) return null;
-		return imageContentFromPixbuf(pixbuf, reqW, reqH);
-	} catch {
-		return null;
-	} finally {
-		try {
-			stream.close_async(GLib.PRIORITY_LOW, null, null);
-		} catch {
+	if (stamp !== null) {
+		const cached = contentCache.get(cacheKey);
+		if (cached && cached.stamp === stamp) {
+			cacheSet(cacheKey, cached);
+			return cached.content;
 		}
 	}
+
+	const flightKey = `${cacheKey}|${stamp ?? ''}`;
+	let pending = inFlightLoads.get(flightKey);
+	if (!pending) {
+		pending = decodeAndUploadAsync(file, path, reqW, reqH, sharedCancellable)
+			.then(content => {
+				if (inFlightLoads.get(flightKey) === pending) {
+					inFlightLoads.delete(flightKey);
+				}
+				if (content && stamp !== null && !sharedCancellable.is_cancelled()) {
+					cacheSet(cacheKey, {stamp, content});
+				}
+				return content;
+			})
+			.catch(() => {
+				if (inFlightLoads.get(flightKey) === pending) {
+					inFlightLoads.delete(flightKey);
+				}
+				return null;
+			});
+		inFlightLoads.set(flightKey, pending);
+	}
+
+	const content = await pending;
+	if (cancellable?.is_cancelled()) return null;
+	return content;
+}
+
+export function clearScaledImageCache() {
+	sharedLoadCancellable?.cancel();
+	sharedLoadCancellable = null;
+	inFlightLoads.clear();
+	contentCache.clear();
 }

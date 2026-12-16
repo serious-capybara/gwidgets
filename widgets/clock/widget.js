@@ -105,7 +105,9 @@ const AnalogClockFace = GObject.registerClass(
 		};
 
 		_disposeDialSurface() {
-			this._dialSurface?.$dispose();
+			if (typeof this._dialSurface?.finish === 'function') {
+				this._dialSurface.finish();
+			};
 			this._dialSurface = null;
 			this._dialWidth = 0;
 			this._dialHeight = 0;
