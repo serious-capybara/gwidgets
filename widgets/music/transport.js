@@ -48,8 +48,9 @@ export class MprisTransport {
 
 		const remote = error instanceof GLib.Error ? Gio.DBusError.get_remote_error(error) : null;
 		const lower = String(remote ?? '').toLowerCase();
+		const msgLower = String(error?.message ?? '').toLowerCase();
 		if (lower.includes('namehasnoowner') || lower.includes('serviceunknown')) return;
-		if (lower.includes('unknownobject')) {
+		if (lower.includes('unknownobject') || msgLower.includes('object does not exist')) {
 			this._sawUnready = true;
 			return;
 		};
