@@ -190,6 +190,7 @@ export class MusicControls {
 	reset() {
 		this._seekActive = false;
 		this._seekFrac = null;
+		this._card?.slider?.remove_style_pseudo_class('active');
 		this._detachSeekCapture();
 	};
 

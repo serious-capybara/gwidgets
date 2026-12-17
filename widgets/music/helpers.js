@@ -129,6 +129,7 @@ export function resolvePolledPosition({
 	predicted,
 	nowUs,
 	trustZeroUntil,
+	trackSwitchGuardUntil = 0,
 	seekGuardUntil = 0,
 	seekTarget = null,
 	beforeSeek = null,
@@ -143,13 +144,18 @@ export function resolvePolledPosition({
 		return {accepted: false, nextRawPos: lastRawPos, nextStaleCount: staleCount, position: current};
 	};
 
+	if (nowUs < trackSwitchGuardUntil && playing && value > 5000000) {
+		return {accepted: false, nextRawPos: lastRawPos, nextStaleCount: staleCount, position: current};
+	};
+
 	const sameAsLast = lastRawPos !== null && Math.abs(value - lastRawPos) < 50000;
 	const nextStaleCount = sameAsLast ? staleCount + 1 : 0;
-	if (sameAsLast && playing && current > value + 200000) {
+	const largeReset = !remote && current - value > 10000000 && nextStaleCount >= 1;
+	if (sameAsLast && playing && current > value + 200000 && !largeReset) {
 		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
 	};
 
-	const trustZero = force || nowUs < trustZeroUntil;
+	const trustZero = force || nowUs < trustZeroUntil || largeReset;
 	if (!validPlayerPosition(value, current, length, status, trustZero)) {
 		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
 	};

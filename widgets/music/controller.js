@@ -50,6 +50,7 @@ export class Controller {
 		this._identity = null;
 		this._remoteSyncId = 0;
 		this._seekVerifyId = 0;
+		this._switchVerifyId = 0;
 		this._positionBeforeSeek = 0;
 		this._trustZeroUntil = 0;
 		this._lastPosSync = 0;
@@ -216,6 +217,7 @@ export class Controller {
 		this._lastMetaSync = 0;
 		this._clearTimer('_remoteSyncId');
 		this._clearTimer('_seekVerifyId');
+		this._clearTimer('_switchVerifyId');
 
 		this._transport.getNameOwner(name).then(owner => {
 			if (!this._cancellable.is_cancelled() && wireGeneration === this._generation && name === this._name) {
@@ -239,6 +241,7 @@ export class Controller {
 		this._lastRawPos = null;
 		this._stalePosCount = 0;
 		this._seekPollGuardUntil = 0;
+		this._trackSwitchGuardUntil = 0;
 		this._seekTarget = null;
 		this._loopSupport = null;
 
@@ -267,6 +270,7 @@ export class Controller {
 		this._identity = null;
 		this._clearTimer('_remoteSyncId');
 		this._clearTimer('_seekVerifyId');
+		this._clearTimer('_switchVerifyId');
 		this._watcher.clearPlayerWatch();
 		this._resetFields();
 	};
@@ -498,7 +502,9 @@ export class Controller {
 		this._posAt = nowUs;
 		this._lastPosSync = nowUs;
 		this._seekPollGuardUntil = nowUs + 800000;
+		this._trackSwitchGuardUntil = 0;
 		this._clearTimer('_seekVerifyId');
+		this._clearTimer('_switchVerifyId');
 		this._render();
 
 		const freshMeta = await this._transport.readMetadata(player);
@@ -546,6 +552,7 @@ export class Controller {
 			predicted: live,
 			nowUs: recvUs,
 			trustZeroUntil: this._trustZeroUntil,
+			trackSwitchGuardUntil: this._trackSwitchGuardUntil,
 			seekGuardUntil: this._seekPollGuardUntil,
 			seekTarget: this._seekTarget,
 			beforeSeek: this._positionBeforeSeek,
@@ -559,6 +566,7 @@ export class Controller {
 		if (!res.accepted) return;
 
 		this._seekPollGuardUntil = 0;
+		this._trackSwitchGuardUntil = 0;
 		this._seekTarget = null;
 		this._position = res.position;
 		this._posAt = sampleUs;
@@ -632,15 +640,30 @@ export class Controller {
 		if (!this._name || this._cancellable.is_cancelled()) return;
 		if (method === 'PlayPause') return this._togglePlayPause();
 		if (method === 'Next' || method === 'Previous') {
+			const nowUs = monotonicUs();
+			this._controls?.reset();
+			this._position = 0;
+			this._posAt = nowUs;
 			this._lastRawPos = null;
-			this._trustZeroUntil = monotonicUs() + 2500000;
+			this._stalePosCount = 0;
+			this._seekPollGuardUntil = 0;
+			this._seekTarget = null;
+			this._trustZeroUntil = nowUs + 8000000;
+			this._trackSwitchGuardUntil = nowUs + 1500000;
+			this._positionRequestId++;
+			this._clearTimer('_seekVerifyId');
+			this._render();
 		};
 		const player = this._name;
 		const generation = this._generation;
 		await this._transport.callPlayer(player, method, quiet);
-		if (this._remote && (method === 'Next' || method === 'Previous') &&
+		if ((method === 'Next' || method === 'Previous') &&
 			!this._cancellable.is_cancelled() && player === this._name && generation === this._generation) {
-			this._scheduleRemoteSync(450);
+			if (this._remote) {
+				this._scheduleRemoteSync(450);
+			} else {
+				this._scheduleTrackVerifySync(450, true);
+			};
 		};
 	};
 
@@ -682,11 +705,33 @@ export class Controller {
 		});
 	};
 
+	_scheduleTrackVerifySync(delayMs = 450, followUp = false) {
+		this._clearTimer('_switchVerifyId');
+		if (this._cancellable.is_cancelled() || !this._name) return;
+		const player = this._name;
+		const generation = this._generation;
+		const trackId = this._trackId;
+		this._switchVerifyId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
+			this._switchVerifyId = 0;
+			if (!this._cancellable.is_cancelled() && this._card && player === this._name &&
+				generation === this._generation && trackId === this._trackId) {
+				this._syncStatus();
+				this._refreshMeta();
+				this._syncPosition(false);
+				if (followUp) {
+					this._scheduleTrackVerifySync(1150, false);
+				};
+			};
+			return GLib.SOURCE_REMOVE;
+		});
+	};
+
 	destroy() {
 		savePlaybackSnapshot(this);
 		this._generation++;
 		this._clearTimer('_remoteSyncId');
 		this._clearTimer('_seekVerifyId');
+		this._clearTimer('_switchVerifyId');
 		this._clearTimer('_timerId');
 		this._clearTimer('_reconsiderTimer');
 		this._clearTimer('_idlePollId');

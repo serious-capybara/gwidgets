@@ -69,6 +69,7 @@ export function createDefaultPlayerFields() {
 		_lastRawPos: null,
 		_stalePosCount: 0,
 		_seekPollGuardUntil: 0,
+		_trackSwitchGuardUntil: 0,
 		_seekTarget: null,
 		_meta: {title: null, artist: null, artUrl: null, asText: null},
 		_playing: false,
@@ -142,24 +143,30 @@ export function applyMetadataChange(ctrl, meta) {
 	};
 
 	if (sameTrack) {
-		const hadZeroLength = ctrl._length === 0;
+		const prevLength = ctrl._length;
 		if (meta.artUrl !== displayed.artUrl) displayed.artUrl = meta.artUrl;
 		if (meta.asText && !displayed.asText) displayed.asText = meta.asText;
-		if (meta.length > 0) ctrl._length = meta.length;
+		if (meta.length > 0 && meta.length !== ctrl._length) {
+			ctrl._length = meta.length;
+			ctrl._position = boundedPosition(ctrl._position, ctrl._length);
+			ctrl._lyricsCtrl?.reloadForLength?.(displayed);
+			if (prevLength > 0 && Math.abs(meta.length - prevLength) >= 2000000) {
+				ctrl._scheduleTrackVerifySync?.(250, false);
+			};
+		};
 		if (meta.trackId && !ctrl._trackId) ctrl._trackId = meta.trackId;
 		if (ctrl._browser && !ctrl._lockedTrackId && meta.trackId) ctrl._lockedTrackId = meta.trackId;
-		if (hadZeroLength && meta.length > 0) {
-			ctrl._lyricsCtrl.reloadForLength(displayed);
-		};
 		return;
 	};
 
+	const hadPreviousTrack = Boolean(displayed.title);
 	ctrl._meta = {title: meta.title, artist: meta.artist, artUrl: meta.artUrl, asText: meta.asText};
 	ctrl._positionRequestId++;
 	ctrl._length = meta.length;
 	if (ctrl._browser) ctrl._lockedTrackId = meta.trackId ?? null;
 
 	if (!sameTrack || meta.trackId !== ctrl._trackId) {
+		ctrl._controls?.reset?.();
 		ctrl._trackId = meta.trackId;
 		ctrl._lastRawPos = null;
 		ctrl._stalePosCount = 0;
@@ -168,8 +175,13 @@ export function applyMetadataChange(ctrl, meta) {
 		ctrl._clearTimer('_seekVerifyId');
 		ctrl._position = 0;
 		ctrl._posAt = nowUs;
-		ctrl._trustZeroUntil = nowUs + 4000000;
-		ctrl._syncPosition(true);
+		ctrl._trustZeroUntil = nowUs + 8000000;
+		ctrl._trackSwitchGuardUntil = hadPreviousTrack ? (nowUs + 1500000) : 0;
+		if (hadPreviousTrack) {
+			ctrl._scheduleTrackVerifySync?.(350, true);
+		} else {
+			ctrl._syncPosition(true);
+		};
 	};
 };
 
@@ -177,8 +189,9 @@ export function applyFullProps(ctrl, props) {
 	const status = variantValue(props.PlaybackStatus) ?? 'Stopped';
 	const meta = parseMetadata(variantValue(props.Metadata));
 	const position = Number(variantValue(props.Position) ?? 0);
+	const prevTitle = ctrl._meta?.title ?? null;
 	const trackChanged = Boolean((meta.trackId && meta.trackId !== ctrl._trackId) ||
-		(meta.title && meta.title !== ctrl._meta?.title));
+		(meta.title && meta.title !== prevTitle));
 	const nowUs = monotonicUs();
 
 	applyPlaybackStatus(ctrl, status);
@@ -227,10 +240,14 @@ export function applyFullProps(ctrl, props) {
 		restoredFromSnapshot = true;
 	} else {
 		if (trackChanged) {
+			const hadPrevious = Boolean(prevTitle);
+			const staleSwitchPos = hadPrevious && status === 'Playing' && position > 5000000;
+			ctrl._controls?.reset?.();
 			ctrl._positionRequestId++;
 			ctrl._trackId = meta.trackId;
-			ctrl._position = boundedPosition(position, ctrl._length);
-			ctrl._trustZeroUntil = nowUs + 2000000;
+			ctrl._position = staleSwitchPos ? 0 : boundedPosition(position, ctrl._length);
+			ctrl._trustZeroUntil = nowUs + 8000000;
+			ctrl._trackSwitchGuardUntil = hadPrevious ? (nowUs + 1500000) : 0;
 		} else if (meta.title) {
 			if (meta.trackId && !ctrl._trackId) ctrl._trackId = meta.trackId;
 			if (position > 0) ctrl._position = boundedPosition(position, ctrl._length);
@@ -246,7 +263,9 @@ export function applyFullProps(ctrl, props) {
 	ctrl._clearTimer('_seekVerifyId');
 	ctrl._render();
 
-	if (!restoredFromSnapshot && (trackChanged || (ctrl._playing && ctrl._position === 0))) {
+	if (!restoredFromSnapshot && trackChanged && ctrl._trackSwitchGuardUntil > nowUs && ctrl._position === 0) {
+		ctrl._scheduleTrackVerifySync?.(400, true);
+	} else if (!restoredFromSnapshot && (trackChanged || (ctrl._playing && ctrl._position === 0))) {
 		ctrl._syncPosition(true);
 	} else if (ctrl._playing) {
 		ctrl._syncPosition(false);
@@ -283,7 +302,8 @@ export function applyPropertiesChanged(ctrl, changed) {
 			Math.abs(ctrl._seekTarget - ctrl._positionBeforeSeek) >= 1000000 &&
 			Math.abs(value - ctrl._positionBeforeSeek) < 600000 &&
 			Math.abs(value - ctrl._seekTarget) > 800000;
-		if (!ignoreBounce) {
+		const ignoreStaleSwitch = ctrl._playing && nowUs < (ctrl._trackSwitchGuardUntil ?? 0) && value > 5000000;
+		if (!ignoreBounce && !ignoreStaleSwitch) {
 			const trustZero = nowUs < ctrl._trustZeroUntil;
 			ctrl._lastRawPos = value;
 			ctrl._stalePosCount = 0;
