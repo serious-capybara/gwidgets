@@ -7,6 +7,7 @@ import {
 } from './helpers.js';
 
 const REBUILD_SNAPSHOT_TTL_US = 15000000;
+const TRACK_SWITCH_GUARD_US = 4000000;
 const PLAYBACK_SNAPSHOTS = new Map();
 const LYRICS_MODE_SNAPSHOTS = new Map();
 
@@ -51,6 +52,12 @@ export function getPlaybackSnapshot(name, nowUs = monotonicUs()) {
 		PLAYBACK_SNAPSHOTS.delete(name);
 		return null;
 	};
+	return snap;
+};
+
+function takePlaybackSnapshot(name, nowUs = monotonicUs()) {
+	const snap = getPlaybackSnapshot(name, nowUs);
+	if (snap) PLAYBACK_SNAPSHOTS.delete(name);
 	return snap;
 };
 
@@ -175,10 +182,12 @@ export function applyMetadataChange(ctrl, meta) {
 		ctrl._clearTimer('_seekVerifyId');
 		ctrl._position = 0;
 		ctrl._posAt = nowUs;
+		ctrl._lastPosSync = nowUs;
+		if ('_lastMetaSync' in ctrl) ctrl._lastMetaSync = nowUs;
 		ctrl._trustZeroUntil = nowUs + 8000000;
-		ctrl._trackSwitchGuardUntil = hadPreviousTrack ? (nowUs + 1500000) : 0;
+		ctrl._trackSwitchGuardUntil = hadPreviousTrack ? (nowUs + TRACK_SWITCH_GUARD_US) : 0;
 		if (hadPreviousTrack) {
-			ctrl._scheduleTrackVerifySync?.(350, true);
+			ctrl._scheduleTrackVerifySync?.(400, true);
 		} else {
 			ctrl._syncPosition(true);
 		};
@@ -217,7 +226,7 @@ export function applyFullProps(ctrl, props) {
 	ctrl._loopSupport = ctrl._remote ? false : (props.LoopStatus !== undefined ? null : false);
 	ctrl._rate = Number(variantValue(props.Rate) ?? 1) || 1;
 
-	const snap = getPlaybackSnapshot(ctrl._name, nowUs);
+	const snap = !prevTitle ? takePlaybackSnapshot(ctrl._name, nowUs) : null;
 	const sameTrackSnap = Boolean(snap &&
 		meta.title === snap.title &&
 		(meta.artist ?? null) === (snap.artist ?? null) &&
@@ -241,16 +250,25 @@ export function applyFullProps(ctrl, props) {
 	} else {
 		if (trackChanged) {
 			const hadPrevious = Boolean(prevTitle);
-			const staleSwitchPos = hadPrevious && status === 'Playing' && position > 5000000;
+			const staleSwitchPos = status === 'Playing' &&
+				((hadPrevious && (position > 15000000 || (ctrl._length > 10000000 && position >= ctrl._length - 2000000))) ||
+				(!hadPrevious && ctrl._length > 10000000 && position >= ctrl._length - 250000));
 			ctrl._controls?.reset?.();
 			ctrl._positionRequestId++;
 			ctrl._trackId = meta.trackId;
 			ctrl._position = staleSwitchPos ? 0 : boundedPosition(position, ctrl._length);
 			ctrl._trustZeroUntil = nowUs + 8000000;
-			ctrl._trackSwitchGuardUntil = hadPrevious ? (nowUs + 1500000) : 0;
+			ctrl._trackSwitchGuardUntil = hadPrevious ? (nowUs + TRACK_SWITCH_GUARD_US) : 0;
 		} else if (meta.title) {
 			if (meta.trackId && !ctrl._trackId) ctrl._trackId = meta.trackId;
-			if (position > 0) ctrl._position = boundedPosition(position, ctrl._length);
+			const liveNow = typeof ctrl._livePosition === 'function' ? ctrl._livePosition(nowUs) : ctrl._position;
+			const staleEndPos = ctrl._playing && ctrl._length > 10000000 &&
+				position >= ctrl._length - 250000 && liveNow < ctrl._length - 10000000;
+			const inSwitchGuard = ctrl._playing && nowUs < (ctrl._trackSwitchGuardUntil ?? 0) &&
+				(position > 15000000 || (ctrl._length > 10000000 && position >= ctrl._length - 2000000));
+			if (position > 0 && !staleEndPos && !inSwitchGuard) {
+				ctrl._position = boundedPosition(position, ctrl._length);
+			};
 		};
 		ctrl._lastRawPos = null;
 		ctrl._stalePosCount = 0;
@@ -258,6 +276,7 @@ export function applyFullProps(ctrl, props) {
 
 	ctrl._posAt = nowUs;
 	ctrl._lastPosSync = nowUs;
+	if ('_lastMetaSync' in ctrl) ctrl._lastMetaSync = nowUs;
 	ctrl._seekPollGuardUntil = 0;
 	ctrl._seekTarget = null;
 	ctrl._clearTimer('_seekVerifyId');
@@ -302,12 +321,17 @@ export function applyPropertiesChanged(ctrl, changed) {
 			Math.abs(ctrl._seekTarget - ctrl._positionBeforeSeek) >= 1000000 &&
 			Math.abs(value - ctrl._positionBeforeSeek) < 600000 &&
 			Math.abs(value - ctrl._seekTarget) > 800000;
-		const ignoreStaleSwitch = ctrl._playing && nowUs < (ctrl._trackSwitchGuardUntil ?? 0) && value > 5000000;
+		const liveNow = typeof ctrl._livePosition === 'function' ? ctrl._livePosition(nowUs) : ctrl._position;
+		const ignoreStaleSwitch = ctrl._playing && (
+			(nowUs < (ctrl._trackSwitchGuardUntil ?? 0) &&
+				(value > 15000000 || (ctrl._length > 10000000 && value >= ctrl._length - 2000000))) ||
+			(ctrl._length > 10000000 && value >= ctrl._length - 250000 && liveNow < ctrl._length - 10000000)
+		);
 		if (!ignoreBounce && !ignoreStaleSwitch) {
 			const trustZero = nowUs < ctrl._trustZeroUntil;
 			ctrl._lastRawPos = value;
 			ctrl._stalePosCount = 0;
-			if (validPlayerPosition(value, ctrl._livePosition(nowUs), ctrl._length, ctrl._status, trustZero)) {
+			if (validPlayerPosition(value, liveNow, ctrl._length, ctrl._status, trustZero)) {
 				ctrl._positionRequestId++;
 				ctrl._position = boundedPosition(value, ctrl._length);
 				ctrl._posAt = nowUs;

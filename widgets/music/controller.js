@@ -394,8 +394,8 @@ export class Controller {
 			if (best.name === this._name) {
 				const curTitle = this._meta?.title ?? null;
 				const nextStatus = best.status ?? 'Stopped';
-				const propsTitle = best.hasTitle;
-				if (nextStatus !== this._status || (!curTitle && propsTitle) || (this._browser && best.status === 'Playing')) {
+				const nextTitle = best.title ?? null;
+				if (nextStatus !== this._status || (!curTitle && best.hasTitle) || (nextTitle && nextTitle !== curTitle)) {
 					this._applyProps(best.props);
 					this._ensureTimer();
 				};
@@ -644,12 +644,14 @@ export class Controller {
 			this._controls?.reset();
 			this._position = 0;
 			this._posAt = nowUs;
+			this._lastPosSync = nowUs;
+			this._lastMetaSync = nowUs;
 			this._lastRawPos = null;
 			this._stalePosCount = 0;
 			this._seekPollGuardUntil = 0;
 			this._seekTarget = null;
 			this._trustZeroUntil = nowUs + 8000000;
-			this._trackSwitchGuardUntil = nowUs + 1500000;
+			this._trackSwitchGuardUntil = nowUs + 4000000;
 			this._positionRequestId++;
 			this._clearTimer('_seekVerifyId');
 			this._render();

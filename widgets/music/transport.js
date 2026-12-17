@@ -146,6 +146,7 @@ export class MprisTransport {
 				name: candidate,
 				props,
 				status,
+				title: meta.title ?? null,
 				hasTitle,
 				value,
 				recency: lastPlayingAt[candidate] ?? 0,

@@ -144,12 +144,22 @@ export function resolvePolledPosition({
 		return {accepted: false, nextRawPos: lastRawPos, nextStaleCount: staleCount, position: current};
 	};
 
-	if (nowUs < trackSwitchGuardUntil && playing && value > 5000000) {
+	const atFullEnd = length > 10000000 && value >= length - 250000;
+	if (nowUs < trackSwitchGuardUntil && playing &&
+		(value > 15000000 || (length > 10000000 && value >= length - 2000000) || value - predicted > 10000000)) {
 		return {accepted: false, nextRawPos: lastRawPos, nextStaleCount: staleCount, position: current};
 	};
 
 	const sameAsLast = lastRawPos !== null && Math.abs(value - lastRawPos) < 50000;
 	const nextStaleCount = sameAsLast ? staleCount + 1 : 0;
+
+	if (!remote && playing && atFullEnd && current < length - 10000000) {
+		const isConfirming = !force && (lastRawPos === null || !sameAsLast);
+		if (sameAsLast || isConfirming) {
+			return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
+		};
+	};
+
 	const largeReset = !remote && current - value > 10000000 && nextStaleCount >= 1;
 	if (sameAsLast && playing && current > value + 200000 && !largeReset) {
 		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
