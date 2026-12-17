@@ -498,7 +498,9 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	card.preview = function (fraction) {
 		const f = Math.max(0, Math.min(1, fraction ?? 0));
 		const length = card._lastLength || 0;
-		card.timeElapsed.text = formatUs(Math.round(length * f));
+		const elapsed = formatUs(Math.round(length * f));
+		if (card._ui) card._ui.elapsed = elapsed;
+		card.timeElapsed.text = elapsed;
 		renderTrackProgress(f);
 	};
 

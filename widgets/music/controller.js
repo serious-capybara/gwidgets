@@ -59,6 +59,7 @@ export class Controller {
 		this._lastPlayerScan = 0;
 		this._scanPending = false;
 		this._generation = 0;
+		this._seekGeneration = 0;
 		this._resetFields();
 		this._cancellable = new Gio.Cancellable();
 		this._transport = new MprisTransport(bus, this._cancellable);
@@ -111,6 +112,7 @@ export class Controller {
 				this._render();
 				this._ensureTimer();
 			} else {
+				this._controls?.reset?.();
 				this._clearTimer('_timerId');
 				this._clearTimer('_idlePollId');
 				this._timerInterval = 0;
@@ -210,6 +212,7 @@ export class Controller {
 		if (this._cancellable.is_cancelled() || typeof name !== 'string' || !name) return;
 
 		this._generation++;
+		this._seekGeneration++;
 		const wireGeneration = this._generation;
 		this._currentSender = null;
 		this._identity = null;
@@ -242,6 +245,9 @@ export class Controller {
 		this._stalePosCount = 0;
 		this._seekPollGuardUntil = 0;
 		this._trackSwitchGuardUntil = 0;
+		this._awaitingTrackReset = false;
+		this._preSwitchPos = 0;
+		this._preSwitchAt = 0;
 		this._seekTarget = null;
 		this._loopSupport = null;
 
@@ -266,6 +272,7 @@ export class Controller {
 
 	_resetPlayerState() {
 		this._generation++;
+		this._seekGeneration++;
 		this._currentSender = null;
 		this._identity = null;
 		this._clearTimer('_remoteSyncId');
@@ -482,7 +489,9 @@ export class Controller {
 
 		const player = this._name;
 		const generation = this._generation;
+		const seekGeneration = ++this._seekGeneration;
 		const previousTrack = this._trackId;
+		const previousTitle = this._meta?.title ?? null;
 		const nowUs = monotonicUs();
 		const target = this._length > 0
 			? Math.max(0, Math.min(this._length, Math.floor(targetUs)))
@@ -496,6 +505,9 @@ export class Controller {
 		} else {
 			this._trustZeroUntil = 0;
 		};
+		this._awaitingTrackReset = false;
+		this._preSwitchPos = 0;
+		this._preSwitchAt = 0;
 		this._seekTarget = target;
 		this._position = target;
 		this._positionRequestId++;
@@ -508,7 +520,9 @@ export class Controller {
 		this._render();
 
 		const freshMeta = await this._transport.readMetadata(player);
-		if (this._cancellable.is_cancelled() || !this._card || player !== this._name || generation !== this._generation) return;
+		if (this._cancellable.is_cancelled() || !this._card || player !== this._name ||
+			generation !== this._generation || seekGeneration !== this._seekGeneration ||
+			previousTrack !== this._trackId || previousTitle !== (this._meta?.title ?? null)) return;
 
 		const trackId = freshMeta?.trackId || previousTrack;
 		const reply = await this._transport.seekTo(player, {
@@ -518,7 +532,8 @@ export class Controller {
 			remote: this._remote,
 		});
 		if (this._cancellable.is_cancelled() || !this._card || player !== this._name ||
-			generation !== this._generation || previousTrack !== this._trackId) return;
+			generation !== this._generation || seekGeneration !== this._seekGeneration ||
+			previousTrack !== this._trackId || previousTitle !== (this._meta?.title ?? null)) return;
 		if (reply === null) {
 			warn('music-seek-failed', 'SetPosition and Seek both failed');
 		} else if (!this._remote && this._seekPollGuardUntil > 0) {
@@ -531,12 +546,14 @@ export class Controller {
 		const player = this._name;
 		const generation = this._generation;
 		const trackId = this._trackId;
+		const trackTitle = this._meta?.title ?? null;
 		const requestId = ++this._positionRequestId;
 		const reqUs = monotonicUs();
 		const value = await this._transport.readPosition(player);
 
 		if (this._cancellable.is_cancelled() || !this._card || value === null || player !== this._name ||
-			generation !== this._generation || trackId !== this._trackId || requestId !== this._positionRequestId) return;
+			generation !== this._generation || trackId !== this._trackId ||
+			trackTitle !== (this._meta?.title ?? null) || requestId !== this._positionRequestId) return;
 
 		const recvUs = monotonicUs();
 		const rttUs = Math.max(0, recvUs - reqUs);
@@ -553,6 +570,9 @@ export class Controller {
 			nowUs: recvUs,
 			trustZeroUntil: this._trustZeroUntil,
 			trackSwitchGuardUntil: this._trackSwitchGuardUntil,
+			awaitingTrackReset: this._awaitingTrackReset,
+			preSwitchPos: this._preSwitchPos,
+			preSwitchAt: this._preSwitchAt,
 			seekGuardUntil: this._seekPollGuardUntil,
 			seekTarget: this._seekTarget,
 			beforeSeek: this._positionBeforeSeek,
@@ -565,6 +585,11 @@ export class Controller {
 		this._stalePosCount = res.nextStaleCount ?? 0;
 		if (!res.accepted) return;
 
+		if (res.confirmedTrackStart) {
+			this._awaitingTrackReset = false;
+			this._preSwitchPos = 0;
+			this._preSwitchAt = 0;
+		};
 		this._seekPollGuardUntil = 0;
 		this._trackSwitchGuardUntil = 0;
 		this._seekTarget = null;
@@ -641,6 +666,13 @@ export class Controller {
 		if (method === 'PlayPause') return this._togglePlayPause();
 		if (method === 'Next' || method === 'Previous') {
 			const nowUs = monotonicUs();
+			const preSwitchLive = this._livePosition(nowUs);
+			if (!this._awaitingTrackReset) {
+				this._preSwitchPos = Math.max(preSwitchLive, this._lastRawPos ?? 0);
+				this._preSwitchAt = nowUs;
+				this._awaitingTrackReset = true;
+			};
+			this._seekGeneration++;
 			this._controls?.reset();
 			this._position = 0;
 			this._posAt = nowUs;

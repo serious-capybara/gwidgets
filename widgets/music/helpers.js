@@ -116,6 +116,54 @@ export function validPlayerPosition(value, current, length, status, trustZero = 
 };
 
 /**
+ * Determine whether a reported Position after a track switch reflects a genuine
+ * reset (or deliberate external seek) rather than unreset carry-over from the previous track.
+ */
+export function evaluateTrackSwitchReset({
+	value,
+	predicted,
+	nowUs,
+	length,
+	lastRawPos,
+	sameAsLast,
+	trackSwitchGuardUntil = 0,
+	preSwitchPos = 0,
+	preSwitchAt = 0,
+	rate = 1,
+}) {
+	const atEndZone = length > 10000000 && value >= length - 2000000;
+	if (atEndZone) {
+		return {confirmed: false, accept: false};
+	};
+
+	const resetCeiling = Math.min(12000000, Math.max(2500000, predicted + 2500000));
+	const clearlyReset = preSwitchPos <= 2500000
+		? (value <= 2500000 || (nowUs >= trackSwitchGuardUntil && value <= predicted + 2500000))
+		: (value <= resetCeiling || (preSwitchPos <= 12000000 && value < preSwitchPos - 1000000 && value <= predicted + 2500000));
+	if (clearlyReset) {
+		return {confirmed: true, accept: true};
+	};
+
+	if (preSwitchPos > 12000000 && value < preSwitchPos - 10000000 && Math.abs(value - predicted) < 5000000) {
+		return {confirmed: true, accept: true};
+	};
+
+	const effRate = Math.max(0.1, Number(rate) || 1);
+	const elapsedSinceSwitch = Math.max(0, nowUs - (preSwitchAt || nowUs));
+	const maxExpectedPreSwitch = preSwitchPos + elapsedSinceSwitch * effRate;
+	const inContinuationBand = value >= preSwitchPos - 1000000 && value <= maxExpectedPreSwitch + 6000000;
+	const abruptExternalSeek = lastRawPos !== null &&
+		!sameAsLast &&
+		Math.abs(value - lastRawPos) > 6000000 &&
+		!inContinuationBand;
+	if (abruptExternalSeek) {
+		return {confirmed: true, accept: true};
+	};
+
+	return {confirmed: false, accept: false};
+};
+
+/**
  * Filter stale/unchanged polled positions (e.g., remote bridges that cache Position)
  * while accepting genuine seeks and forward progress.
  */
@@ -130,6 +178,9 @@ export function resolvePolledPosition({
 	nowUs,
 	trustZeroUntil,
 	trackSwitchGuardUntil = 0,
+	awaitingTrackReset = false,
+	preSwitchPos = 0,
+	preSwitchAt = 0,
 	seekGuardUntil = 0,
 	seekTarget = null,
 	beforeSeek = null,
@@ -141,44 +192,62 @@ export function resolvePolledPosition({
 	if (!force && nowUs < seekGuardUntil && beforeSeek !== null && seekTarget !== null &&
 		Math.abs(seekTarget - beforeSeek) >= 1000000 &&
 		Math.abs(value - beforeSeek) < 600000 && Math.abs(value - seekTarget) > 800000) {
-		return {accepted: false, nextRawPos: lastRawPos, nextStaleCount: staleCount, position: current};
-	};
-
-	const atFullEnd = length > 10000000 && value >= length - 250000;
-	if (nowUs < trackSwitchGuardUntil && playing &&
-		(value > 15000000 || (length > 10000000 && value >= length - 2000000) || value - predicted > 10000000)) {
-		return {accepted: false, nextRawPos: lastRawPos, nextStaleCount: staleCount, position: current};
+		return {accepted: false, nextRawPos: lastRawPos, nextStaleCount: staleCount, position: current, confirmedTrackStart: false};
 	};
 
 	const sameAsLast = lastRawPos !== null && Math.abs(value - lastRawPos) < 50000;
 	const nextStaleCount = sameAsLast ? staleCount + 1 : 0;
 
+	if (awaitingTrackReset) {
+		const resetCheck = evaluateTrackSwitchReset({
+			value,
+			predicted,
+			nowUs,
+			length,
+			lastRawPos,
+			sameAsLast,
+			trackSwitchGuardUntil,
+			preSwitchPos,
+			preSwitchAt,
+			rate,
+		});
+		if (!resetCheck.accept) {
+			return {accepted: false, nextRawPos: value, nextStaleCount, position: current, confirmedTrackStart: false};
+		};
+	};
+
+	const atFullEnd = length > 10000000 && value >= length - 250000;
+	if (!awaitingTrackReset && nowUs < trackSwitchGuardUntil && playing &&
+		(value > 15000000 || (length > 10000000 && value >= length - 2000000) || value - predicted > 10000000)) {
+		return {accepted: false, nextRawPos: lastRawPos, nextStaleCount: staleCount, position: current, confirmedTrackStart: false};
+	};
+
 	if (!remote && playing && atFullEnd && current < length - 10000000) {
 		const isConfirming = !force && (lastRawPos === null || !sameAsLast);
 		if (sameAsLast || isConfirming) {
-			return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
+			return {accepted: false, nextRawPos: value, nextStaleCount, position: current, confirmedTrackStart: false};
 		};
 	};
 
 	const largeReset = !remote && current - value > 10000000 && nextStaleCount >= 1;
 	if (sameAsLast && playing && current > value + 200000 && !largeReset) {
-		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
+		return {accepted: false, nextRawPos: value, nextStaleCount, position: current, confirmedTrackStart: false};
 	};
 
-	const trustZero = force || nowUs < trustZeroUntil || largeReset;
+	const trustZero = force || nowUs < trustZeroUntil || largeReset || awaitingTrackReset;
 	if (!validPlayerPosition(value, current, length, status, trustZero)) {
-		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
+		return {accepted: false, nextRawPos: value, nextStaleCount, position: current, confirmedTrackStart: false};
 	};
 
 	const bounded = boundedPosition(value, length);
 	const drift = Math.abs(bounded - predicted);
-	if (!force && remote && playing && bounded < predicted && (predicted - bounded) < 2500000) {
-		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
+	if (!awaitingTrackReset && !force && remote && playing && bounded < predicted && (predicted - bounded) < 2500000) {
+		return {accepted: false, nextRawPos: value, nextStaleCount, position: current, confirmedTrackStart: false};
 	};
 	const minDriftUs = remote ? 180000 : 45000;
-	if (!force && playing && rate === 1 && drift < minDriftUs) {
-		return {accepted: false, nextRawPos: value, nextStaleCount, position: current};
+	if (!awaitingTrackReset && !force && playing && rate === 1 && drift < minDriftUs) {
+		return {accepted: false, nextRawPos: value, nextStaleCount, position: current, confirmedTrackStart: false};
 	};
 
-	return {accepted: true, nextRawPos: value, nextStaleCount, position: bounded};
+	return {accepted: true, nextRawPos: value, nextStaleCount, position: bounded, confirmedTrackStart: Boolean(awaitingTrackReset)};
 };

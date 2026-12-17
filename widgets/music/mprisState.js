@@ -4,12 +4,31 @@ import {
 	parseMetadata,
 	boundedPosition,
 	validPlayerPosition,
+	evaluateTrackSwitchReset,
 } from './helpers.js';
 
 const REBUILD_SNAPSHOT_TTL_US = 15000000;
 const TRACK_SWITCH_GUARD_US = 4000000;
 const PLAYBACK_SNAPSHOTS = new Map();
 const LYRICS_MODE_SNAPSHOTS = new Map();
+
+function clearTrackResetState(ctrl) {
+	ctrl._awaitingTrackReset = false;
+	ctrl._preSwitchPos = 0;
+	ctrl._preSwitchAt = 0;
+};
+
+function armTrackResetState(ctrl, preSwitchPos, nowUs) {
+	if (!ctrl._awaitingTrackReset) {
+		ctrl._preSwitchPos = Math.max(0, Number(preSwitchPos) || 0);
+		ctrl._preSwitchAt = nowUs;
+		ctrl._awaitingTrackReset = true;
+	};
+};
+
+function currentLivePosition(ctrl, nowUs) {
+	return typeof ctrl._livePosition === 'function' ? ctrl._livePosition(nowUs) : (ctrl._position ?? 0);
+};
 
 export function clearPlaybackSnapshots() {
 	PLAYBACK_SNAPSHOTS.clear();
@@ -42,6 +61,9 @@ export function savePlaybackSnapshot(ctrl, nowUs = monotonicUs()) {
 		rate: Math.max(0.1, Number(ctrl._rate) || 1),
 		lastRawPos: ctrl._lastRawPos,
 		stalePosCount: ctrl._stalePosCount ?? 0,
+		awaitingTrackReset: Boolean(ctrl._awaitingTrackReset),
+		preSwitchPos: ctrl._preSwitchPos ?? 0,
+		preSwitchAt: ctrl._preSwitchAt ?? 0,
 	});
 };
 
@@ -77,6 +99,9 @@ export function createDefaultPlayerFields() {
 		_stalePosCount: 0,
 		_seekPollGuardUntil: 0,
 		_trackSwitchGuardUntil: 0,
+		_awaitingTrackReset: false,
+		_preSwitchPos: 0,
+		_preSwitchAt: 0,
 		_seekTarget: null,
 		_meta: {title: null, artist: null, artUrl: null, asText: null},
 		_playing: false,
@@ -132,6 +157,7 @@ export function applyMetadataChange(ctrl, meta) {
 		ctrl._length = 0;
 		ctrl._position = 0;
 		ctrl._lockedTrackId = null;
+		clearTrackResetState(ctrl);
 		return;
 	};
 
@@ -167,6 +193,9 @@ export function applyMetadataChange(ctrl, meta) {
 	};
 
 	const hadPreviousTrack = Boolean(displayed.title);
+	const preSwitchLive = hadPreviousTrack && !ctrl._awaitingTrackReset
+		? Math.max(currentLivePosition(ctrl, nowUs), ctrl._lastRawPos ?? 0)
+		: 0;
 	ctrl._meta = {title: meta.title, artist: meta.artist, artUrl: meta.artUrl, asText: meta.asText};
 	ctrl._positionRequestId++;
 	ctrl._length = meta.length;
@@ -174,6 +203,7 @@ export function applyMetadataChange(ctrl, meta) {
 
 	if (!sameTrack || meta.trackId !== ctrl._trackId) {
 		ctrl._controls?.reset?.();
+		ctrl._seekGeneration = (ctrl._seekGeneration ?? 0) + 1;
 		ctrl._trackId = meta.trackId;
 		ctrl._lastRawPos = null;
 		ctrl._stalePosCount = 0;
@@ -187,8 +217,10 @@ export function applyMetadataChange(ctrl, meta) {
 		ctrl._trustZeroUntil = nowUs + 8000000;
 		ctrl._trackSwitchGuardUntil = hadPreviousTrack ? (nowUs + TRACK_SWITCH_GUARD_US) : 0;
 		if (hadPreviousTrack) {
+			armTrackResetState(ctrl, preSwitchLive, nowUs);
 			ctrl._scheduleTrackVerifySync?.(400, true);
 		} else {
+			clearTrackResetState(ctrl);
 			ctrl._syncPosition(true);
 		};
 	};
@@ -202,6 +234,9 @@ export function applyFullProps(ctrl, props) {
 	const trackChanged = Boolean((meta.trackId && meta.trackId !== ctrl._trackId) ||
 		(meta.title && meta.title !== prevTitle));
 	const nowUs = monotonicUs();
+	const prevLivePos = trackChanged
+		? Math.max(currentLivePosition(ctrl, nowUs), ctrl._lastRawPos ?? 0)
+		: 0;
 
 	applyPlaybackStatus(ctrl, status);
 
@@ -209,6 +244,7 @@ export function applyFullProps(ctrl, props) {
 		ctrl._meta = {title: null, artist: null, artUrl: null, asText: null};
 		ctrl._length = 0;
 		ctrl._lockedTrackId = null;
+		clearTrackResetState(ctrl);
 	} else {
 		ctrl._meta = {title: meta.title, artist: meta.artist, artUrl: meta.artUrl, asText: meta.asText};
 		ctrl._lockedTrackId = meta.trackId ?? null;
@@ -245,29 +281,78 @@ export function applyFullProps(ctrl, props) {
 		ctrl._position = boundedPosition(snap.position + elapsedUs, ctrl._length);
 		ctrl._lastRawPos = snap.lastRawPos;
 		ctrl._stalePosCount = snap.stalePosCount;
+		ctrl._awaitingTrackReset = Boolean(snap.awaitingTrackReset);
+		ctrl._preSwitchPos = snap.preSwitchPos ?? 0;
+		ctrl._preSwitchAt = snap.preSwitchAt ?? 0;
 		ctrl._trustZeroUntil = 0;
 		restoredFromSnapshot = true;
 	} else {
 		if (trackChanged) {
 			const hadPrevious = Boolean(prevTitle);
-			const staleSwitchPos = status === 'Playing' &&
-				((hadPrevious && (position > 15000000 || (ctrl._length > 10000000 && position >= ctrl._length - 2000000))) ||
-				(!hadPrevious && ctrl._length > 10000000 && position >= ctrl._length - 250000));
 			ctrl._controls?.reset?.();
+			ctrl._seekGeneration = (ctrl._seekGeneration ?? 0) + 1;
 			ctrl._positionRequestId++;
 			ctrl._trackId = meta.trackId;
-			ctrl._position = staleSwitchPos ? 0 : boundedPosition(position, ctrl._length);
 			ctrl._trustZeroUntil = nowUs + 8000000;
 			ctrl._trackSwitchGuardUntil = hadPrevious ? (nowUs + TRACK_SWITCH_GUARD_US) : 0;
+			if (hadPrevious) {
+				const basePreSwitch = ctrl._awaitingTrackReset ? ctrl._preSwitchPos : prevLivePos;
+				const baseAt = ctrl._awaitingTrackReset ? ctrl._preSwitchAt : nowUs;
+				const switchCheck = (status === 'Playing' || position > 0)
+					? evaluateTrackSwitchReset({
+						value: position,
+						predicted: 0,
+						nowUs,
+						length: ctrl._length,
+						lastRawPos: null,
+						sameAsLast: false,
+						trackSwitchGuardUntil: ctrl._trackSwitchGuardUntil,
+						preSwitchPos: basePreSwitch,
+						preSwitchAt: baseAt,
+						rate: ctrl._rate,
+					})
+					: {confirmed: position === 0, accept: position === 0};
+				if (switchCheck.confirmed) {
+					clearTrackResetState(ctrl);
+					ctrl._position = boundedPosition(position, ctrl._length);
+				} else {
+					armTrackResetState(ctrl, prevLivePos, nowUs);
+					ctrl._position = 0;
+				};
+			} else {
+				clearTrackResetState(ctrl);
+				const staleSwitchPos = status === 'Playing' &&
+					ctrl._length > 10000000 && position >= ctrl._length - 250000;
+				ctrl._position = staleSwitchPos ? 0 : boundedPosition(position, ctrl._length);
+			};
 		} else if (meta.title) {
 			if (meta.trackId && !ctrl._trackId) ctrl._trackId = meta.trackId;
-			const liveNow = typeof ctrl._livePosition === 'function' ? ctrl._livePosition(nowUs) : ctrl._position;
-			const staleEndPos = ctrl._playing && ctrl._length > 10000000 &&
-				position >= ctrl._length - 250000 && liveNow < ctrl._length - 10000000;
-			const inSwitchGuard = ctrl._playing && nowUs < (ctrl._trackSwitchGuardUntil ?? 0) &&
-				(position > 15000000 || (ctrl._length > 10000000 && position >= ctrl._length - 2000000));
-			if (position > 0 && !staleEndPos && !inSwitchGuard) {
-				ctrl._position = boundedPosition(position, ctrl._length);
+			const liveNow = currentLivePosition(ctrl, nowUs);
+			if (ctrl._awaitingTrackReset) {
+				const resetCheck = evaluateTrackSwitchReset({
+					value: position,
+					predicted: liveNow,
+					nowUs,
+					length: ctrl._length,
+					lastRawPos: ctrl._lastRawPos,
+					sameAsLast: false,
+					trackSwitchGuardUntil: ctrl._trackSwitchGuardUntil ?? 0,
+					preSwitchPos: ctrl._preSwitchPos ?? 0,
+					preSwitchAt: ctrl._preSwitchAt ?? 0,
+					rate: ctrl._rate,
+				});
+				if (resetCheck.confirmed) {
+					clearTrackResetState(ctrl);
+					ctrl._position = boundedPosition(position, ctrl._length);
+				};
+			} else {
+				const staleEndPos = ctrl._playing && ctrl._length > 10000000 &&
+					position >= ctrl._length - 250000 && liveNow < ctrl._length - 10000000;
+				const inSwitchGuard = ctrl._playing && nowUs < (ctrl._trackSwitchGuardUntil ?? 0) &&
+					(position > 15000000 || (ctrl._length > 10000000 && position >= ctrl._length - 2000000));
+				if (position > 0 && !staleEndPos && !inSwitchGuard) {
+					ctrl._position = boundedPosition(position, ctrl._length);
+				};
 			};
 		};
 		ctrl._lastRawPos = null;
@@ -321,13 +406,37 @@ export function applyPropertiesChanged(ctrl, changed) {
 			Math.abs(ctrl._seekTarget - ctrl._positionBeforeSeek) >= 1000000 &&
 			Math.abs(value - ctrl._positionBeforeSeek) < 600000 &&
 			Math.abs(value - ctrl._seekTarget) > 800000;
-		const liveNow = typeof ctrl._livePosition === 'function' ? ctrl._livePosition(nowUs) : ctrl._position;
-		const ignoreStaleSwitch = ctrl._playing && (
+		const liveNow = currentLivePosition(ctrl, nowUs);
+		const sameAsLast = ctrl._lastRawPos !== null && Math.abs(value - ctrl._lastRawPos) < 50000;
+		let blockedBySwitch = false;
+		if (ctrl._awaitingTrackReset) {
+			const resetCheck = evaluateTrackSwitchReset({
+				value,
+				predicted: liveNow,
+				nowUs,
+				length: ctrl._length,
+				lastRawPos: ctrl._lastRawPos,
+				sameAsLast,
+				trackSwitchGuardUntil: ctrl._trackSwitchGuardUntil ?? 0,
+				preSwitchPos: ctrl._preSwitchPos ?? 0,
+				preSwitchAt: ctrl._preSwitchAt ?? 0,
+				rate: ctrl._rate,
+			});
+			if (resetCheck.accept) {
+				clearTrackResetState(ctrl);
+			} else {
+				blockedBySwitch = true;
+			};
+		};
+		const ignoreStaleSwitch = !ctrl._awaitingTrackReset && ctrl._playing && (
 			(nowUs < (ctrl._trackSwitchGuardUntil ?? 0) &&
 				(value > 15000000 || (ctrl._length > 10000000 && value >= ctrl._length - 2000000))) ||
 			(ctrl._length > 10000000 && value >= ctrl._length - 250000 && liveNow < ctrl._length - 10000000)
 		);
-		if (!ignoreBounce && !ignoreStaleSwitch) {
+		if (blockedBySwitch) {
+			ctrl._lastRawPos = value;
+			ctrl._stalePosCount = sameAsLast ? (ctrl._stalePosCount ?? 0) + 1 : 0;
+		} else if (!ignoreBounce && !ignoreStaleSwitch) {
 			const trustZero = nowUs < ctrl._trustZeroUntil;
 			ctrl._lastRawPos = value;
 			ctrl._stalePosCount = 0;
@@ -362,6 +471,27 @@ export function applyPropertiesChanged(ctrl, changed) {
 
 export function applySeekedSignal(ctrl, position) {
 	const nowUs = monotonicUs();
+	const sameAsLast = ctrl._lastRawPos !== null && Math.abs(position - ctrl._lastRawPos) < 50000;
+	if (ctrl._awaitingTrackReset) {
+		const resetCheck = evaluateTrackSwitchReset({
+			value: position,
+			predicted: currentLivePosition(ctrl, nowUs),
+			nowUs,
+			length: ctrl._length,
+			lastRawPos: ctrl._lastRawPos,
+			sameAsLast,
+			trackSwitchGuardUntil: ctrl._trackSwitchGuardUntil ?? 0,
+			preSwitchPos: ctrl._preSwitchPos ?? 0,
+			preSwitchAt: ctrl._preSwitchAt ?? 0,
+			rate: ctrl._rate,
+		});
+		if (!resetCheck.accept) {
+			ctrl._lastRawPos = position;
+			ctrl._stalePosCount = sameAsLast ? (ctrl._stalePosCount ?? 0) + 1 : 0;
+			return;
+		};
+	};
+	clearTrackResetState(ctrl);
 	ctrl._positionRequestId++;
 	ctrl._lastRawPos = position;
 	ctrl._stalePosCount = 0;
