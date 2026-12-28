@@ -54,8 +54,10 @@ export class DesktopRenderer {
 		this._appLauncher.enable();
 		Main.layoutManager.connectObject('monitors-changed', () => this._scheduleGeometrySync(), this);
 		Main.panel?.connectObject('notify::height', () => this._scheduleGeometrySync(), this);
+		this._secondaryMonitors?.syncPrimaryState?.();
+		this._syncPrimaryVisibility();
 		this.rebuild();
-		this.syncSecondaryMonitors(true);
+		this._secondaryMonitors?.queueSync?.(0);
 	};
 
 	destroy() {

@@ -371,7 +371,7 @@ export class WeatherRefreshScheduler {
 
 	_scheduleDaily8Am() {
 		if (this._dailyTimerId) {
-			GLib.source_remove(this._dailyTimerId);
+			GLib.Source.remove(this._dailyTimerId);
 			this._dailyTimerId = 0;
 		}
 		if (!this._started)
@@ -390,7 +390,7 @@ export class WeatherRefreshScheduler {
 
 	_scheduleNextHour() {
 		if (this._hourTimerId) {
-			GLib.source_remove(this._hourTimerId);
+			GLib.Source.remove(this._hourTimerId);
 			this._hourTimerId = 0;
 		}
 		if (!this._started)
@@ -450,11 +450,11 @@ export class WeatherRefreshScheduler {
 	stop() {
 		this._started = false;
 		if (this._dailyTimerId) {
-			GLib.source_remove(this._dailyTimerId);
+			GLib.Source.remove(this._dailyTimerId);
 			this._dailyTimerId = 0;
 		}
 		if (this._hourTimerId) {
-			GLib.source_remove(this._hourTimerId);
+			GLib.Source.remove(this._hourTimerId);
 			this._hourTimerId = 0;
 		}
 		if (this._sleepSubId) {

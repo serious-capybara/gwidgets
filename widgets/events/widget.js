@@ -285,6 +285,8 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		sourceTimerId: 0,
 		cancellable: null,
 		registry: null,
+		deferredRefresh: false,
+		lastLoadedAtMs: 0,
 
 		clients: new Set(),
 		events: new Map(),
@@ -474,11 +476,11 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 
 	function cancelEventStreams(clearEvents = true) {
 		if (state.publishId) {
-			GLib.source_remove(state.publishId);
+			GLib.Source.remove(state.publishId);
 			state.publishId = 0;
 		};
 		if (state.emptyTimerId) {
-			GLib.source_remove(state.emptyTimerId);
+			GLib.Source.remove(state.emptyTimerId);
 			state.emptyTimerId = 0;
 		};
 		state.cancellable?.cancel();
@@ -514,7 +516,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		const key = `${event.id}\u0000${event.calendarName}`;
 		state.events.set(key, event);
 		if (state.emptyTimerId) {
-			GLib.source_remove(state.emptyTimerId);
+			GLib.Source.remove(state.emptyTimerId);
 			state.emptyTimerId = 0;
 		};
 		publishGeneratedEvents(generation);
@@ -522,7 +524,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 
 	function scheduleEmptyState(generation) {
 		if (state.emptyTimerId) {
-			GLib.source_remove(state.emptyTimerId);
+			GLib.Source.remove(state.emptyTimerId);
 		};
 
 		state.emptyTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 4, () => {
@@ -665,6 +667,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 			};
 		} finally {
 			if (generation === state.generation) {
+				state.lastLoadedAtMs = Date.now();
 				state.refreshing = false;
 				if (state.refreshAgain && content) {
 					refresh();
@@ -681,16 +684,40 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		return;
 	};
 
+	function scheduleTimer() {
+		if (state.timerId || !content?.mapped) return;
+		state.timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, REFRESH_SECONDS, () => {
+			state.timerId = 0;
+			if (!content || content.get_parent() !== body) return GLib.SOURCE_REMOVE;
+			if (!content.mapped) {
+				state.deferredRefresh = true;
+				return GLib.SOURCE_REMOVE;
+			};
+			refresh();
+			scheduleTimer();
+			return GLib.SOURCE_REMOVE;
+		});
+	};
+
+	content.connectObject('notify::mapped', () => {
+		if (!content) return;
+		if (content.mapped) {
+			const elapsed = state.lastLoadedAtMs > 0 ? Date.now() - state.lastLoadedAtMs : 0;
+			if (state.deferredRefresh || elapsed >= REFRESH_SECONDS * 1000) {
+				state.deferredRefresh = false;
+				refresh();
+			};
+			scheduleTimer();
+		} else if (state.timerId) {
+			GLib.Source.remove(state.timerId);
+			state.timerId = 0;
+			state.deferredRefresh = true;
+		};
+	}, content);
+
 	showMessage(_('Loading events…'));
 	refresh();
-	state.timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, REFRESH_SECONDS, () => {
-		if (!content || content.get_parent() !== body) {
-			state.timerId = 0;
-			return GLib.SOURCE_REMOVE;
-		};
-		refresh();
-		return GLib.SOURCE_CONTINUE;
-	});
+	scheduleTimer();
 
 	content.connectObject('destroy', () => {
 		state.generation++;

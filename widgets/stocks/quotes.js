@@ -121,15 +121,80 @@ export function previewQuotesForSymbols(symbols) {
 	return quotes;
 };
 
+const COALESCE_TTL_MS = 5000;
+const MAX_COALESCE_ENTRIES = 8;
+const inFlightBatches = new Map();
+const recentBatches = new Map();
+
+export function clearStocksCache() {
+	for (const batch of inFlightBatches.values()) batch.cancellable.cancel();
+	inFlightBatches.clear();
+	recentBatches.clear();
+};
+
 export function fetchYahooQuotes({session, symbols, cancellable, isValid, onDone}) {
+	if (symbols.length === 0) {
+		if (isValid()) onDone(new Map(), new Set(), 0);
+		return;
+	};
+
+	const key = symbols.join(',');
+	const now = Date.now();
+	const recent = recentBatches.get(key);
+	if (recent && now - recent.savedAt < COALESCE_TTL_MS) {
+		queueMicrotask(() => {
+			if (!cancellable?.is_cancelled() && isValid()) {
+				onDone(new Map(recent.received), new Set(recent.failed), recent.failures);
+			};
+		});
+		return;
+	};
+
+	let batch = inFlightBatches.get(key);
+	if (batch) {
+		const waiter = {cancellable, isValid, onDone};
+		batch.waiters.push(waiter);
+		if (cancellable) {
+			waiter.cancelId = cancellable.connect(() => {
+				if (batch.waiters.every(w => w.cancellable?.is_cancelled())) {
+					batch.cancellable.cancel();
+				};
+			});
+		};
+		return;
+	};
+
+	const batchCancellable = new Gio.Cancellable();
 	const received = new Map();
 	const failed = new Set();
 	let remaining = symbols.length;
 	let failures = 0;
 
-	if (remaining === 0) {
-		onDone(received, failed, failures);
-		return;
+	const firstWaiter = {cancellable, isValid, onDone};
+	batch = {cancellable: batchCancellable, waiters: [firstWaiter]};
+	if (cancellable) {
+		firstWaiter.cancelId = cancellable.connect(() => {
+			if (batch.waiters.every(w => w.cancellable?.is_cancelled())) {
+				batch.cancellable.cancel();
+			};
+		});
+	};
+	inFlightBatches.set(key, batch);
+
+	const finalizeBatch = () => {
+		if (inFlightBatches.get(key) === batch) inFlightBatches.delete(key);
+		if (received.size > 0 && failures === 0) {
+			if (recentBatches.size >= MAX_COALESCE_ENTRIES) {
+				recentBatches.delete(recentBatches.keys().next().value);
+			};
+			recentBatches.set(key, {savedAt: Date.now(), received: new Map(received), failed: new Set(failed), failures});
+		};
+		for (const waiter of batch.waiters) {
+			if (waiter.cancelId && waiter.cancellable) waiter.cancellable.disconnect(waiter.cancelId);
+			if (!waiter.cancellable?.is_cancelled() && waiter.isValid()) {
+				waiter.onDone(new Map(received), new Set(failed), failures);
+			};
+		};
 	};
 
 	for (const symbol of symbols) {
@@ -137,10 +202,10 @@ export function fetchYahooQuotes({session, symbols, cancellable, isValid, onDone
 		const message = Soup.Message.new('GET', url);
 		message.get_request_headers().append('User-Agent', 'GNOME-Shell-Stocks-Widget/1.0');
 
-		session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable, (source, result) => {
+		session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, batchCancellable, (source, result) => {
 			try {
 				const bytes = source.send_and_read_finish(result);
-				if (!isValid()) return;
+				if (batchCancellable.is_cancelled()) return;
 				if (message.get_status() !== HTTP_OK) {
 					throw new Error(`HTTP ${message.get_status()}`);
 				};
@@ -154,9 +219,7 @@ export function fetchYahooQuotes({session, symbols, cancellable, isValid, onDone
 				};
 			} finally {
 				remaining--;
-				if (remaining === 0 && isValid()) {
-					onDone(received, failed, failures);
-				};
+				if (remaining === 0) finalizeBatch();
 			};
 		});
 	};

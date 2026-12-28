@@ -45,6 +45,19 @@ export class SecondaryMonitorManager {
 		return this._primaryEnabled;
 	}
 
+	syncPrimaryState() {
+		if (!this._settings || !this._layout) return true;
+		const monitorManager = global.backend?.get_monitor_manager?.() ?? Meta.MonitorManager?.get?.() ?? null;
+		const contexts = resolveMonitorContexts(Main.layoutManager, monitorManager);
+		this._publishRuntimeDisplays(contexts);
+		const config = this._readConfig();
+		const primaryCtx = contexts.find(c => c.isPrimary) ?? null;
+		this._primaryEnabled = primaryCtx
+			? isMonitorEnabledForMode(primaryCtx, contexts, config)
+			: true;
+		return this._primaryEnabled;
+	}
+
 	getLayersMap() {
 		const layers = new Map();
 		for (const [monitorIndex, entry] of this._entries) {

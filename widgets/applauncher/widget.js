@@ -436,7 +436,7 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 		body.disconnectObject(grid);
 
 		if (reloadTimer) {
-			GLib.source_remove(reloadTimer);
+			GLib.Source.remove(reloadTimer);
 			reloadTimer = null;
 		};
 

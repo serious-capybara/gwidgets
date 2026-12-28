@@ -24,6 +24,7 @@ import {
 	formatChange,
 	previewQuotesForSymbols,
 	fetchYahooQuotes,
+	clearStocksCache,
 } from './quotes.js';
 
 export const type = 'stocks';
@@ -31,6 +32,10 @@ export const label = 'Stocks';
 export const stylesheet = 'widgets/stocks/stylesheet.css';
 export const defaultSize = '4:3';
 export const supportedSizes = SUPPORTED_RATIOS;
+
+export function cleanup() {
+	clearStocksCache();
+};
 
 function clamp(value, minimum, maximum) {
 	return Math.max(minimum, Math.min(maximum, value));
@@ -151,6 +156,8 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 		generation: 0,
 		quotes: new Map(),
 		timerId: 0,
+		deferredRefresh: false,
+		nextFetchAtMs: 0,
 	};
 	let session = isPreview ? null : getSharedHttpSession();
 	const rows = new Map();
@@ -306,14 +313,25 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 	function scheduleRefresh(delaySeconds = REFRESH_SECONDS) {
 		if (state.timerId) {
 			GLib.Source.remove(state.timerId);
+			state.timerId = 0;
+		};
+		const safeDelay = Math.max(1, Math.ceil(delaySeconds));
+		state.nextFetchAtMs = Date.now() + safeDelay * 1000;
+		if (!content.mapped) {
+			state.deferredRefresh = true;
+			return;
 		};
 
 		state.timerId = GLib.timeout_add_seconds(
 			GLib.PRIORITY_DEFAULT,
-			Math.max(1, Math.ceil(delaySeconds)),
+			safeDelay,
 			() => {
 				state.timerId = 0;
 				if (!active()) return GLib.SOURCE_REMOVE;
+				if (!content.mapped) {
+					state.deferredRefresh = true;
+					return GLib.SOURCE_REMOVE;
+				};
 				fetchQuotes(symbols);
 				return GLib.SOURCE_REMOVE;
 			});
@@ -362,6 +380,22 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 				finishFetch(generation, received, failed, failures, preservedUpdatedAt),
 		});
 	};
+
+	content.connectObject('notify::mapped', () => {
+		if (!active()) return;
+		if (content.mapped) {
+			if (state.deferredRefresh || (state.nextFetchAtMs > 0 && Date.now() >= state.nextFetchAtMs)) {
+				state.deferredRefresh = false;
+				fetchQuotes(symbols);
+			} else if (!state.timerId && state.nextFetchAtMs > 0) {
+				scheduleRefresh((state.nextFetchAtMs - Date.now()) / 1000);
+			};
+		} else if (state.timerId) {
+			GLib.Source.remove(state.timerId);
+			state.timerId = 0;
+			state.deferredRefresh = true;
+		};
+	}, content);
 
 	content.connectObject('destroy', () => {
 		state.generation++;

@@ -17,6 +17,7 @@ import {
 	storageId,
 	fetchGithubContributions,
 	loadGithubAvatar,
+	clearGithubCache,
 } from './api.js';
 import {
 	EMPTY_CELL_COLOR,
@@ -41,6 +42,10 @@ function settingBoolean(settings, key, fallback = false) {
 
 function settingString(settings, key) {
 	return settings?.get_string(key) ?? '';
+};
+
+export function cleanup() {
+	clearGithubCache();
 };
 
 export function style(theme) {
@@ -69,6 +74,8 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		editing: false,
 		requestGeneration: 0,
 		cancellable: new Gio.Cancellable(),
+		deferredRefresh: false,
+		nextFetchAtMs: 0,
 	};
 	let session = isPreview ? null : getSharedHttpSession();
 	let latestByDate = new Map();
@@ -356,9 +363,19 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 			GLib.Source.remove(state.timerId);
 			state.timerId = null;
 		};
-		state.timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, Math.max(1, Math.ceil(delaySeconds)), () => {
+		const safeDelay = Math.max(1, Math.ceil(delaySeconds));
+		state.nextFetchAtMs = Date.now() + safeDelay * 1000;
+		if (!mainBox.mapped) {
+			state.deferredRefresh = true;
+			return;
+		};
+		state.timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, safeDelay, () => {
 			state.timerId = null;
 			if (state.cancellable.is_cancelled() || mainBox.get_parent() !== body) {
+				return GLib.SOURCE_REMOVE;
+			};
+			if (!mainBox.mapped) {
+				state.deferredRefresh = true;
 				return GLib.SOURCE_REMOVE;
 			};
 			fetchContributions();
@@ -366,6 +383,23 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 			return GLib.SOURCE_REMOVE;
 		});
 	};
+
+	mainBox.connectObject('notify::mapped', () => {
+		if (state.cancellable.is_cancelled() || mainBox.get_parent() !== body) return;
+		if (mainBox.mapped) {
+			if (!isPreview && username && (state.deferredRefresh || (state.nextFetchAtMs > 0 && Date.now() >= state.nextFetchAtMs))) {
+				state.deferredRefresh = false;
+				fetchContributions();
+				scheduleTimer(REFRESH_INTERVAL);
+			} else if (!isPreview && username && !state.timerId && state.nextFetchAtMs > 0) {
+				scheduleTimer((state.nextFetchAtMs - Date.now()) / 1000);
+			};
+		} else if (state.timerId) {
+			GLib.Source.remove(state.timerId);
+			state.timerId = null;
+			state.deferredRefresh = true;
+		};
+	}, mainBox);
 
 	mainBox.connectObject('destroy', () => {
 		if (state.cancellable.is_cancelled()) return;

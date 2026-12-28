@@ -91,7 +91,7 @@ export class BlurMyShellBridge {
 		this._loadingPipeline = true;
 		try {
 			const moduleFile = bms.dir.resolve_relative_path('pipelines/pipeline.js');
-			if (!moduleFile?.query_exists(null))
+			if (!moduleFile)
 				return;
 
 			const mod = await import(moduleFile.get_uri());

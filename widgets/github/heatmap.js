@@ -242,6 +242,7 @@ export function createHeatmapView({
 			let c = parsedColorCache.get(cell.color);
 			if (!c) {
 				c = parseCssColor(cell.color);
+				if (parsedColorCache.size >= 32) parsedColorCache.clear();
 				parsedColorCache.set(cell.color, c);
 			};
 			ctx.setSourceRGBA(c.r, c.g, c.b, c.a !== undefined ? c.a : 1);
@@ -351,6 +352,7 @@ export function createHeatmapView({
 	const destroy = () => {
 		gridCanvas.disconnectObject(ownerActor);
 		geometry.cells = [];
+		parsedColorCache.clear();
 	};
 
 	return {actor: matrixBox, renderMatrix, destroy};

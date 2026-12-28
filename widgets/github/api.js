@@ -68,24 +68,78 @@ export function parseContributionsHtml(html) {
 	return {byDate, yearTotal};
 };
 
+const COALESCE_TTL_MS = 5000;
+const MAX_COALESCE_ENTRIES = 8;
+const inFlightFetches = new Map();
+const recentFetches = new Map();
+
+export function clearGithubCache() {
+	for (const req of inFlightFetches.values()) req.cancellable.cancel();
+	inFlightFetches.clear();
+	recentFetches.clear();
+};
+
 export function fetchGithubContributions(session, username, cancellable, isStillValid, onSuccess, onError) {
+	const key = String(username ?? '').toLowerCase();
+	const now = Date.now();
+	const recent = recentFetches.get(key);
+	if (recent && now - recent.savedAt < COALESCE_TTL_MS) {
+		queueMicrotask(() => {
+			if (!cancellable.is_cancelled() && isStillValid()) {
+				onSuccess({byDate: new Map(recent.byDate), yearTotal: recent.yearTotal});
+			};
+		});
+		return;
+	};
+
+	const waiter = {cancellable, isStillValid, onSuccess, onError};
+	let entry = inFlightFetches.get(key);
+	if (entry) {
+		entry.waiters.push(waiter);
+		waiter.cancelId = cancellable.connect(() => {
+			if (entry.waiters.every(w => w.cancellable.is_cancelled())) entry.cancellable.cancel();
+		});
+		return;
+	};
+
+	const sharedCancellable = new Gio.Cancellable();
+	entry = {cancellable: sharedCancellable, waiters: [waiter]};
+	waiter.cancelId = cancellable.connect(() => {
+		if (entry.waiters.every(w => w.cancellable.is_cancelled())) entry.cancellable.cancel();
+	});
+	inFlightFetches.set(key, entry);
+
 	const url = `https://github.com/users/${encodeURIComponent(username)}/contributions`;
 	const message = Soup.Message.new('GET', url);
 
-	session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable, (s, res) => {
+	session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, sharedCancellable, (s, res) => {
+		if (inFlightFetches.get(key) === entry) inFlightFetches.delete(key);
 		try {
 			const bytes = s.send_and_read_finish(res);
-			if (!isStillValid()) return;
+			if (sharedCancellable.is_cancelled()) throw new Error('cancelled');
 			if (message.get_status() !== HTTP_OK) {
 				throw new Error(`HTTP ${message.get_status()}`);
 			};
 
-			const html = decoder.decode(bytes.get_data());
-			onSuccess(parseContributionsHtml(html));
+			const parsed = parseContributionsHtml(decoder.decode(bytes.get_data()));
+			if (recentFetches.size >= MAX_COALESCE_ENTRIES) {
+				recentFetches.delete(recentFetches.keys().next().value);
+			};
+			recentFetches.set(key, {savedAt: Date.now(), byDate: new Map(parsed.byDate), yearTotal: parsed.yearTotal});
+			for (const w of entry.waiters) {
+				if (w.cancelId) w.cancellable.disconnect(w.cancelId);
+				if (!w.cancellable.is_cancelled() && w.isStillValid()) {
+					w.onSuccess({byDate: new Map(parsed.byDate), yearTotal: parsed.yearTotal});
+				};
+			};
 		} catch (err) {
-			const cancelled = err instanceof GLib.Error && err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED);
-			if (!cancellable.is_cancelled() && isStillValid() && !cancelled) {
-				onError(err);
+			const cancelled = sharedCancellable.is_cancelled() ||
+				(err instanceof GLib.Error && err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED));
+			for (const w of entry.waiters) {
+				if (w.cancelId) w.cancellable.disconnect(w.cancelId);
+				if (!w.cancellable.is_cancelled() && w.isStillValid() && !cancelled) {
+					w.onError(err);
+				};
 			};
 		};
 	});

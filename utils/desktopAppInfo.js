@@ -18,9 +18,9 @@ export async function ensureGioUnix() {
 	return gioUnixPromise;
 }
 
-ensureGioUnix();
-
 export function resolveDesktopAppInfo(appKey) {
+	if (!appKey) return null;
+	ensureGioUnix();
 	if (!appKey) return null;
 	if (appInfoCache.has(appKey)) {
 		return appInfoCache.get(appKey);
