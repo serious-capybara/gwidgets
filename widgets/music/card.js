@@ -1,16 +1,16 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
-import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {loadScaledImageContentAsync} from '../../utils/scaledImage.js';
+import {clipRounded} from '../../utils/roundedClip.js';
 import {HORIZONTAL, VERTICAL, createBlurEffect} from '../../compatibility.js';
 import {warn} from '../../logger.js';
 import {parseCssColor} from '../../utils/colors.js';
 import {setButtonStyle} from '../../utils/buttonStyle.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {safeArtworkUri, loadArtworkContentAsync, watchArtworkFile} from './artwork.js';
 import {boundedPosition, formatUs} from './helpers.js';
 import {cornerSafePadding, widgetTypography} from '../../utils/widgetSize.js';
 import {MusicGlyph} from './icons.js';
@@ -37,32 +37,16 @@ function mediaColors(theme) {
 	};
 };
 
-function safeArtworkUri(value) {
-	if (typeof value !== 'string' || value.length === 0 || value.length > 4096 || /[\u0000-\u001f\u007f]/u.test(value)) {
-		return null;
-	};
-
-	try {
-		const uri = GLib.Uri.parse(value, GLib.UriFlags.NONE);
-		const scheme = uri.get_scheme().toLowerCase();
-		return ['file', 'http', 'https'].includes(scheme) ? uri.to_string() : null;
-	} catch {
-		return null;
-	};
-};
-
-function createBackdropActor(content, uri, width, height, opacity = 135) {
+function createBackdropActor(content, width, height, opacity = 135) {
+	if (!content) return null;
 	try {
 		const actor = new St.Widget({
 			style_class: 'widget-music-backdrop-art',
-			style: content ? '' : `background-image: url(${JSON.stringify(uri)});`,
 			x_expand: false,
 			y_expand: false,
 			opacity,
 		});
-		if (content) {
-			actor.set_content(content);
-		};
+		actor.set_content(content);
 		actor.set_size(Math.round(width), Math.round(height));
 		actor.add_effect(createBlurEffect({
 			brightness: 1,
@@ -71,7 +55,7 @@ function createBackdropActor(content, uri, width, height, opacity = 135) {
 		}));
 		return actor;
 	} catch (error) {
-		warn('music-artwork', `Could not load artwork ${uri}: ${error.message}`);
+		warn('music-artwork', `Could not create backdrop artwork: ${error.message}`);
 		return null;
 	};
 };
@@ -260,6 +244,16 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		visible: !theme.blur,
 	});
 
+	card._artUri = null;
+	card._artTrackKey = '';
+
+	const syncBackdropVisibility = () => {
+		card.backdrop.visible = Boolean(card.backdropArt);
+		card.tint.visible = Boolean(card.backdropArt);
+		card.ambientTint.visible = !card.backdropArt && !theme.blur;
+	};
+	syncBackdropVisibility();
+
 	card.content = new St.BoxLayout({
 		...(mode === 'wide' ? HORIZONTAL : VERTICAL),
 		x_expand: true,
@@ -293,75 +287,115 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	card.cover = new MusicGlyph('cover-emblem', emblemSize, colors.foreground, 0.78);
 	card.coverBox.add_child(card.cover);
 
-	let artworkCancellable = null;
+	let coverCancellable = null;
+	let backdropCancellable = null;
+	let coverToken = 0;
 	let backdropToken = 0;
+	let artworkWatcher = null;
+	let destroyed = false;
 
-	const syncBackdropVisibility = () => {
-		card.backdrop.visible = Boolean(card.backdropArt);
-		card.tint.visible = Boolean(card.backdropArt);
-		card.ambientTint.visible = !card.backdropArt && !theme.blur;
-	};
-
-	const refreshCoverArtwork = () => {
+	const refreshCoverArtwork = ({clearFirst = true} = {}) => {
+		coverCancellable?.cancel();
+		coverCancellable = null;
 		const uri = card._artUri;
-		let coverActor = null;
-		if (uri && cover > 0) {
-			try {
-				coverActor = new St.Widget({
-					style_class: 'widget-music-cover-art',
-					style: `background-image: url(${JSON.stringify(uri)}); border-radius: ${coverRadius}px;`,
-					x_expand: true,
-					y_expand: true,
-					x_align: Clutter.ActorAlign.FILL,
-					y_align: Clutter.ActorAlign.FILL,
-				});
-				coverActor.set_size(Math.round(cover), Math.round(cover));
-			} catch (error) {
-				warn('music-artwork', `Could not load cover artwork ${uri}: ${error.message}`);
+		const trackKeySnapshot = card._artTrackKey;
+		const token = ++coverToken;
+		if (destroyed || !uri || cover <= 0) {
+			if (!destroyed && card.coverBox) {
+				card.coverArt = replaceActor(card.coverBox, card.coverArt, null);
+				card.cover.visible = true;
 			};
+			return;
 		};
-		card.coverArt = replaceActor(card.coverBox, card.coverArt, coverActor);
-		card.cover.visible = !card.coverArt;
+
+		if (clearFirst) {
+			card.coverArt = replaceActor(card.coverBox, card.coverArt, null);
+			card.cover.visible = true;
+		};
+
+		const coverSize = Math.round(cover);
+		const cancellable = new Gio.Cancellable();
+		coverCancellable = cancellable;
+		loadArtworkContentAsync(
+			uri,
+			coverSize,
+			coverSize,
+			cancellable,
+			{cacheKey: trackKeySnapshot}
+		).then(content => {
+			if (destroyed || cancellable.is_cancelled() || token !== coverToken || !card.coverBox) return;
+			if (!content) {
+				card.coverArt = replaceActor(card.coverBox, card.coverArt, null);
+				card.cover.visible = true;
+				return;
+			};
+
+			const coverActor = new St.Widget({
+				style_class: 'widget-music-cover-art',
+				x_expand: true,
+				y_expand: true,
+				x_align: Clutter.ActorAlign.FILL,
+				y_align: Clutter.ActorAlign.FILL,
+			});
+			coverActor.set_size(coverSize, coverSize);
+			coverActor.set_content(content);
+			clipRounded(coverActor, coverRadius, 0);
+			card.coverArt = replaceActor(card.coverBox, card.coverArt, coverActor);
+			card.cover.visible = false;
+		}).catch(() => {
+			if (destroyed || cancellable.is_cancelled() || token !== coverToken || !card.coverBox) return;
+			card.coverArt = replaceActor(card.coverBox, card.coverArt, null);
+			card.cover.visible = true;
+		});
 	};
 
-	const refreshBackdropArtwork = () => {
-		artworkCancellable?.cancel();
+	const refreshBackdropArtwork = ({clearFirst = true} = {}) => {
+		backdropCancellable?.cancel();
+		backdropCancellable = null;
 		const uri = card._artUri;
+		const trackKeySnapshot = card._artTrackKey;
 		const token = ++backdropToken;
-		if (!uri || !card._backgroundEnabled) {
-			artworkCancellable = null;
+		if (destroyed || !uri || !card._backgroundEnabled) {
+			if (!destroyed && card.backdrop) {
+				card.backdropArt = replaceActor(card.backdrop, card.backdropArt, null);
+				syncBackdropVisibility();
+			};
+			return;
+		};
+
+		if (clearFirst) {
 			card.backdropArt = replaceActor(card.backdrop, card.backdropArt, null);
 			syncBackdropVisibility();
-			return;
 		};
 
 		const backdropW = width + backdropInset * 2;
 		const backdropH = height + backdropInset * 2;
 		const backdropAlpha = theme.blur ? 70 : 135;
-
-		if (uri.startsWith('file://')) {
-			const cancellable = new Gio.Cancellable();
-			artworkCancellable = cancellable;
-			loadScaledImageContentAsync(
-				uri,
-				Math.max(1, Math.round(backdropW * 0.5)),
-				Math.max(1, Math.round(backdropH * 0.5)),
-				cancellable
-			).then(content => {
-				if (cancellable.is_cancelled() || token !== backdropToken || !card.backdrop) return;
-				const actor = createBackdropActor(content, uri, backdropW, backdropH, backdropAlpha);
-				if (actor) actor.set_position(-backdropInset, -backdropInset);
-				card.backdropArt = replaceActor(card.backdrop, card.backdropArt, actor);
+		const cancellable = new Gio.Cancellable();
+		backdropCancellable = cancellable;
+		loadArtworkContentAsync(
+			uri,
+			Math.max(1, Math.round(backdropW * 0.5)),
+			Math.max(1, Math.round(backdropH * 0.5)),
+			cancellable,
+			{cacheKey: trackKeySnapshot}
+		).then(content => {
+			if (destroyed || cancellable.is_cancelled() || token !== backdropToken || !card.backdrop) return;
+			if (!content) {
+				card.backdropArt = replaceActor(card.backdrop, card.backdropArt, null);
 				syncBackdropVisibility();
-			}).catch(() => {});
-			return;
-		};
+				return;
+			};
 
-		artworkCancellable = null;
-		const backdropActor = createBackdropActor(null, uri, backdropW, backdropH, backdropAlpha);
-		if (backdropActor) backdropActor.set_position(-backdropInset, -backdropInset);
-		card.backdropArt = replaceActor(card.backdrop, card.backdropArt, backdropActor);
-		syncBackdropVisibility();
+			const actor = createBackdropActor(content, backdropW, backdropH, backdropAlpha);
+			if (actor) actor.set_position(-backdropInset, -backdropInset);
+			card.backdropArt = replaceActor(card.backdrop, card.backdropArt, actor);
+			syncBackdropVisibility();
+		}).catch(() => {
+			if (destroyed || cancellable.is_cancelled() || token !== backdropToken || !card.backdrop) return;
+			card.backdropArt = replaceActor(card.backdrop, card.backdropArt, null);
+			syncBackdropVisibility();
+		});
 	};
 
 	card.refreshArtwork = function () {
@@ -369,10 +403,35 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		refreshBackdropArtwork();
 	};
 
-	card.showArt = function (artUrl) {
+	card.showArt = function (artUrl, trackKey = null) {
+		if (destroyed) return;
 		const uri = safeArtworkUri(artUrl);
-		if (uri === card._artUri) return;
+		const nextTrackKey = trackKey ?? '';
+		if (uri === card._artUri && nextTrackKey === card._artTrackKey) return;
+
 		card._artUri = uri;
+		card._artTrackKey = nextTrackKey;
+		coverCancellable?.cancel();
+		coverCancellable = null;
+		backdropCancellable?.cancel();
+		backdropCancellable = null;
+		coverToken++;
+		backdropToken++;
+		artworkWatcher?.destroy();
+		artworkWatcher = null;
+
+		// Clear old artwork immediately so previous tracks never linger while decoding
+		card.coverArt = replaceActor(card.coverBox, card.coverArt, null);
+		card.cover.visible = true;
+		card.backdropArt = replaceActor(card.backdrop, card.backdropArt, null);
+		syncBackdropVisibility();
+
+		if (uri && uri.startsWith('file://')) {
+			artworkWatcher = watchArtworkFile(uri, () => {
+				refreshCoverArtwork({clearFirst: false});
+				refreshBackdropArtwork({clearFirst: false});
+			});
+		};
 		card.refreshArtwork();
 	};
 
@@ -380,7 +439,7 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 		const next = Boolean(enabled);
 		if (next === card._backgroundEnabled) return;
 		card._backgroundEnabled = next;
-		refreshBackdropArtwork();
+		refreshBackdropArtwork({clearFirst: true});
 	};
 
 	const centeredText = mode === 'portrait' || mode === 'tiny';
@@ -661,9 +720,15 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	};
 
 	card.destroy = () => {
+		destroyed = true;
+		coverToken++;
 		backdropToken++;
-		artworkCancellable?.cancel();
-		artworkCancellable = null;
+		coverCancellable?.cancel();
+		coverCancellable = null;
+		backdropCancellable?.cancel();
+		backdropCancellable = null;
+		artworkWatcher?.destroy();
+		artworkWatcher = null;
 		card.lyricsView?.destroy();
 	};
 
@@ -686,22 +751,21 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	card.update = function ({
 		title, artist, artUrl, playing, position, length, canControl, canPrev, canNext, canPlay, canPause,
 		loop = 'None', canSeek = false, lyricSeekable = true, seekPreview = false, loopSupported = true,
-		forcePrev = false, forceNext = false, remoteActive = false, playerIdentity = null,
+		forcePrev = false, forceNext = false, remoteActive = false, playerIdentity = null, trackKey = null,
 	}) {
 		const hasTitle = Boolean(title && title.length > 0);
 		const hasTrack = hasTitle || Boolean(remoteActive) || Boolean(playing);
 		const control = canControl !== false || canPlay || canPause || canPrev || canNext || canSeek;
+		const effectiveTrackKey = hasTrack ? (trackKey ?? `${hasTitle ? title : ''}\0${artist ?? ''}`) : '';
 
 		if (hasTrack) {
 			const fallbackTitle = remoteActive ? _('Connected device') : (playerIdentity || _('Playing media'));
 			const fallbackArtist = remoteActive ? _('Playing on phone') : _('Active playback');
 			setLabelText('title', card.title, hasTitle ? title : fallbackTitle);
 			setLabelText('artist', card.artist, artist || (hasTitle ? _('Unknown artist') : fallbackArtist));
-			card.showArt(artUrl);
 		} else {
 			setLabelText('title', card.title, _('Nothing playing'));
 			setLabelText('artist', card.artist, _('Start playback in a media app'));
-			card.showArt(null);
 			setLabelText('elapsed', card.timeElapsed, '0:00');
 			setLabelText('total', card.timeTotal, '0:00');
 			renderTrackProgress(0);
@@ -710,6 +774,7 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 				card.thumb.opacity = 0;
 			};
 		};
+		card.showArt(hasTrack ? artUrl : null, effectiveTrackKey);
 
 		const displayLength = hasTrack ? length : 0;
 		const displayPosition = boundedPosition(position, displayLength);

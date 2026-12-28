@@ -121,6 +121,7 @@ export function createDefaultPlayerFields() {
 		_optimisticUntil: 0,
 		_browser: false,
 		_remote: false,
+		_metaSeq: 0,
 	};
 };
 
@@ -152,33 +153,43 @@ export function applyPlaybackStatus(ctrl, status) {
 };
 
 export function applyMetadataChange(ctrl, meta) {
-	if (!meta.title && ctrl._status === 'Stopped' && !ctrl._remote) {
+	const nowUs = monotonicUs();
+	if (!meta.title) {
+		if (ctrl._browser && ctrl._status !== 'Stopped' &&
+			(ctrl._playing || (ctrl._status === 'Paused' && nowUs >= ctrl._acceptUntil))) {
+			return;
+		};
 		ctrl._meta = {title: null, artist: null, artUrl: null, asText: null};
 		ctrl._length = 0;
 		ctrl._position = 0;
 		ctrl._lockedTrackId = null;
 		clearTrackResetState(ctrl);
+		ctrl._metaSeq = (ctrl._metaSeq ?? 0) + 1;
 		return;
 	};
 
-	if (!meta.title) return;
-
-	const nowUs = monotonicUs();
 	const displayed = ctrl._meta;
 	const sameTrack = meta.title === displayed.title && meta.artist === displayed.artist &&
 		(!meta.trackId || !ctrl._trackId || meta.trackId === ctrl._trackId);
 
 	if (ctrl._browser && !ctrl._playing && displayed.title) {
-		const pinned = Boolean(ctrl._lockedTrackId) && meta.trackId === ctrl._lockedTrackId;
+		const pinned = !ctrl._lockedTrackId || !meta.trackId || meta.trackId === ctrl._lockedTrackId;
 		const acceptNew = nowUs < ctrl._acceptUntil;
 		if (!(pinned && sameTrack) && !acceptNew) return;
 		if (!(pinned && sameTrack) && acceptNew) ctrl._acceptUntil = 0;
 	};
 
 	if (sameTrack) {
+		let mutated = false;
 		const prevLength = ctrl._length;
-		if (meta.artUrl !== displayed.artUrl) displayed.artUrl = meta.artUrl;
-		if (meta.asText && !displayed.asText) displayed.asText = meta.asText;
+		if (meta.artUrl !== displayed.artUrl) {
+			displayed.artUrl = meta.artUrl;
+			mutated = true;
+		};
+		if (meta.asText && !displayed.asText) {
+			displayed.asText = meta.asText;
+			mutated = true;
+		};
 		if (meta.length > 0 && meta.length !== ctrl._length) {
 			ctrl._length = meta.length;
 			ctrl._position = boundedPosition(ctrl._position, ctrl._length);
@@ -186,9 +197,14 @@ export function applyMetadataChange(ctrl, meta) {
 			if (prevLength > 0 && Math.abs(meta.length - prevLength) >= 2000000) {
 				ctrl._scheduleTrackVerifySync?.(250, false);
 			};
+			mutated = true;
 		};
-		if (meta.trackId && !ctrl._trackId) ctrl._trackId = meta.trackId;
+		if (meta.trackId && !ctrl._trackId) {
+			ctrl._trackId = meta.trackId;
+			mutated = true;
+		};
 		if (ctrl._browser && !ctrl._lockedTrackId && meta.trackId) ctrl._lockedTrackId = meta.trackId;
+		if (mutated) ctrl._metaSeq = (ctrl._metaSeq ?? 0) + 1;
 		return;
 	};
 
@@ -197,6 +213,7 @@ export function applyMetadataChange(ctrl, meta) {
 		? Math.max(currentLivePosition(ctrl, nowUs), ctrl._lastRawPos ?? 0)
 		: 0;
 	ctrl._meta = {title: meta.title, artist: meta.artist, artUrl: meta.artUrl, asText: meta.asText};
+	ctrl._metaSeq = (ctrl._metaSeq ?? 0) + 1;
 	ctrl._positionRequestId++;
 	ctrl._length = meta.length;
 	if (ctrl._browser) ctrl._lockedTrackId = meta.trackId ?? null;
@@ -250,6 +267,7 @@ export function applyFullProps(ctrl, props) {
 		ctrl._lockedTrackId = meta.trackId ?? null;
 		if (trackChanged || meta.length > 0) ctrl._length = meta.length;
 	};
+	ctrl._metaSeq = (ctrl._metaSeq ?? 0) + 1;
 
 	ctrl._canControl = Boolean(variantValue(props.CanControl) ?? false);
 	ctrl._canPrev = Boolean(variantValue(props.CanGoPrevious) ?? false);
@@ -378,16 +396,16 @@ export function applyFullProps(ctrl, props) {
 
 export function applyPropertiesChanged(ctrl, changed) {
 	const wasPlaying = ctrl._playing;
-	if (changed.Metadata !== undefined) {
-		applyMetadataChange(ctrl, parseMetadata(changed.Metadata));
-	};
-
 	if (changed.PlaybackStatus !== undefined) {
 		applyPlaybackStatus(ctrl, variantValue(changed.PlaybackStatus));
 		if (ctrl._playing) {
 			ctrl._syncPosition(false);
 			if (!wasPlaying && !ctrl._remote) ctrl._schedulePostSeekSync(450);
 		};
+	};
+
+	if (changed.Metadata !== undefined) {
+		applyMetadataChange(ctrl, parseMetadata(changed.Metadata));
 	};
 
 	if (changed.Rate !== undefined) {

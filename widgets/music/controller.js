@@ -7,7 +7,9 @@ import {
 	monotonicUs,
 	boundedPosition,
 	resolvePolledPosition,
+	parseMetadata,
 } from './helpers.js';
+import {clearArtworkCache} from './artwork.js';
 import {MprisTransport} from './transport.js';
 import {MusicControls} from './controls.js';
 import {MprisWatcher} from './mprisWatcher.js';
@@ -60,6 +62,7 @@ export class Controller {
 		this._scanPending = false;
 		this._generation = 0;
 		this._seekGeneration = 0;
+		this._metaSeq = 0;
 		this._resetFields();
 		this._cancellable = new Gio.Cancellable();
 		this._transport = new MprisTransport(bus, this._cancellable);
@@ -198,6 +201,7 @@ export class Controller {
 
 	_renderEmpty() {
 		this._card?.update({
+			trackKey: null,
 			title: null, artist: null, artUrl: null, playing: false, position: 0, length: 0,
 			canControl: false, canPrev: false, canNext: false, canPlay: false, canPause: false, canSeek: false,
 		});
@@ -213,6 +217,7 @@ export class Controller {
 
 		this._generation++;
 		this._seekGeneration++;
+		this._metaSeq = (this._metaSeq ?? 0) + 1;
 		const wireGeneration = this._generation;
 		this._currentSender = null;
 		this._identity = null;
@@ -273,6 +278,7 @@ export class Controller {
 	_resetPlayerState() {
 		this._generation++;
 		this._seekGeneration++;
+		const metaSeq = (this._metaSeq ?? 0) + 1;
 		this._currentSender = null;
 		this._identity = null;
 		this._clearTimer('_remoteSyncId');
@@ -280,15 +286,17 @@ export class Controller {
 		this._clearTimer('_switchVerifyId');
 		this._watcher.clearPlayerWatch();
 		this._resetFields();
+		this._metaSeq = metaSeq;
 	};
 
 	async _refreshMeta() {
 		if (!this._name || this._cancellable.is_cancelled()) return;
 		const player = this._name;
 		const generation = this._generation;
+		const metaSeq = this._metaSeq;
 		const meta = await this._transport.readMetadata(player);
 		if (this._cancellable.is_cancelled() || !this._card || !meta || player !== this._name ||
-			generation !== this._generation) return;
+			generation !== this._generation || metaSeq !== this._metaSeq) return;
 		applyMetadataChange(this, meta);
 		this._render();
 	};
@@ -386,6 +394,7 @@ export class Controller {
 		};
 		this._scanPending = true;
 		const generation = this._generation;
+		const metaSeq = this._metaSeq;
 		let retryUnready = false;
 
 		try {
@@ -399,10 +408,14 @@ export class Controller {
 
 			this._unreadyRetries = 0;
 			if (best.name === this._name) {
+				if (metaSeq !== this._metaSeq) return;
 				const curTitle = this._meta?.title ?? null;
+				const curArtUrl = this._meta?.artUrl ?? null;
 				const nextStatus = best.status ?? 'Stopped';
 				const nextTitle = best.title ?? null;
-				if (nextStatus !== this._status || (!curTitle && best.hasTitle) || (nextTitle && nextTitle !== curTitle)) {
+				const nextArtUrl = parseMetadata(best.props?.Metadata).artUrl ?? null;
+				if (nextStatus !== this._status || (!curTitle && best.hasTitle) ||
+					(nextTitle && nextTitle !== curTitle) || nextArtUrl !== curArtUrl) {
 					this._applyProps(best.props);
 					this._ensureTimer();
 				};
@@ -439,6 +452,7 @@ export class Controller {
 		const fallbackControl = hasTrack && (this._canControl || this._canPlay || this._canPause || this._browser || this._remote);
 
 		this._card.update({
+			trackKey: `${this._trackId ?? ''}\0${this._meta.title ?? ''}\0${this._meta.artist ?? ''}`,
 			title: this._meta.title,
 			artist: this._meta.artist,
 			artUrl: this._meta.artUrl,
@@ -684,6 +698,8 @@ export class Controller {
 			this._seekTarget = null;
 			this._trustZeroUntil = nowUs + 8000000;
 			this._trackSwitchGuardUntil = nowUs + 4000000;
+			this._acceptUntil = nowUs + 3000000;
+			this._metaSeq = (this._metaSeq ?? 0) + 1;
 			this._positionRequestId++;
 			this._clearTimer('_seekVerifyId');
 			this._render();
@@ -776,6 +792,7 @@ export class Controller {
 		this._settings?.disconnectObject(this);
 		this._lyricsCtrl.destroy();
 		this._transport.destroy();
+		clearArtworkCache();
 		this._card?.destroy?.();
 		this._name = null;
 		this._card = null;

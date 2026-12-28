@@ -85,7 +85,7 @@ function loadPixbufFromStreamAtScaleAsync(stream, width, height, cancellable) {
 	});
 }
 
-function imageContentFromPixbuf(pixbuf, targetWidth, targetHeight) {
+export function imageContentFromPixbuf(pixbuf, targetWidth, targetHeight) {
 	const oriented = pixbuf.apply_embedded_orientation() ?? pixbuf;
 	const pw = oriented.get_width();
 	const ph = oriented.get_height();
