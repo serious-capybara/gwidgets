@@ -5,7 +5,7 @@ import GObject from 'gi://GObject';
 import PangoCairo from 'gi://PangoCairo';
 import St from 'gi://St';
 import {surfaceStyle, watchSettings} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS, cornerSafePadding} from '../../utils/widgetSize.js';
+import {DEFAULT_FONT_TITLE, SUPPORTED_RATIOS, cornerSafePadding, normalizeFonts} from '../../utils/widgetSize.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 export const type = 'digitalclock';
@@ -67,6 +67,7 @@ const DigitalClockFace = GObject.registerClass(
 	class DigitalClockFace extends St.DrawingArea {
 		_init(options) {
 			super._init({
+				style_class: 'widget-digitalclock-face',
 				x_expand: true,
 				y_expand: true,
 				x_align: Clutter.ActorAlign.FILL,
@@ -75,11 +76,13 @@ const DigitalClockFace = GObject.registerClass(
 
 			this._theme = options?.theme ?? {};
 			this._use24h = options?.use24h ?? true;
+			this._wantSeconds = options?.wantSeconds ?? false;
 			this._showSeconds = options?.showSeconds ?? false;
 			this._showAmPm = options?.showAmPm ?? true;
 			this._radius = options?.radius ?? CORNER_RADIUS;
 			this._vertical = options?.vertical ?? false;
 			this._sizeKey = options?.sizeKey ?? 'small';
+			this._fontScale = normalizeFonts(this._theme?.fonts).title / DEFAULT_FONT_TITLE;
 			this._dark = this._theme.dark ?? false;
 			this._textColor = colorFromHex(this._theme.text, this._dark ? [1, 1, 1] : [0.1, 0.09, 0.16]);
 			this._tickColor = colorFromHex(this._theme.muted, this._dark ? [1, 1, 1] : [0.1, 0.09, 0.16]);
@@ -110,6 +113,7 @@ const DigitalClockFace = GObject.registerClass(
 		};
 
 		_onSizeChange() {
+			this._disposeBorderSurface();
 			this.queue_repaint();
 		};
 
@@ -183,24 +187,37 @@ const DigitalClockFace = GObject.registerClass(
 			const main = this._showSeconds
 				? `${parts.hours}:${parts.minutes}:${parts.seconds}`
 				: `${parts.hours}:${parts.minutes}`;
-			const digits = main.length;
+			const units = main.length * 0.64 + (parts.suffix ? (1 + parts.suffix.length) * 0.34 : 0);
 			const aspect = height > 0 ? width / height : 1;
-			const units = digits * 0.62 + (parts.suffix ? parts.suffix.length * 0.62 : 0);
-			const heightRatio = aspect >= 1.6 ? 0.56 : aspect >= 1.2 ? 0.48 : 0.40;
-			const fontSize = clamp(
-				Math.floor(Math.min(availWidth / Math.max(1, units), availHeight * heightRatio)),
+			const heightRatio = aspect >= 1.6 ? 0.62 : aspect >= 1.2 ? 0.52 : 0.44;
+			let fontSize = clamp(
+				Math.floor(Math.min(availWidth / Math.max(1, units), availHeight * heightRatio * this._fontScale)),
 				8,
 				220);
-			const suffixSize = Math.max(8, fontSize);
-			let markup = `<span font_family="Sans" font_weight="bold" size="${(fontSize * 72 / dpi).toFixed(1)}pt">${escapeMarkup(main)}</span>`;
 
-			if (parts.suffix) {
-				markup += `<span font_family="Sans" font_weight="bold" size="${(suffixSize * 72 / dpi).toFixed(1)}pt"> ${escapeMarkup(parts.suffix)}</span>`;
+			const buildLayout = px => {
+				const suffixSize = Math.max(8, Math.round(px * 0.48));
+				let markup = `<span font_family="Sans" font_weight="bold" font_features="tnum=1" size="${(px * 72 / dpi).toFixed(1)}pt">${escapeMarkup(main)}</span>`;
+				if (parts.suffix) {
+					markup += `<span font_family="Sans" font_weight="bold" size="${(suffixSize * 72 / dpi).toFixed(1)}pt"> ${escapeMarkup(parts.suffix)}</span>`;
+				};
+				const layout = PangoCairo.create_layout(cr);
+				layout.set_markup(markup, -1);
+				const [ink] = layout.get_pixel_extents();
+				return {layout, ink};
 			};
 
-			const layout = PangoCairo.create_layout(cr);
-			layout.set_markup(markup, -1);
-			const [ink] = layout.get_pixel_extents();
+			let measured = buildLayout(fontSize);
+			if (measured.ink.width > availWidth || measured.ink.height > availHeight) {
+				const fitRatio = Math.min(
+					availWidth / Math.max(1, measured.ink.width),
+					availHeight / Math.max(1, measured.ink.height)
+				);
+				fontSize = clamp(Math.floor(fontSize * fitRatio * 0.96), 8, 220);
+				measured = buildLayout(fontSize);
+			};
+
+			const {layout, ink} = measured;
 			const textX = Math.floor((width - ink.width) / 2) - ink.x;
 			const textY = Math.max(inset, Math.floor((height - ink.height) / 2) - ink.y);
 
@@ -222,18 +239,33 @@ const DigitalClockFace = GObject.registerClass(
 			};
 
 			const maxChars = Math.max(...rowTexts.map(text => text.length), 1);
-			const fontSize = clamp(
-				Math.floor(Math.min(availWidth / (maxChars * 0.62), availHeight / rowTexts.length * 0.8)),
+			const rowHeight = availHeight / rowTexts.length;
+			let fontSize = clamp(
+				Math.floor(Math.min(availWidth / (maxChars * 0.64), rowHeight * 0.80 * Math.min(1.25, this._fontScale))),
 				8,
 				220);
-			const rowHeight = availHeight / rowTexts.length;
-			const size = (fontSize * 72 / dpi).toFixed(1);
 
-			rowTexts.forEach((text, index) => {
-				const markup = `<span font_family="Sans" font_weight="bold" size="${size}pt">${escapeMarkup(text)}</span>`;
-				const layout = PangoCairo.create_layout(cr);
-				layout.set_markup(markup, -1);
-				const [ink] = layout.get_pixel_extents();
+			const buildRowLayouts = px => {
+				const pt = (px * 72 / dpi).toFixed(1);
+				return rowTexts.map(text => {
+					const markup = `<span font_family="Sans" font_weight="bold" font_features="tnum=1" size="${pt}pt">${escapeMarkup(text)}</span>`;
+					const layout = PangoCairo.create_layout(cr);
+					layout.set_markup(markup, -1);
+					const [ink] = layout.get_pixel_extents();
+					return {layout, ink};
+				});
+			};
+
+			let rows = buildRowLayouts(fontSize);
+			const maxInkW = Math.max(...rows.map(r => r.ink.width), 1);
+			const maxInkH = Math.max(...rows.map(r => r.ink.height), 1);
+			if (maxInkW > availWidth || maxInkH > rowHeight * 0.94) {
+				const fitRatio = Math.min(availWidth / maxInkW, (rowHeight * 0.94) / maxInkH);
+				fontSize = clamp(Math.floor(fontSize * fitRatio * 0.95), 8, 220);
+				rows = buildRowLayouts(fontSize);
+			};
+
+			rows.forEach(({layout, ink}, index) => {
 				const textX = Math.floor((width - ink.width) / 2) - ink.x;
 				const textY = Math.floor(inset + index * rowHeight + (rowHeight - ink.height) / 2) - ink.y;
 
@@ -278,17 +310,26 @@ const DigitalClockFace = GObject.registerClass(
 				return;
 			};
 
+			const minSide = Math.min(width, height);
+			const aspect = width / height;
+			const showSeconds = this._wantSeconds && (minSide >= 120 || (width >= 195 && height >= 84));
+			const stacked = height > width * 1.12 || (Math.abs(aspect - 1) <= 0.16 && minSide >= 170 && (showSeconds || (!this._use24h && this._showAmPm)));
+			if (showSeconds !== this._showSeconds) {
+				this._showSeconds = showSeconds;
+				this._stopRepaint();
+				this._scheduleRepaint();
+			};
+
 			const now = new Date();
 			const parts = this._buildTimeParts(now);
-			const minSide = Math.min(width, height);
 			const inset = clamp(Math.round(minSide * 0.045), 3, 10);
 			const textColor = this._textColor;
 
 			cr.setSourceSurface(this._ensureBorderSurface(width, height, inset), 0, 0);
 			cr.paint();
 
-			const availWidth = Math.max(10, width - inset * 2 - 6);
-			const availHeight = Math.max(10, height - inset * 2);
+			const availWidth = Math.max(10, width - inset * 2 - 4);
+			const availHeight = Math.max(10, height - inset * 2 - 2);
 			const opts = {
 				width,
 				height,
@@ -299,7 +340,7 @@ const DigitalClockFace = GObject.registerClass(
 				textColor,
 			};
 
-			if (this._vertical) {
+			if (stacked) {
 				this._drawVertical(cr, parts, opts);
 			} else {
 				this._drawHorizontal(cr, parts, opts);
@@ -333,8 +374,8 @@ export function render({body, theme, settings, widget, sizeForWidget, refresh, i
 	const [width, height] = sizeForWidget ? sizeForWidget(widget) : [288, 216];
 	const vertical = height > width * 1.15;
 	const use24h = setting(settings, 'get_string', 'digitalclock-hour-format', '24') !== '12';
-	const showSeconds = setting(settings, 'get_boolean', 'digitalclock-show-seconds', false) &&
-		(Math.max(width, height) >= 145 || vertical);
+	const wantSeconds = setting(settings, 'get_boolean', 'digitalclock-show-seconds', false);
+	const showSeconds = wantSeconds && (Math.min(width, height) >= 120 || (width >= 195 && height >= 84));
 	const showAmPm = setting(settings, 'get_boolean', 'digitalclock-show-ampm', true);
 	const outerPad = Number.isFinite(theme?.padding)
 		? theme.padding
@@ -344,6 +385,7 @@ export function render({body, theme, settings, widget, sizeForWidget, refresh, i
 	const face = new DigitalClockFace({
 		theme,
 		use24h,
+		wantSeconds,
 		showSeconds,
 		showAmPm,
 		radius: innerRadius,

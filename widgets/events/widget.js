@@ -227,17 +227,21 @@ function formatEventTime(event) {
 		event.end.toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'}));
 };
 
-function layoutFor(width, height, theme = null) {
+function layoutFor(width, height, theme = null, compact = false) {
 	const minSide = Math.min(width, height);
 	const typo = widgetTypography(width, height, theme);
-	const singlePad = Number.isFinite(theme?.padding)
-		? theme.padding
-		: cornerSafePadding(width, height, theme?.radius ?? 26, theme?.stroke !== false);
-	const padTotal = singlePad * 2 + (theme?.stroke !== false ? 2 : 0);
-	const availHeight = Math.max(48, height - padTotal);
+	const singlePad = compact
+		? 0
+		: Number.isFinite(theme?.padding)
+			? theme.padding
+			: cornerSafePadding(width, height, theme?.radius ?? 26, theme?.stroke !== false);
+	const padTotal = compact ? 0 : singlePad * 2 + (theme?.stroke !== false ? 2 : 0);
+	const availWidth = Math.max(40, width - padTotal);
+	const availHeight = Math.max(36, height - padTotal);
 	const tiny = minSide < 115;
+	const isMini = compact || width < 118 || height < 125;
 	const compactHeader = width < 185 || height < 140;
-	const headerFont = typo.title;
+	const headerFont = isMini ? typo.body : typo.title;
 	const horizonFont = typo.caption;
 	const dayFont = typo.subheading;
 	const eventSize = typo.body;
@@ -245,17 +249,26 @@ function layoutFor(width, height, theme = null) {
 	const compactFont = typo.body;
 	const messagePrimaryFont = typo.subheading;
 	const messageSecondaryFont = typo.body;
-	const messageIconSize = Math.max(14, Math.min(48, Math.round(typo.title * 1.45)));
-	const rowPadding = Math.max(3, Math.min(10, Math.round(height * 0.02)));
-	const rowHeight = eventSize + (tiny ? 4 : metaSize + 6) + rowPadding * 2;
-	const headerReserve = headerFont + (compactHeader ? 16 : dayFont + 22);
-	const maxEvents = Math.max(1, Math.floor((availHeight - headerReserve) / Math.max(16, rowHeight)));
+	const messageIconSize = Math.max(14, Math.min(44, Math.round(typo.title * 1.35)));
+	const rowPadding = isMini ? 1 : Math.max(3, Math.min(9, Math.round(height * 0.018)));
+	const rowHeight = isMini
+		? Math.ceil(compactFont * 1.35) + rowPadding * 2 + 2
+		: Math.ceil(eventSize * 1.35) + Math.ceil(metaSize * 1.35) + rowPadding * 2 + 2;
+	const dayHeaderHeight = Math.ceil(dayFont * 1.35) + 4;
+	const headerHeight = Math.ceil(headerFont * 1.35) + (isMini ? 4 : 10);
+	const listAvailHeight = Math.max(rowHeight, availHeight - headerHeight);
+	const maxEvents = Math.max(1, Math.floor(listAvailHeight / Math.max(14, rowHeight)));
 	return {
 		tiny,
+		isMini,
+		availWidth,
+		availHeight,
+		listAvailHeight,
 		maxEvents,
 		headerFont,
 		horizonFont,
 		dayFont,
+		dayHeaderHeight,
 		eventSize,
 		metaSize,
 		compactFont,
@@ -263,8 +276,15 @@ function layoutFor(width, height, theme = null) {
 		messageSecondaryFont,
 		messageIconSize,
 		rowPadding,
+		rowHeight,
 		compactHeader,
 	};
+};
+
+function configureEllipsizedLine(labelWidget) {
+	labelWidget.clutter_text.line_wrap = false;
+	labelWidget.clutter_text.single_line_mode = true;
+	labelWidget.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 };
 
 export function style(theme) {
@@ -273,8 +293,8 @@ export function style(theme) {
 
 export function render({body, widget, theme, sizeForWidget, compact = false, isPreview = false}) {
 	const [widgetWidth, widgetHeight] = sizeForWidget ? sizeForWidget(widget) : [288, 216];
-	const layout = layoutFor(widgetWidth, widgetHeight, theme);
-	const isMini = compact || widgetWidth < 115 || widgetHeight < 125;
+	const layout = layoutFor(widgetWidth, widgetHeight, theme, compact);
+	const isMini = layout.isMini;
 	const textColor = theme?.text ?? '#ffffff';
 	const mutedColor = theme?.muted ?? 'rgba(255,255,255,0.62)';
 	const state = {
@@ -298,7 +318,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 
 	let content = new St.BoxLayout({
 		...VERTICAL,
-		style_class: `widget-events-content${compact ? ' widget-events-compact' : ''}`,
+		style_class: `widget-events-content${isMini ? ' widget-events-compact' : ''}`,
 		x_expand: true,
 		y_expand: true,
 	});
@@ -310,31 +330,39 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 	});
 
 	if (isMini) {
-		content.add_child(new St.Label({
+		const miniTitle = new St.Label({
 			text: _('Events'),
 			style_class: 'widget-events-compact-title',
 			style: `color: ${mutedColor}; font-size: ${layout.headerFont}px;`,
-		}));
+			x_expand: true,
+		});
+		configureEllipsizedLine(miniTitle);
+		content.add_child(miniTitle);
 	} else {
 		const header = new St.BoxLayout({
 			...HORIZONTAL,
 			style_class: 'widget-events-header',
 			x_expand: true,
 		});
-		header.add_child(new St.Label({
+		const titleLabel = new St.Label({
 			text: _('Events'),
 			style_class: 'widget-events-title',
 			style: `color: ${textColor}; font-size: ${layout.headerFont}px;`,
 			x_expand: true,
 			y_align: Clutter.ActorAlign.CENTER,
-		}));
+		});
+		configureEllipsizedLine(titleLabel);
+		header.add_child(titleLabel);
 		if (!layout.compactHeader) {
-			header.add_child(new St.Label({
+			const horizonLabel = new St.Label({
 				text: _('Next 7 days'),
 				style_class: 'widget-events-horizon',
 				style: `color: ${mutedColor}; font-size: ${layout.horizonFont}px;`,
+				x_expand: false,
 				y_align: Clutter.ActorAlign.CENTER,
-			}));
+			});
+			configureEllipsizedLine(horizonLabel);
+			header.add_child(horizonLabel);
 		};
 		content.add_child(header);
 	};
@@ -345,21 +373,21 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		if (!content) return;
 
 		list.destroy_all_children();
-		if (compact) {
+		if (compact || layout.listAvailHeight < 58) {
 			const label = new St.Label({
 				text: primary,
 				style_class: 'widget-events-compact-label',
 				style: `color: ${mutedColor}; font-size: ${layout.compactFont}px;`,
 				x_expand: true,
 			});
-			label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+			configureEllipsizedLine(label);
 			list.add_child(label);
 			return;
 		};
 		const message = new St.BoxLayout({
 			...VERTICAL,
 			style_class: 'widget-events-message',
-			style: layout.tiny ? 'padding: 4px;' : '',
+			style: layout.tiny || layout.availHeight < 110 ? 'padding: 2px; spacing: 3px;' : 'padding: 6px; spacing: 6px;',
 			x_expand: true,
 			y_expand: true,
 			x_align: Clutter.ActorAlign.CENTER,
@@ -376,20 +404,20 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 			style: `color: ${textColor}; font-size: ${layout.messagePrimaryFont}px;`,
 			x_align: Clutter.ActorAlign.CENTER,
 		});
-		primaryLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+		primaryLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 		primaryLabel.clutter_text.line_wrap = true;
 		primaryLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
 		message.add_child(icon);
 		message.add_child(primaryLabel);
 
-		if (secondary && !isMini) {
+		if (secondary && !isMini && layout.availHeight >= 115 && layout.availWidth >= 110) {
 			const secondaryLabel = new St.Label({
 				text: secondary,
 				style_class: 'widget-events-message-secondary',
 				style: `color: ${mutedColor}; font-size: ${layout.messageSecondaryFont}px;`,
 				x_align: Clutter.ActorAlign.CENTER,
 			});
-			secondaryLabel.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+			secondaryLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 			secondaryLabel.clutter_text.line_wrap = true;
 			secondaryLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
 			message.add_child(secondaryLabel);
@@ -402,15 +430,16 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 		const row = new St.BoxLayout({
 			...HORIZONTAL,
 			style_class: 'widget-events-row',
-			style: `padding: ${layout.rowPadding}px 0;`,
+			style: `padding: ${layout.rowPadding}px 0; spacing: ${isMini ? 5 : 8}px;`,
 			x_expand: true,
 		});
+		const barWidth = isMini ? 3 : 4;
 		const color = new St.Widget({
 			style_class: 'widget-events-color',
-			style: `background-color: ${event.color};`,
+			style: `background-color: ${event.color}; width: ${barWidth}px;`,
 			y_align: Clutter.ActorAlign.FILL,
 		});
-		if (compact || isMini) {
+		if (isMini) {
 			const day = sameDay(event.start, new Date())
 				? _('Today')
 				: event.start.toLocaleDateString(undefined, {weekday: 'short'});
@@ -422,7 +451,7 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 				style: `color: ${textColor}; font-size: ${layout.compactFont}px;`,
 				x_expand: true,
 			});
-			label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+			configureEllipsizedLine(label);
 			row.add_child(color);
 			row.add_child(label);
 			return row;
@@ -445,8 +474,8 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 			x_expand: true,
 		});
 
-		titleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-		metaLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+		configureEllipsizedLine(titleLabel);
+		configureEllipsizedLine(metaLabel);
 		details.add_child(titleLabel);
 		details.add_child(metaLabel);
 		row.add_child(color);
@@ -459,18 +488,31 @@ export function render({body, widget, theme, sizeForWidget, compact = false, isP
 
 		list.destroy_all_children();
 		let previousDay = '';
+		let usedHeight = 0;
+		let addedRows = 0;
 
-		for (const event of events.slice(0, layout.maxEvents)) {
+		for (const event of events) {
 			const key = dayKey(event.start);
-			if (!compact && !isMini && key !== previousDay) {
-				list.add_child(new St.Label({
+			const needsDayHeader = !isMini && key !== previousDay;
+			const needed = (needsDayHeader ? layout.dayHeaderHeight : 0) + layout.rowHeight;
+			if (addedRows > 0 && usedHeight + needed > layout.listAvailHeight) {
+				break;
+			};
+			if (needsDayHeader) {
+				const dayLabel = new St.Label({
 					text: formatDay(event.start),
 					style_class: 'widget-events-day',
 					style: `color: ${mutedColor}; font-size: ${layout.dayFont}px;`,
-				}));
+					x_expand: true,
+				});
+				configureEllipsizedLine(dayLabel);
+				list.add_child(dayLabel);
 				previousDay = key;
 			};
 			list.add_child(eventRow(event));
+			usedHeight += needed;
+			addedRows++;
+			if (addedRows >= layout.maxEvents) break;
 		};
 	};
 

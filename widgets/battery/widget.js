@@ -2,12 +2,14 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
+import Pango from 'gi://Pango';
 import St from 'gi://St';
+import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {surfaceStyle} from '../../utils/widget.js';
 import {SUPPORTED_RATIOS, cornerSafePadding, widgetTypography} from '../../utils/widgetSize.js';
-import {VERTICAL, boxOrientation} from '../../compatibility.js';
+import {HORIZONTAL, VERTICAL, boxOrientation} from '../../compatibility.js';
 
-import { warn } from '../../logger.js';
+import {warn} from '../../logger.js';
 
 export const type = 'battery';
 export const label = 'Battery';
@@ -36,11 +38,16 @@ const DEVICE_TYPE = {
 	OTHER_AUDIO: 21,
 };
 
+function clamp(value, min, max) {
+	return Math.max(min, Math.min(max, value));
+};
+
 function variantValue(props, name, fallback = null) {
 	return props[name] ? props[name].deep_unpack() : fallback;
 };
 
 function batteryColor(percentage) {
+	if (!Number.isFinite(percentage)) return [0.55, 0.55, 0.58];
 	if (percentage <= 20) return [0.93, 0.21, 0.25];
 	if (percentage <= 40) return [0.95, 0.68, 0.19];
 
@@ -424,8 +431,9 @@ const BatteryRing = GObject.registerClass(
 				return;
 			};
 
-			const lineWidth = Math.max(4, Math.round(Math.min(width, height) / 12));
-			const radius = Math.min(width, height) / 2 - lineWidth / 2 - 1;
+			const minSide = Math.min(width, height);
+			const lineWidth = Math.max(2.5, Math.min(10, minSide / 9.5));
+			const radius = Math.max(4, minSide / 2 - lineWidth / 2 - 1.5);
 			const centerX = width / 2;
 			const centerY = height / 2;
 
@@ -449,124 +457,343 @@ export function style(theme) {
 	return surfaceStyle(theme);
 };
 
-function createSlot(device, theme, createLabel, metrics) {
-	const slot = new St.BoxLayout({
-		...VERTICAL,
-		style_class: metrics.compact ? 'widget-battery-slot widget-battery-slot-small' : 'widget-battery-slot',
-		x_expand: !metrics.compact,
-		x_align: Clutter.ActorAlign.CENTER,
+function configureSingleLineLabel(labelWidget, align = Clutter.ActorAlign.CENTER) {
+	labelWidget.x_expand = false;
+	labelWidget.x_align = align;
+	labelWidget.clutter_text.line_wrap = false;
+	labelWidget.clutter_text.single_line_mode = true;
+	labelWidget.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+};
+
+export function computeBatteryLayout(width, height, deviceCount, theme = null) {
+	const singlePad = Number.isFinite(theme?.padding)
+		? theme.padding
+		: cornerSafePadding(width, height, theme?.radius ?? 26, theme?.stroke !== false);
+	const padTotal = singlePad * 2 + (theme?.stroke !== false ? 2 : 0);
+	const availW = Math.max(44, width - padTotal);
+	const availH = Math.max(44, height - padTotal);
+	const aspect = availW / availH;
+	const typo = widgetTypography(width, height, theme);
+	const count = Math.max(0, Math.min(SLOT_COUNT, Math.trunc(Number(deviceCount) || 0)));
+
+	if (count === 0) {
+		const showEmptyText = availH >= 85 && availW >= 70;
+		const nameFont = clamp(typo.body, 8, 22);
+		const slotGap = showEmptyText ? clamp(Math.round(availH * 0.05), 4, 10) : 0;
+		const textReserve = showEmptyText ? slotGap + Math.ceil(nameFont * 1.3) : 0;
+		const gaugeSize = clamp(Math.floor(Math.min(availW * 0.72, availH - textReserve)), 28, 170);
+		const iconSize = clamp(Math.round(gaugeSize * 0.40), 12, 64);
+		return {
+			mode: 'empty',
+			cols: 1,
+			rows: 1,
+			maxSlots: 1,
+			availW,
+			availH,
+			gap: 0,
+			slotGap,
+			gaugeSize,
+			iconSize,
+			percentFont: clamp(typo.title, 10, 28),
+			nameFont,
+			showName: showEmptyText,
+			textMaxWidth: availW,
+			cellWidth: availW,
+			cellHeight: availH,
+		};
+	};
+
+	if (count === 1) {
+		if (aspect >= 1.35 && availW >= 160) {
+			const gap = clamp(Math.round(availH * 0.09), 8, 24);
+			const gaugeSize = clamp(Math.floor(Math.min(availH * 0.86, availW * 0.40)), 36, 196);
+			const iconSize = clamp(Math.round(gaugeSize * 0.40), 14, 72);
+			const infoWidth = Math.max(52, availW - gaugeSize - gap);
+			const showName = availH >= 68 && infoWidth >= 56;
+			const nameFont = clamp(typo.subheading, 9, Math.max(12, Math.round(availH * 0.16)));
+			const maxPercentByH = showName ? Math.floor((availH - Math.ceil(nameFont * 1.35) - 6) * 0.62) : Math.floor(availH * 0.55);
+			const percentFont = clamp(
+				Math.round(Math.max(typo.title * 1.4, Math.min(availH * 0.34, infoWidth * 0.30))),
+				14,
+				Math.max(14, Math.min(54, maxPercentByH))
+			);
+			return {
+				mode: 'hero-horizontal',
+				cols: 1,
+				rows: 1,
+				maxSlots: 1,
+				availW,
+				availH,
+				gap,
+				slotGap: clamp(Math.round(availH * 0.025), 2, 6),
+				gaugeSize,
+				iconSize,
+				percentFont,
+				nameFont,
+				showName,
+				textMaxWidth: infoWidth,
+				cellWidth: availW,
+				cellHeight: availH,
+			};
+		};
+
+		const gap = clamp(Math.round(availH * 0.045), 3, 12);
+		const showName = availH >= 112 && availW >= 92;
+		const nameFont = clamp(typo.body, 8, Math.max(10, Math.round(availH * 0.09)));
+		const percentFont = clamp(
+			Math.round(Math.max(typo.title * 1.15, Math.min(availH * 0.19, availW * 0.24))),
+			10,
+			42
+		);
+		const percentH = Math.ceil(percentFont * 1.25);
+		const nameH = showName ? Math.ceil(nameFont * 1.25) + 2 : 0;
+		const labelReserve = gap + percentH + nameH;
+		const gaugeSize = clamp(Math.floor(Math.min(availW * 0.78, availH - labelReserve)), 28, 196);
+		const iconSize = clamp(Math.round(gaugeSize * 0.40), 12, 72);
+		return {
+			mode: 'hero-vertical',
+			cols: 1,
+			rows: 1,
+			maxSlots: 1,
+			availW,
+			availH,
+			gap,
+			slotGap: gap,
+			gaugeSize,
+			iconSize,
+			percentFont,
+			nameFont,
+			showName,
+			textMaxWidth: availW,
+			cellWidth: availW,
+			cellHeight: availH,
+		};
+	};
+
+	const narrowMini = availW < 88;
+	let cols = 2;
+	let rows = 2;
+	let maxSlots = count;
+
+	if (narrowMini) {
+		cols = 1;
+		rows = 2;
+		maxSlots = 2;
+	} else if (count === 2) {
+		if (aspect < 0.85) {
+			cols = 1;
+			rows = 2;
+		} else {
+			cols = 2;
+			rows = 1;
+		};
+	} else if (count === 3) {
+		if (aspect >= 1.50 && availW >= 165) {
+			cols = 3;
+			rows = 1;
+		} else {
+			cols = 2;
+			rows = 2;
+		};
+	} else {
+		if (aspect >= 1.50 && availW >= 195) {
+			cols = 4;
+			rows = 1;
+		} else {
+			cols = 2;
+			rows = 2;
+		};
+	};
+
+	const gap = clamp(Math.round(Math.min(availW / (cols * 8), availH / (rows * 8))), 4, 14);
+	const cellWidth = Math.floor((availW - gap * (cols - 1)) / cols);
+	const cellHeight = Math.floor((availH - gap * (rows - 1)) / rows);
+	const slotGap = clamp(Math.round(cellHeight * 0.045), 2, 6);
+	const percentFont = clamp(typo.body, 8, Math.max(9, Math.round(cellHeight * 0.23)));
+	const showName = cellHeight >= 102 && cellWidth >= 78;
+	const nameFont = clamp(typo.caption, 8, Math.max(9, Math.round(percentFont * 0.78)));
+	const labelReserve = slotGap + Math.ceil(percentFont * 1.25) + (showName ? Math.ceil(nameFont * 1.25) + 2 : 0);
+	const gaugeSize = clamp(Math.floor(Math.min(cellWidth * 0.88, cellHeight - labelReserve)), 22, 176);
+	const iconSize = clamp(Math.round(gaugeSize * 0.38), 10, 62);
+
+	return {
+		mode: 'grid',
+		cols,
+		rows,
+		maxSlots,
+		availW,
+		availH,
+		gap,
+		slotGap,
+		gaugeSize,
+		iconSize,
+		percentFont,
+		nameFont,
+		showName,
+		textMaxWidth: Math.max(24, cellWidth - 2),
+		cellWidth,
+		cellHeight,
+	};
+};
+
+function createGaugeActor(device, theme, gaugeSize, iconSize) {
+	const gauge = new St.Widget({
+		style_class: 'widget-battery-gauge',
+		width: gaugeSize,
+		height: gaugeSize,
+		x_expand: false,
+		y_expand: false,
 	});
-	const gauge = new St.Widget({style_class: 'widget-battery-gauge'});
 	const ring = new BatteryRing(device, theme);
-	const gaugeSize = metrics.gaugeSize;
-	const iconSize = metrics.iconSize;
 	const icon = new St.Icon({
 		icon_name: iconForDevice(device),
 		style_class: 'widget-battery-icon',
+		icon_size: iconSize,
 		style: `color: ${device ? theme.text : theme.muted};`,
 	});
 
-	gauge.set_size(gaugeSize, gaugeSize);
 	ring.set_size(gaugeSize, gaugeSize);
 	icon.set_size(iconSize, iconSize);
 	icon.set_position(Math.round((gaugeSize - iconSize) / 2), Math.round((gaugeSize - iconSize) / 2));
 	gauge.add_child(ring);
 	gauge.add_child(icon);
-	slot.add_child(gauge);
-
-	const label = createLabel(
-		device ? `${device.percentage}%` : '',
-		'widget-battery-percent',
-		`color: ${device ? theme.text : theme.muted}; font-size: ${metrics.percentFont}px;`
-	);
-
-	label.x_expand = false;
-	label.x_align = Clutter.ActorAlign.CENTER;
-	slot.add_child(label);
-	return slot;
+	return gauge;
 };
 
-function batteryGridMetrics(width, height, theme = null) {
-	const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-	const singlePad = Number.isFinite(theme?.padding)
-		? theme.padding
-		: cornerSafePadding(width, height, theme?.radius ?? 26, theme?.stroke !== false);
-	const pad = singlePad * 2 + (theme?.stroke !== false ? 2 : 0);
-	const availW = Math.max(48, width - pad);
-	const availH = Math.max(48, height - pad);
-	const aspect = availW / availH;
+function createSlot(device, theme, createLabel, metrics) {
+	const slot = new St.BoxLayout({
+		...VERTICAL,
+		style_class: 'widget-battery-slot',
+		width: metrics.cellWidth,
+		x_expand: false,
+		y_expand: false,
+		x_align: Clutter.ActorAlign.CENTER,
+		y_align: Clutter.ActorAlign.CENTER,
+		style: `spacing: ${metrics.slotGap}px;`,
+	});
 
-	let cols = 2;
-	let rows = 2;
-	if (aspect >= 1.55) {
-		cols = availW >= 200 ? 4 : 2;
-		rows = 1;
-	} else if (availW < 105 && availH >= 120) {
-		cols = 1;
-		rows = 2;
+	const gauge = createGaugeActor(device, theme, metrics.gaugeSize, metrics.iconSize);
+	gauge.x_align = Clutter.ActorAlign.CENTER;
+	slot.add_child(gauge);
+
+	const percentLabel = createLabel(
+		`${device.percentage}%`,
+		'widget-battery-percent',
+		`color: ${theme.text}; font-size: ${metrics.percentFont}px;`
+	);
+	configureSingleLineLabel(percentLabel, Clutter.ActorAlign.CENTER);
+	percentLabel.set_style(`${percentLabel.style} max-width: ${metrics.textMaxWidth}px;`);
+	slot.add_child(percentLabel);
+
+	if (metrics.showName) {
+		const nameLabel = createLabel(
+			device.name || _('Battery'),
+			'widget-battery-name',
+			`color: ${theme.muted}; font-size: ${metrics.nameFont}px;`
+		);
+		configureSingleLineLabel(nameLabel, Clutter.ActorAlign.CENTER);
+		nameLabel.set_style(`${nameLabel.style} max-width: ${metrics.textMaxWidth}px;`);
+		slot.add_child(nameLabel);
 	};
 
-	const typo = widgetTypography(width, height, theme);
-	const gap = cols === 1 && rows === 2 ? 4 : 6;
-	const cellW = (availW - gap * (cols - 1)) / cols;
-	const cellH = (availH - gap * (rows - 1)) / rows;
-	const percentFont = clamp(typo.body, 8, Math.max(10, Math.round(cellH * 0.30)));
-	const percentRoom = Math.max(percentFont + 4, Math.round(cellH * 0.24));
-	const gaugeSize = clamp(Math.floor(Math.min(cellW * 0.82, cellH - percentRoom)), 24, 210);
-	const iconSize = Math.max(12, Math.round(gaugeSize * 0.36));
-
-	return {
-		cols,
-		rows,
-		compact: rows > 1 || cols <= 2,
-		gaugeSize,
-		iconSize,
-		percentFont,
-		gap,
-	};
+	return slot;
 };
 
 export function render({body, widget, createLabel, theme, sizeForWidget, isPreview = false}) {
 	const [width, height] = sizeForWidget ? sizeForWidget(widget) : [480, 216];
-	const metrics = batteryGridMetrics(width, height, theme);
-	const singleRow = metrics.rows === 1;
 	const tray = new St.BoxLayout({
-		...boxOrientation(!singleRow),
-		style_class: singleRow ? 'widget-battery-tray' : 'widget-battery-tray widget-battery-tray-small',
+		...VERTICAL,
+		style_class: 'widget-battery-tray',
 		x_expand: true,
 		y_expand: true,
-		...(singleRow ? {} : {x_align: Clutter.ActorAlign.CENTER}),
+		x_align: Clutter.ActorAlign.CENTER,
 		y_align: Clutter.ActorAlign.CENTER,
-		style: `spacing: ${metrics.gap}px;`,
 	});
 
 	const populate = allDevices => {
-		const maxSlots = metrics.cols * metrics.rows;
-		const devices = allDevices.slice(0, maxSlots);
+		const normalized = Array.isArray(allDevices) ? allDevices : [];
+		const metrics = computeBatteryLayout(width, height, normalized.length, theme);
 		tray.destroy_all_children();
-		if (singleRow) {
-			for (let index = 0; index < maxSlots; index++)
-				tray.add_child(createSlot(devices[index] ?? null, theme, createLabel, metrics));
-		} else {
-			for (let rowIndex = 0; rowIndex < metrics.rows; rowIndex++) {
-				const row = new St.BoxLayout({
-					style_class: 'widget-battery-row',
-					x_align: Clutter.ActorAlign.CENTER,
-					style: `spacing: ${metrics.gap}px;`,
-				});
-				for (let column = 0; column < metrics.cols; column++) {
-					const index = rowIndex * metrics.cols + column;
-					row.add_child(createSlot(devices[index] ?? null, theme, createLabel, metrics));
-				};
-				tray.add_child(row);
+		Object.assign(tray, boxOrientation(metrics.mode !== 'hero-horizontal'));
+		tray.style = `spacing: ${metrics.gap}px;`;
+
+		if (metrics.mode === 'empty') {
+			tray.add_child(createGaugeActor(null, theme, metrics.gaugeSize, metrics.iconSize));
+			if (metrics.showName) {
+				const emptyLabel = createLabel(
+					_('No batteries'),
+					'widget-battery-empty-label',
+					`color: ${theme.muted}; font-size: ${metrics.nameFont}px;`
+				);
+				configureSingleLineLabel(emptyLabel, Clutter.ActorAlign.CENTER);
+				emptyLabel.set_style(`${emptyLabel.style} max-width: ${metrics.textMaxWidth}px;`);
+				tray.add_child(emptyLabel);
 			};
+			return;
+		};
+
+		if (metrics.mode === 'hero-horizontal') {
+			const device = normalized[0];
+			const gauge = createGaugeActor(device, theme, metrics.gaugeSize, metrics.iconSize);
+			gauge.y_align = Clutter.ActorAlign.CENTER;
+			tray.add_child(gauge);
+
+			const infoBox = new St.BoxLayout({
+				...VERTICAL,
+				x_expand: false,
+				y_expand: false,
+				x_align: Clutter.ActorAlign.START,
+				y_align: Clutter.ActorAlign.CENTER,
+				style: `spacing: ${metrics.slotGap}px; max-width: ${metrics.textMaxWidth}px;`,
+			});
+			if (metrics.showName) {
+				const nameLabel = createLabel(
+					device.name || _('Battery'),
+					'widget-battery-name',
+					`color: ${theme.muted}; font-size: ${metrics.nameFont}px;`
+				);
+				configureSingleLineLabel(nameLabel, Clutter.ActorAlign.START);
+				nameLabel.set_style(`${nameLabel.style} max-width: ${metrics.textMaxWidth}px;`);
+				infoBox.add_child(nameLabel);
+			};
+			const percentLabel = createLabel(
+				`${device.percentage}%`,
+				'widget-battery-percent',
+				`color: ${theme.text}; font-size: ${metrics.percentFont}px;`
+			);
+			configureSingleLineLabel(percentLabel, Clutter.ActorAlign.START);
+			infoBox.add_child(percentLabel);
+			tray.add_child(infoBox);
+			return;
+		};
+
+		if (metrics.mode === 'hero-vertical') {
+			tray.add_child(createSlot(normalized[0], theme, createLabel, metrics));
+			return;
+		};
+
+		const devices = normalized.slice(0, metrics.maxSlots);
+		for (let rowIndex = 0; rowIndex < metrics.rows; rowIndex++) {
+			const rowDevices = devices.slice(rowIndex * metrics.cols, (rowIndex + 1) * metrics.cols);
+			if (rowDevices.length === 0) break;
+			const row = new St.BoxLayout({
+				...HORIZONTAL,
+				style_class: 'widget-battery-row',
+				x_align: Clutter.ActorAlign.CENTER,
+				y_align: Clutter.ActorAlign.CENTER,
+				style: `spacing: ${metrics.gap}px;`,
+			});
+			for (const device of rowDevices) {
+				row.add_child(createSlot(device, theme, createLabel, metrics));
+			};
+			tray.add_child(row);
 		};
 	};
 	body.add_child(tray);
 	if (isPreview) {
 		const devices = batteryService.devices.length > 0
 			? batteryService.devices
-			: [{kind: DEVICE_TYPE.COMPUTER, powerSupply: true, percentage: 85}];
+			: [{kind: DEVICE_TYPE.COMPUTER, powerSupply: true, percentage: 85, name: _('Computer')}];
 		populate(devices);
 		return;
 	};

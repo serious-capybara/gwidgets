@@ -51,7 +51,7 @@ function colorComponents(cssColor) {
 	return [parsed.r, parsed.g, parsed.b, parsed.a ?? 1];
 };
 
-function createSparkline(width, height, color) {
+function createSparkline(width, height, color, strokeWidth = 2) {
 	const drawingArea = new St.DrawingArea({
 		style_class: 'widget-stocks-sparkline',
 		x_expand: false,
@@ -61,6 +61,7 @@ function createSparkline(width, height, color) {
 	drawingArea.set_size(width, height);
 	drawingArea._stockValues = [];
 	drawingArea._stockColor = colorComponents(color);
+	drawingArea._strokeWidth = strokeWidth;
 	drawingArea.connectObject('repaint', area => {
 		const context = area.get_context();
 		const [surfaceWidth, surfaceHeight] = area.get_surface_size();
@@ -70,10 +71,10 @@ function createSparkline(width, height, color) {
 			const minimum = Math.min(...values);
 			const maximum = Math.max(...values);
 			const range = maximum - minimum || 1;
-			const inset = 1.5;
+			const inset = Math.max(1.5, (area._strokeWidth ?? 2) * 0.8);
 
 			context.setSourceRGBA(...area._stockColor);
-			context.setLineWidth(2);
+			context.setLineWidth(area._strokeWidth ?? 2);
 			context.setLineJoin(1);
 			context.setLineCap(1);
 
@@ -96,7 +97,7 @@ function createSparkline(width, height, color) {
 	return drawingArea;
 };
 
-function layoutForDimensions(width, height, symbolCount, theme = null) {
+export function layoutForDimensions(width, height, symbolCount, theme = null) {
 	const tiny = width < 115 || height < 125;
 	const singlePad = Number.isFinite(theme?.padding)
 		? theme.padding
@@ -105,25 +106,40 @@ function layoutForDimensions(width, height, symbolCount, theme = null) {
 	const contentWidth = Math.max(56, width - pad);
 	const contentHeight = Math.max(54, height - pad);
 	const typo = widgetTypography(width, height, theme);
-	const headerHeight = clamp(Math.round(typo.title * 1.35), 16, 52);
-	const statusHeight = tiny ? 0 : clamp(Math.round(typo.caption * 1.25), 11, 28);
-	const availableRowsHeight = Math.max(24, contentHeight - headerHeight - statusHeight - (tiny ? 4 : 8));
-	const targetRowHeight = clamp(Math.round(Math.max(24, typo.subheading + typo.caption + 10)), 24, 66);
-	const visibleRows = clamp(Math.floor(availableRowsHeight / targetRowHeight), 1, symbolCount);
+	const showStatus = !tiny;
+	const contentSpacing = tiny ? 4 : 6;
+	const columns = contentWidth >= 560 && symbolCount >= 4 ? 2 : 1;
+	const columnGap = columns > 1 ? Math.max(12, Math.round(typo.scale * 16)) : 0;
+	const colWidth = Math.floor((contentWidth - columnGap * (columns - 1)) / columns);
+	const headerHeight = Math.max(16, Math.ceil(typo.title * 1.35));
+	const statusHeight = showStatus ? Math.max(11, Math.ceil(typo.caption * 1.3)) : 0;
+	const gapsTotal = contentSpacing * (showStatus ? 2 : 1);
+	const availableRowsHeight = Math.max(24, contentHeight - headerHeight - statusHeight - gapsTotal);
+	const rowCount = Math.max(1, Math.ceil(symbolCount / columns));
+	const targetRowHeight = Math.max(22, Math.ceil(typo.subheading * 1.35) + Math.ceil(typo.caption * 1.3) + 6);
 	const listGap = 2;
-	const rowHeight = Math.max(20, Math.floor((availableRowsHeight - Math.max(0, visibleRows - 1) * listGap) / visibleRows));
-	const showSparkline = contentWidth >= 145;
-	const compact = contentWidth < 220;
-	const sparkWidth = showSparkline ? clamp(Math.round(contentWidth * (compact ? 0.22 : 0.27)), 28, 150) : 0;
+	const visibleRowsPerCol = clamp(Math.floor((availableRowsHeight + listGap) / (targetRowHeight + listGap)), 1, rowCount);
+	const visibleRows = visibleRowsPerCol * columns;
+	const rowHeight = Math.max(20, Math.floor((availableRowsHeight - Math.max(0, visibleRowsPerCol - 1) * listGap) / visibleRowsPerCol));
+	const showSparkline = colWidth >= 145;
+	const compact = colWidth < 220;
+	const sparkWidth = showSparkline ? clamp(Math.round(colWidth * (compact ? 0.22 : 0.27)), 28, 150) : 0;
 	const sparkHeight = clamp(Math.round(rowHeight * 0.45), 12, 34);
+	const sparkStroke = clamp(rowHeight / 18, 1.5, 3);
 
 	return {
+		columns,
+		columnGap,
+		contentSpacing,
+		visibleRowsPerCol,
 		visibleRows,
 		rowHeight,
 		showSparkline,
-		showStatus: !tiny,
+		showStatus,
+		compactChange: colWidth < 165,
 		sparkWidth,
 		sparkHeight,
+		sparkStroke,
 		titleFont: typo.title,
 		statusFont: typo.caption,
 		symbolFont: typo.subheading,
@@ -164,6 +180,7 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 	const content = new St.BoxLayout({
 		...VERTICAL,
 		style_class: 'widget-stocks-content',
+		style: `spacing: ${layout.contentSpacing}px;`,
 		x_expand: true,
 		y_expand: true,
 	});
@@ -189,9 +206,9 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 	});
 
 	body.set_clip_to_allocation(true);
-	title.x_expand = false;
+	setEllipsize(title);
+	setEllipsize(status);
 	header.add_child(title);
-	header.add_child(new St.Widget({x_expand: true}));
 	content.add_child(header);
 	if (scrollable) {
 		const scrollView = new St.ScrollView({
@@ -211,7 +228,7 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 	};
 	body.add_child(content);
 
-	for (const symbol of symbols) {
+	const createStockRow = symbol => {
 		const row = new St.BoxLayout({
 			...HORIZONTAL,
 			style_class: 'widget-stocks-row',
@@ -235,11 +252,12 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 			'widget-stocks-name',
 			`color: ${theme.muted}; font-size: ${layout.nameFont}px;`);
 		const sparkline = layout.showSparkline
-			? createSparkline(layout.sparkWidth, layout.sparkHeight, flatColor)
+			? createSparkline(layout.sparkWidth, layout.sparkHeight, flatColor, layout.sparkStroke)
 			: null;
 		const valueBox = new St.BoxLayout({
 			...VERTICAL,
 			style_class: 'widget-stocks-value-box',
+			x_expand: false,
 			x_align: Clutter.ActorAlign.END,
 			y_align: Clutter.ActorAlign.CENTER,
 		});
@@ -254,8 +272,12 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 
 		setEllipsize(symbolLabel);
 		setEllipsize(nameLabel);
+		setEllipsize(valueLabel);
+		setEllipsize(changeLabel);
 		identity.add_child(symbolLabel);
 		identity.add_child(nameLabel);
+		valueLabel.x_expand = false;
+		changeLabel.x_expand = false;
 		valueLabel.x_align = Clutter.ActorAlign.END;
 		changeLabel.x_align = Clutter.ActorAlign.END;
 		valueBox.add_child(valueLabel);
@@ -265,8 +287,32 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 			row.add_child(sparkline);
 		};
 		row.add_child(valueBox);
-		list.add_child(row);
 		rows.set(symbol, {changeLabel, nameLabel, sparkline, symbolLabel, valueLabel});
+		return row;
+	};
+
+	if (layout.columns > 1) {
+		for (let i = 0; i < symbols.length; i += layout.columns) {
+			const gridRow = new St.BoxLayout({
+				...HORIZONTAL,
+				x_expand: true,
+				y_expand: !scrollable,
+				style: `spacing: ${layout.columnGap}px;`,
+			});
+			for (let col = 0; col < layout.columns; col++) {
+				const sym = symbols[i + col];
+				if (sym) {
+					gridRow.add_child(createStockRow(sym));
+				} else {
+					gridRow.add_child(new St.Widget({x_expand: true}));
+				};
+			};
+			list.add_child(gridRow);
+		};
+	} else {
+		for (const symbol of symbols) {
+			list.add_child(createStockRow(symbol));
+		};
 	};
 
 	function active() {
@@ -292,7 +338,7 @@ export function render({body, createLabel, settings, sizeForWidget, theme, widge
 			actors.symbolLabel.text = quote.symbol;
 			actors.nameLabel.text = quote.name;
 			actors.valueLabel.text = formatValue(quote.value);
-			actors.changeLabel.text = formatChange(quote.change, quote.changePercent);
+			actors.changeLabel.text = formatChange(quote.change, quote.changePercent, layout.compactChange);
 			const nextStyle = `color: ${color}; font-size: ${layout.changeFont}px;`;
 			if (actors.lastStyle !== nextStyle) {
 				actors.lastStyle = nextStyle;

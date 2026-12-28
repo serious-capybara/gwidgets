@@ -122,6 +122,9 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 		text: String(tasks.filter(t => !t.done).length),
 		y_align: Clutter.ActorAlign.CENTER,
 	});
+	countLabel.clutter_text.line_wrap = false;
+	countLabel.clutter_text.single_line_mode = true;
+	countLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 
 	if (m.mode === 'medium') {
 		const leftColumn = new St.BoxLayout({
@@ -131,11 +134,15 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 		});
 		mainBox.add_child(leftColumn);
 
-		leftColumn.add_child(new St.Label({
+		const titleLabel = new St.Label({
 			style_class: 'widget-todo-title',
 			text: _('Tasks'),
 			style: `font-size: ${m.titleFont}px; color: ${textColor};`,
-		}));
+		});
+		titleLabel.clutter_text.line_wrap = false;
+		titleLabel.clutter_text.single_line_mode = true;
+		titleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+		leftColumn.add_child(titleLabel);
 
 		const counterRow = new St.BoxLayout({
 			...HORIZONTAL,
@@ -156,28 +163,37 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 		const header = new St.BoxLayout({
 			...HORIZONTAL,
 			x_expand: true,
-			style: `padding-bottom: ${m.mode === 'small' ? 8 : 12}px; spacing: 8px;`,
+			style: `padding-bottom: ${m.headerPadBottom}px; spacing: ${m.rowGap}px;`,
 		});
 		const headerLeft = new St.BoxLayout({
 			...HORIZONTAL,
 			x_expand: true,
 			y_align: Clutter.ActorAlign.CENTER,
-			style: `spacing: ${m.mode === 'small' ? 6 : 8}px;`,
+			style: `spacing: ${m.mode === 'small' ? Math.min(6, m.rowGap) : 8}px;`,
 		});
-		headerLeft.add_child(new St.Icon({
-			icon_name: 'view-list-symbolic',
-			icon_size: m.mode === 'small' ? 15 : 20,
-			style: accentStyle,
-			y_align: Clutter.ActorAlign.CENTER,
-		}));
-		headerLeft.add_child(new St.Label({
+		if (m.showHeaderIcon) {
+			headerLeft.add_child(new St.Icon({
+				icon_name: 'view-list-symbolic',
+				icon_size: m.headerIconSize,
+				style: accentStyle,
+				y_align: Clutter.ActorAlign.CENTER,
+			}));
+		}
+		const titleLabel = new St.Label({
 			style_class: 'widget-todo-title',
 			text: _('Tasks'),
+			x_expand: m.mode === 'large',
 			style: `font-size: ${m.titleFont}px; color: ${textColor};`,
 			y_align: Clutter.ActorAlign.CENTER,
-		}));
-		countLabel.style = `font-size: ${m.countFont}px; color: ${accentHex}; background-color: rgba(${accentBytes}, 0.16);`;
-		headerLeft.add_child(countLabel);
+		});
+		titleLabel.clutter_text.line_wrap = false;
+		titleLabel.clutter_text.single_line_mode = true;
+		titleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+		headerLeft.add_child(titleLabel);
+		if (m.showCountBadge) {
+			countLabel.style = `font-size: ${m.countFont}px; color: ${accentHex}; background-color: rgba(${accentBytes}, 0.16); padding: 2px ${m.listWidth < 120 ? 5 : 8}px;`;
+			headerLeft.add_child(countLabel);
+		}
 
 		header.add_child(headerLeft);
 		header.add_child(addButton);
@@ -281,6 +297,8 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 			...HORIZONTAL,
 			x_expand: true,
 			reactive: !isPreview && !editMode,
+			can_focus: !isPreview && !editMode,
+			accessible_name: task.text,
 			style: `${rowBg} border-radius: ${m.rowRadius}px; padding: ${m.rowPadV}px ${m.rowPadH}px; spacing: ${m.rowGap}px;`,
 		});
 
@@ -288,6 +306,7 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 			style_class: `widget-action-button widget-task-checkbox widget-todo-checkbox${task.done ? '' : ' widget-todo-checkbox-unchecked'}`,
 			reactive: true,
 			can_focus: true,
+			accessible_name: task.done ? _('Mark task active') : _('Mark task done'),
 			x_expand: false,
 			y_expand: false,
 			x_align: Clutter.ActorAlign.CENTER,
@@ -316,7 +335,6 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 		const textLabel = new St.Label({
 			style_class: task.done ? 'widget-todo-task-done' : 'widget-todo-task-text',
 			x_expand: true,
-			width: m.textWidth,
 			y_align: Clutter.ActorAlign.CENTER,
 			style: `font-size: ${m.textFont}px; color: ${task.done ? mutedColor : textColor};`,
 		});
@@ -334,6 +352,7 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 
 		const deleteButton = new St.Button({
 			style_class: 'widget-action-button widget-task-delete-button widget-todo-delete-button',
+			accessible_name: _('Delete task'),
 			child: new St.Icon({
 				icon_name: 'window-close-symbolic',
 				icon_size: m.delIconSize,
@@ -356,6 +375,12 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 			let lastClickAt = 0;
 			let lastClickX = 0;
 			let lastClickY = 0;
+			const openRowPopup = () => popup?.openView({
+				task,
+				theme,
+				onEdit: nextText => updateTaskText(task, rowIndex, nextText),
+				onDelete: () => deleteTask(task, rowIndex),
+			});
 			row.connectObject('button-press-event', (_actor, event) => {
 				if (event.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
 				const source = event.get_source?.();
@@ -369,17 +394,19 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 				const timedDouble = now - lastClickAt <= 400 && Math.hypot(x - lastClickX, y - lastClickY) <= 12;
 				if (nativeDouble || timedDouble) {
 					lastClickAt = 0;
-					popup?.openView({
-						task,
-						theme,
-						onEdit: nextText => updateTaskText(task, rowIndex, nextText),
-						onDelete: () => deleteTask(task, rowIndex),
-					});
+					openRowPopup();
 					return Clutter.EVENT_STOP;
 				}
 				lastClickAt = now;
 				lastClickX = x;
 				lastClickY = y;
+				return Clutter.EVENT_PROPAGATE;
+			}, 'key-press-event', (_actor, event) => {
+				const sym = event.get_key_symbol();
+				if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter || sym === Clutter.KEY_space) {
+					openRowPopup();
+					return Clutter.EVENT_STOP;
+				}
 				return Clutter.EVENT_PROPAGATE;
 			}, row);
 		}
@@ -414,7 +441,26 @@ export function render({body, widget, theme, sizeForWidget, editMode = false, is
 			}));
 			return;
 		}
-		tasks.forEach((task, index) => taskList.add_child(buildTaskRow(task, index)));
+		if (m.columns > 1) {
+			for (let index = 0; index < tasks.length; index += m.columns) {
+				const gridRow = new St.BoxLayout({
+					...HORIZONTAL,
+					x_expand: true,
+					style: `spacing: ${m.columnGap}px;`,
+				});
+				for (let col = 0; col < m.columns; col++) {
+					const taskIndex = index + col;
+					if (taskIndex < tasks.length) {
+						gridRow.add_child(buildTaskRow(tasks[taskIndex], taskIndex));
+					} else {
+						gridRow.add_child(new St.Widget({x_expand: true}));
+					}
+				}
+				taskList.add_child(gridRow);
+			}
+		} else {
+			tasks.forEach((task, index) => taskList.add_child(buildTaskRow(task, index)));
+		}
 
 		if (scrollToBottom && !state.scrollIdleId) {
 			state.scrollIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {

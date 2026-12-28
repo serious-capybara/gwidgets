@@ -109,7 +109,9 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		style_class: 'widget-github-avatar',
 		child: avatarInitialsLabel,
 		reactive: true,
+		can_focus: true,
 		track_hover: true,
+		accessible_name: _('Open GitHub profile'),
 		style: `background-color: ${textRgba(0.15)}; width: ${avatarSize}px; height: ${avatarSize}px;`,
 		y_align: Clutter.ActorAlign.CENTER,
 		x_expand: false,
@@ -118,14 +120,21 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 	const usernameLabel = new St.Label({
 		style_class: 'widget-github-bold',
 		text: _('Click to set username'),
+		x_expand: true,
+		x_align: Clutter.ActorAlign.FILL,
 		y_align: Clutter.ActorAlign.CENTER,
 		style: `font-size: ${layout.username}px; color: ${textColor};`,
 		reactive: true,
+		can_focus: true,
+		accessible_name: _('Edit GitHub username'),
 	});
+	usernameLabel.clutter_text.line_wrap = false;
+	usernameLabel.clutter_text.single_line_mode = true;
 	usernameLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 
 	const usernameEntry = new St.Entry({
 		can_focus: true,
+		x_expand: true,
 		y_align: Clutter.ActorAlign.CENTER,
 		style: `font-size: ${layout.username}px; color: ${textColor}; width: ${layout.entryWidth}px;`,
 	});
@@ -134,17 +143,26 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 	const badgeLabel = new St.Label({
 		style_class: 'widget-github-bold',
 		text: '',
+		x_expand: false,
 		y_align: Clutter.ActorAlign.CENTER,
 		style: `font-size: ${layout.badge || 11}px; color: ${textColor};`,
 	});
+	badgeLabel.clutter_text.line_wrap = false;
+	badgeLabel.clutter_text.single_line_mode = true;
+	badgeLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 
 	const statusFont = layout.footerFont || Math.max(8, layout.badge);
 	const statusLabel = new St.Label({
 		style_class: 'widget-github-secondary',
 		text: isMini ? _('Set user') : _('Click username to configure'),
+		x_expand: true,
+		x_align: Clutter.ActorAlign.FILL,
 		y_align: Clutter.ActorAlign.CENTER,
 		style: `font-size: ${statusFont}px; color: ${textColor};`,
 	});
+	statusLabel.clutter_text.line_wrap = false;
+	statusLabel.clutter_text.single_line_mode = true;
+	statusLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 	const setStatus = text => {
 		statusLabel.text = text;
 	};
@@ -152,7 +170,6 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 	headerBox.add_child(avatarWidget);
 	headerBox.add_child(usernameLabel);
 	headerBox.add_child(usernameEntry);
-	headerBox.add_child(new St.Widget({x_expand: true}));
 	headerBox.add_child(badgeLabel);
 	mainBox.add_child(headerBox);
 
@@ -167,41 +184,45 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 	const statsView = isLarge ? createStatsView(metrics) : null;
 	if (statsView) mainBox.add_child(statsView.actor);
 
-	if (!isMini) {
+	if (!isMini && refH >= 155) {
 		const footerBox = new St.BoxLayout({
 			...HORIZONTAL,
 			x_align: Clutter.ActorAlign.FILL,
 			x_expand: true,
+			style: 'spacing: 8px;',
 		});
 		footerBox.add_child(statusLabel);
 
-		const legendBox = new St.BoxLayout({
-			y_align: Clutter.ActorAlign.CENTER,
-			x_align: Clutter.ActorAlign.END,
-			x_expand: true,
-			style_class: 'widget-github-legend',
-		});
-		const legendFont = layout.footerFont || 12;
-		legendBox.add_child(new St.Label({
-			style_class: 'widget-github-secondary widget-github-legend-less',
-			text: _('Less'),
-			y_align: Clutter.ActorAlign.CENTER,
-			style: `font-size: ${legendFont}px; color: ${textColor};`,
-		}));
-		for (const color of [EMPTY_CELL_COLOR, ...levelColors.slice().reverse()]) {
-			legendBox.add_child(new St.Widget({
-				style_class: 'widget-github-legend-cell',
+		if (metrics.contentW >= 185) {
+			const legendBox = new St.BoxLayout({
 				y_align: Clutter.ActorAlign.CENTER,
-				style: `background-color: ${color};`,
+				x_align: Clutter.ActorAlign.END,
+				x_expand: false,
+				style_class: 'widget-github-legend',
+			});
+			const legendFont = layout.footerFont || 12;
+			const legendCellSize = Math.max(6, Math.min(13, Math.round(legendFont * 0.85)));
+			legendBox.add_child(new St.Label({
+				style_class: 'widget-github-secondary widget-github-legend-less',
+				text: _('Less'),
+				y_align: Clutter.ActorAlign.CENTER,
+				style: `font-size: ${legendFont}px; color: ${textColor};`,
 			}));
+			for (const color of [EMPTY_CELL_COLOR, ...levelColors.slice().reverse()]) {
+				legendBox.add_child(new St.Widget({
+					style_class: 'widget-github-legend-cell',
+					y_align: Clutter.ActorAlign.CENTER,
+					style: `background-color: ${color}; width: ${legendCellSize}px; height: ${legendCellSize}px;`,
+				}));
+			};
+			legendBox.add_child(new St.Label({
+				style_class: 'widget-github-secondary widget-github-legend-more',
+				text: _('More'),
+				y_align: Clutter.ActorAlign.CENTER,
+				style: `font-size: ${legendFont}px; color: ${textColor};`,
+			}));
+			footerBox.add_child(legendBox);
 		};
-		legendBox.add_child(new St.Label({
-			style_class: 'widget-github-secondary widget-github-legend-more',
-			text: _('More'),
-			y_align: Clutter.ActorAlign.CENTER,
-			style: `font-size: ${legendFont}px; color: ${textColor};`,
-		}));
-		footerBox.add_child(legendBox);
 		mainBox.add_child(footerBox);
 	};
 
@@ -265,7 +286,8 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 			() => !state.cancellable.is_cancelled() && requestGeneration === state.requestGeneration &&
 				requestedUsername === username && mainBox.get_parent() === body,
 			({byDate, yearTotal}) => {
-				badgeLabel.text = _('%s commits').format(formatCount(yearTotal));
+				const countText = formatCount(yearTotal);
+				badgeLabel.text = metrics.contentW < 115 ? countText : _('%s commits').format(countText);
 				const now = GLib.DateTime.new_now_local();
 				setStatus(isMini ? now.format('%H:%M') : _('Synced %s').format(now.format('%H:%M')));
 				latestByDate = byDate;
@@ -329,10 +351,17 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		if (event.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
 		startEdit();
 		return Clutter.EVENT_STOP;
+	}, 'key-press-event', (_actor, event) => {
+		const sym = event.get_key_symbol();
+		if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter || sym === Clutter.KEY_space) {
+			startEdit();
+			return Clutter.EVENT_STOP;
+		};
+		return Clutter.EVENT_PROPAGATE;
 	}, mainBox);
 
-	avatarWidget.connectObject('button-release-event', (_actor, event) => {
-		if (event.get_button() !== 1 || !isValidUsername(username)) return Clutter.EVENT_PROPAGATE;
+	const openProfile = () => {
+		if (!isValidUsername(username)) return false;
 		Gio.AppInfo.launch_default_for_uri_async(profileUrlFor(username), null, null, (_source, result) => {
 			try {
 				Gio.AppInfo.launch_default_for_uri_finish(result);
@@ -340,7 +369,18 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 				console.warn(`Could not open GitHub profile: ${error.message}`);
 			};
 		});
-		return Clutter.EVENT_STOP;
+		return true;
+	};
+
+	avatarWidget.connectObject('button-release-event', (_actor, event) => {
+		if (event.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
+		return openProfile() ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+	}, 'key-press-event', (_actor, event) => {
+		const sym = event.get_key_symbol();
+		if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter || sym === Clutter.KEY_space) {
+			return openProfile() ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+		};
+		return Clutter.EVENT_PROPAGATE;
 	}, mainBox);
 
 	usernameEntry.clutter_text.connectObject('key-press-event', (_actor, event) => {

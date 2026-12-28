@@ -100,11 +100,13 @@ export function formatValue(value) {
 	}).format(value);
 };
 
-export function formatChange(change, percent) {
+export function formatChange(change, percent, compact = false) {
 	if (!Number.isFinite(change) || !Number.isFinite(percent)) return '—';
 	const sign = change > 0 ? '+' : change < 0 ? '−' : '';
+	const pctText = `${sign}${Math.abs(percent).toFixed(2)}%`;
+	if (compact) return pctText;
 	const absolute = formatValue(Math.abs(change));
-	return `${sign}${absolute}  ${sign}${Math.abs(percent).toFixed(2)}%`;
+	return `${sign}${absolute}  ${pctText}`;
 };
 
 export function previewQuotesForSymbols(symbols) {

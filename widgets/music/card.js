@@ -130,7 +130,7 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 	const typo = widgetTypography(width, height, theme);
 
-	const tiny = width < 110 || height < 115;
+	const tiny = width < 110 || height < 115 || (width <= 125 && height <= 125);
 	const radius = theme.radius ?? 24;
 	const cornerPad = Number.isFinite(theme.cornerPadding)
 		? theme.cornerPadding
@@ -138,7 +138,7 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	const pad = tiny
 		? Math.max(8, Math.round(cornerPad * 0.72))
 		: Math.max(clamp(Math.round(minSide * 0.068), 9, 22), cornerPad);
-	const baseGap = tiny ? 5 : clamp(Math.round(minSide * 0.044), 6, 15);
+	const baseGap = tiny ? 4 : clamp(Math.round(minSide * 0.044), 6, 15);
 	const availableWidth = Math.max(44, width - pad * 2);
 	const availableHeight = Math.max(44, height - pad * 2);
 
@@ -155,32 +155,31 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 				? 'header'
 				: 'portrait';
 	const narrowPortrait = mode === 'portrait' && availableWidth < 138;
-	const gap = mode === 'portrait' ? clamp(Math.round(minSide * 0.036), 5, 13) : baseGap;
+	const gap = mode === 'portrait' ? clamp(Math.round(minSide * 0.036), 4, 13) : baseGap;
+
+	const titleFont = typo.title;
+	const artistFont = typo.subheading;
+	const timeFont = typo.caption;
+	const titleH = Math.ceil(titleFont * 1.35);
+	const artistH = Math.ceil(artistFont * 1.3);
+	const timeH = Math.ceil(timeFont * 1.3);
+	const roomy = minSide >= 260;
 
 	let cover = 0;
 	if (mode === 'wide') {
 		cover = wideCoverCandidate;
 	} else if (mode === 'header') {
-		cover = clamp(Math.round(availableHeight * 0.36), 38, Math.min(104, Math.round(availableWidth * 0.34)));
+		const maxCoverW = Math.max(28, Math.min(104, Math.round(availableWidth * 0.34)));
+		cover = clamp(Math.round(availableHeight * 0.36), Math.min(38, maxCoverW), maxCoverW);
 	} else if (mode === 'portrait') {
 		cover = narrowPortrait
-			? clamp(Math.round(Math.min(availableWidth * 0.42, availableHeight * 0.31)), 34, 50)
-			: clamp(Math.round(Math.min(availableWidth * 0.46, availableHeight * 0.34)), 54, 184);
+			? clamp(Math.round(Math.min(availableWidth * 0.42, availableHeight * 0.30)), 32, 50)
+			: clamp(Math.round(Math.min(availableWidth * 0.46, availableHeight * 0.32)), 48, 184);
 	};
 
 	const timelineWidth = mode === 'wide' ? Math.max(80, availableWidth - cover - gap) : availableWidth;
 	const controlsWidth = timelineWidth;
-	const showTimeline = !tiny && (mode === 'wide' ? (availableHeight >= 96 && timelineWidth >= 130) : availableHeight >= 118);
-	const showTimeLabels = showTimeline && timelineWidth >= 116 && availableHeight >= (mode === 'wide' ? 115 : mode === 'header' ? 128 : 185);
-
-	const titleFont = typo.title;
-	const artistFont = typo.subheading;
-	const timeFont = typo.caption;
-	const barHeight = clamp(Math.round(minSide * 0.022), 4, 7);
-	const thumbSize = clamp(Math.round(barHeight * 2.15), 10, 15);
-	const roomy = minSide >= 260;
-
-	const bottomControlCount = (narrowPortrait || mode === 'tiny') ? 3 : 5;
+	const bottomControlCount = (narrowPortrait || mode === 'tiny' || controlsWidth < 118) ? 3 : 5;
 	const fitted = fitControlSizes(
 		controlsWidth,
 		bottomControlCount,
@@ -191,7 +190,21 @@ export function createCard(theme, createLabel, widgetWidth, widgetHeight, blurre
 	const ctrlBtnSize = fitted.ctrl;
 	const playBtnSize = fitted.play;
 	const ctrlGap = fitted.gap;
-	const cornerBtnSize = clamp(Math.round(cover * 0.48), 20, 26);
+	const cornerBtnSize = clamp(Math.round(cover * 0.48), 18, 26);
+
+	const barHeight = clamp(Math.round(minSide * 0.022), 4, 7);
+	const thumbSize = clamp(Math.round(barHeight * 2.15), 10, 15);
+	const sliderBlockH = Math.max(barHeight, thumbSize) + 8;
+	const baseBodyH = mode === 'wide'
+		? (titleH + artistH + 2 + playBtnSize + gap * 2)
+		: mode === 'header'
+			? (Math.max(cover, titleH + artistH + 2) + playBtnSize + gap * 2)
+			: ((mode === 'portrait' ? cover + gap : 0) + titleH + artistH + 2 + playBtnSize + gap * 2);
+	const timelineMinH = sliderBlockH + gap;
+	const showTimeline = !tiny && (mode === 'wide' ? timelineWidth >= 130 : true) &&
+		(availableHeight >= baseBodyH + timelineMinH);
+	const showTimeLabels = showTimeline && timelineWidth >= 116 &&
+		(availableHeight >= baseBodyH + timelineMinH + timeH + 4);
 
 	const card = {};
 	const borderInset = theme?.stroke !== false ? 2 : 0;

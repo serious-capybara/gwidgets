@@ -4,7 +4,7 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 import {surfaceStyle} from '../../utils/widget.js';
-import {SUPPORTED_RATIOS} from '../../utils/widgetSize.js';
+import {SUPPORTED_RATIOS, effectiveBorderRadius} from '../../utils/widgetSize.js';
 
 export const type = 'clock';
 export const label = 'Analog Clock';
@@ -58,6 +58,7 @@ const AnalogClockFace = GObject.registerClass(
 			});
 
 			this._dark = theme?.dark ?? false;
+			this._baseRadius = theme?.radius ?? 26;
 			this._accent = colorFromHex(theme?.accent, [0.86, 0.1, 0.12]);
 			this._marks = this._dark ? [0.96, 0.96, 0.96] : [0.14, 0.12, 0.18];
 			this._hands = this._dark ? [1, 1, 1] : [0.12, 0.11, 0.16];
@@ -125,8 +126,11 @@ const AnalogClockFace = GObject.registerClass(
 			const inset = clamp(Math.round(size * 0.075), 4, 24);
 			const centerX = width / 2;
 			const centerY = height / 2;
-			const halfW = Math.max(8, width / 2 - inset);
-			const halfH = Math.max(8, height / 2 - inset);
+			const rawHalfW = Math.max(8, width / 2 - inset);
+			const rawHalfH = Math.max(8, height / 2 - inset);
+			const maxDialReach = Math.round(Math.min(rawHalfW, rawHalfH) * 1.28);
+			const halfW = Math.min(rawHalfW, maxDialReach);
+			const halfH = Math.min(rawHalfH, maxDialReach);
 			const marks = this._marks;
 
 			roundedRectangle(dialCr, 0, 0, width, height, clockRadius);
@@ -174,7 +178,7 @@ const AnalogClockFace = GObject.registerClass(
 			const size = Math.min(width, height);
 			const s = size / 220;
 			const inset = clamp(Math.round(size * 0.075), 4, 24);
-			const clockRadius = clamp(Math.round(size * 0.13), 8, 38);
+			const clockRadius = clamp(effectiveBorderRadius(this._baseRadius, width, height), 8, Math.floor(size / 2));
 			const centerX = width / 2;
 			const centerY = height / 2;
 			const halfW = Math.max(8, width / 2 - inset);

@@ -4,17 +4,12 @@
 }
 
 .widget-app-launcher-content {
-	padding: 12px;
-}
-
-.widget-app-launcher-grid,
-.widget-app-launcher-row {
-	spacing: 8px;
+	padding: 0;
 }
 
 .widget-app-launcher-empty {
 	opacity: 0.55;
-	font-size: 14px;
+	text-align: center;
 }
 
 .widget-app-launcher-button,

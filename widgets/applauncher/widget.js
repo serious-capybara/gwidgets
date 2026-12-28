@@ -5,6 +5,7 @@ import {VERTICAL, HORIZONTAL} from '../../compatibility.js';
 import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import Pango from 'gi://Pango';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 import {
@@ -96,7 +97,12 @@ function gridContentSize(widgetWidth, widgetHeight, outerMargin = OUTER_MARGIN) 
 	};
 };
 
-function computeGridLayout(appCount, widgetWidth, widgetHeight, outerMargin = OUTER_MARGIN) {
+function computeGridGap(widgetWidth, widgetHeight) {
+	const minSide = Math.min(widgetWidth, widgetHeight);
+	return Math.max(4, Math.min(14, Math.round(minSide * 0.038)));
+};
+
+function computeGridLayout(appCount, widgetWidth, widgetHeight, outerMargin = OUTER_MARGIN, gap = GRID_GAP) {
 	if (appCount <= 0) {
 		return { cols: 1, rows: 1 };
 	};
@@ -106,8 +112,8 @@ function computeGridLayout(appCount, widgetWidth, widgetHeight, outerMargin = OU
 
 	for (let cols = 1; cols <= appCount; cols++) {
 		const rows = Math.ceil(appCount / cols);
-		const cellWidth = (content.width - (GRID_GAP * (cols - 1))) / cols;
-		const cellHeight = (content.height - (GRID_GAP * (rows - 1))) / rows;
+		const cellWidth = (content.width - (gap * (cols - 1))) / cols;
+		const cellHeight = (content.height - (gap * (rows - 1))) / rows;
 		const minCell = Math.min(cellWidth, cellHeight);
 		const empty = (cols * rows) - appCount;
 
@@ -127,8 +133,11 @@ function computeGridLayout(appCount, widgetWidth, widgetHeight, outerMargin = OU
 function maxAppsFor(_sizeKey, width, height) {
 	const minSide = Math.min(width, height);
 	const area = width * height;
-	if (minSide < 145)
+	if (minSide < 145) {
+		if (width >= 220 || (width >= 135 && height >= 175))
+			return 6;
 		return 4;
+	};
 	if (area < 75000)
 		return 8;
 	if (area < 140000)
@@ -136,11 +145,11 @@ function maxAppsFor(_sizeKey, width, height) {
 	return 16;
 };
 
-function computeIconMetrics(cols, rows, widgetWidth, widgetHeight, outerMargin = OUTER_MARGIN) {
+function computeIconMetrics(cols, rows, widgetWidth, widgetHeight, outerMargin = OUTER_MARGIN, gap = GRID_GAP) {
 	const content = gridContentSize(widgetWidth, widgetHeight, outerMargin);
 
-	const cellWidth = (content.width - (GRID_GAP * (cols - 1))) / cols;
-	const cellHeight = (content.height - (GRID_GAP * (rows - 1))) / rows;
+	const cellWidth = (content.width - (gap * (cols - 1))) / cols;
+	const cellHeight = (content.height - (gap * (rows - 1))) / rows;
 	const minCell = Math.max(MIN_ICON_SIZE, Math.min(cellWidth, cellHeight));
 
 	const padding = Math.min(TILE_PADDING_MAX, Math.max(TILE_PADDING_MIN, Math.round(minCell * TILE_PADDING_RATIO)));
@@ -170,8 +179,9 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 		? theme.cornerPadding
 		: cornerSafePadding(width, height, theme?.radius ?? 26, theme?.stroke !== false);
 	const outerMargin = Math.min(width, height) < 140
-		? Math.max(8, Math.round(cornerPad * 0.72))
+		? cornerPad
 		: Math.max(OUTER_MARGIN, cornerPad);
+	const gridGap = computeGridGap(width, height);
 	const tileRadius = Math.max(8, Math.min(14, (theme?.radius ?? 26) - Math.round(outerMargin * 0.55)));
 
 	const dataDirectory = getDataDir('applauncher');
@@ -199,6 +209,7 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 		x_align: Clutter.ActorAlign.FILL,
 		y_align: Clutter.ActorAlign.FILL,
 		style_class: 'widget-app-launcher-grid',
+		style: `spacing: ${gridGap}px;`,
 	});
 
 	container.add_child(grid);
@@ -244,13 +255,16 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 				style_class: 'widget-app-launcher-empty',
 				style: `color: ${textColor}; font-size: ${emptyFont}px;`,
 			});
+			emptyLabel.clutter_text.line_wrap = true;
+			emptyLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+			emptyLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 			grid.add_child(emptyLabel);
 			return;
 		};
 
 		const maxApps = maxAppsFor(sizeKey, width, height);
 		const displayApps = apps.slice(0, Math.min(maxApps, MAX_APPS));
-		const { cols, rows } = computeGridLayout(displayApps.length, width, height, outerMargin);
+		const { cols, rows } = computeGridLayout(displayApps.length, width, height, outerMargin, gridGap);
 
 		const cells = [];
 
@@ -268,13 +282,15 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 				x_align: Clutter.ActorAlign.FILL,
 				y_align: Clutter.ActorAlign.FILL,
 				style_class: 'widget-app-launcher-row',
+				style: `spacing: ${gridGap}px;`,
 			});
 			grid.add_child(rowBox);
 
 			for (let colIndex = 0; colIndex < cols; colIndex++) {
 				const appIndex = rowIndex * cols + colIndex;
 				if (appIndex >= displayApps.length) {
-					break;
+					rowBox.add_child(new St.Widget({x_expand: true, y_expand: true}));
+					continue;
 				};
 
 				const app = displayApps[appIndex];
@@ -286,11 +302,12 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 					reactive: true,
 					can_focus: true,
 					track_hover: true,
+					accessible_name: displayName,
 					x_expand: true,
 					y_expand: true,
 					style: buildTileStyle(tileBaseBg, TILE_PADDING_MIN, tileRadius),
-					x_align: Clutter.ActorAlign.CENTER,
-					y_align: Clutter.ActorAlign.CENTER,
+					x_align: Clutter.ActorAlign.FILL,
+					y_align: Clutter.ActorAlign.FILL,
 				});
 
 				const cellBox = new St.BoxLayout({
@@ -353,6 +370,15 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 					return Clutter.EVENT_STOP;
 				}, button);
 
+				button.connectObject('key-press-event', (_actor, event) => {
+					const sym = event.get_key_symbol();
+					if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter || sym === Clutter.KEY_space) {
+						launchApp(appInfo, app, displayName);
+						return Clutter.EVENT_STOP;
+					};
+					return Clutter.EVENT_PROPAGATE;
+				}, button);
+
 				cells.push(cell);
 			};
 		};
@@ -363,7 +389,8 @@ export function render({ body, widget, theme, sizeForWidget, isPreview = false }
 			const preview = String(widget?.id).startsWith('preview-');
 			const currentWidth = preview || body.width < width / 2 ? width : body.width;
 			const currentHeight = preview || body.height < height / 2 ? height : body.height;
-			const {padding, iconSize} = computeIconMetrics(cols, rows, currentWidth, currentHeight, outerMargin);
+			const currentGap = computeGridGap(currentWidth, currentHeight);
+			const {padding, iconSize} = computeIconMetrics(cols, rows, currentWidth, currentHeight, outerMargin, currentGap);
 			for (const cell of cells)
 				updateCell(cell, padding, iconSize);
 		};

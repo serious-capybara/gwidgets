@@ -45,38 +45,51 @@ export function computeTodoLayout(width, height, theme, typo) {
 
 	const isMedium = width >= 320 && aspect >= 1.55;
 	const leftColWidth = isMedium ? px(96) : 0;
-	const rowPadV = isMedium ? px(6) : px(5);
-	const rowPadH = isMedium ? px(11) : px(10);
-	const rowGap = isMedium ? px(7) : px(6);
-	const checkSize = Math.max(px(15), typo.body + 4);
-	const delSize = isMedium ? Math.max(px(20), typo.body + 8) : Math.max(px(19), typo.body + 7);
 	const listWidth = isMedium
 		? Math.max(80, width - bodyPadding - leftColWidth - 12)
 		: Math.max(48, width - bodyPadding);
+	const compactRow = listWidth < 130;
+	const columns = isMedium && listWidth >= 520 ? 2 : 1;
+	const columnGap = columns > 1 ? px(10) : 0;
+	const rowContainerWidth = Math.floor((listWidth - columnGap * (columns - 1)) / columns);
+
+	const rowPadV = isMedium ? px(6) : compactRow ? px(3) : px(5);
+	const rowPadH = isMedium ? px(11) : compactRow ? Math.max(5, Math.min(8, Math.round(listWidth * 0.06))) : px(10);
+	const rowGap = isMedium ? px(7) : compactRow ? Math.max(3, Math.round(listWidth * 0.04)) : px(6);
+	const checkSize = compactRow ? Math.max(12, Math.min(px(14), typo.body + 2)) : Math.max(px(15), typo.body + 4);
+	const delSize = compactRow ? Math.max(14, Math.min(px(16), typo.body + 4)) : (isMedium ? Math.max(px(20), typo.body + 8) : Math.max(px(19), typo.body + 7));
+	const addBtnSize = isMedium ? Math.max(px(30), typo.title + 10) : compactRow ? Math.max(18, Math.min(24, typo.title + 5)) : Math.max(px(26), typo.title + 8);
+	const mode = isMedium ? 'medium' : (height >= 285 && width >= 250 ? 'large' : 'small');
 	const textWidth = Math.max(
 		16,
-		listWidth - rowPadH * 2 - (checkSize + CHECKBOX_TOTAL_BORDER_PX) - delSize - rowGap * 2 - 4
+		rowContainerWidth - rowPadH * 2 - (checkSize + CHECKBOX_TOTAL_BORDER_PX) - delSize - rowGap * 2 - 4
 	);
 
 	return {
-		mode: isMedium ? 'medium' : (height >= 285 && width >= 250 ? 'large' : 'small'),
+		mode,
+		columns,
+		columnGap,
 		bodyPadding,
 		leftColWidth,
 		listWidth,
+		showHeaderIcon: mode === 'medium' || listWidth >= 105,
+		showCountBadge: mode === 'medium' || listWidth >= 82,
+		headerPadBottom: mode === 'small' ? (compactRow ? 5 : 8) : 12,
+		headerIconSize: mode === 'small' ? Math.max(12, Math.min(16, typo.title)) : Math.max(16, Math.round(typo.title * 1.1)),
 		textWidth,
 		titleFont: typo.title,
 		countFont: isMedium ? Math.max(typo.subheading, Math.round(typo.title * 1.4)) : typo.subheading,
-		addBtnSize: isMedium ? Math.max(px(30), typo.title + 10) : Math.max(px(26), typo.title + 8),
-		addIconSize: isMedium ? Math.max(px(15), Math.round(typo.title * 0.85)) : Math.max(px(14), Math.round(typo.title * 0.8)),
+		addBtnSize,
+		addIconSize: compactRow ? Math.max(10, Math.round(addBtnSize * 0.55)) : (isMedium ? Math.max(px(15), Math.round(typo.title * 0.85)) : Math.max(px(14), Math.round(typo.title * 0.8))),
 		rowRadius: isMedium ? px(11) : px(10),
 		rowPadV,
 		rowPadH,
 		rowGap,
 		textFont: typo.body,
 		checkSize,
-		checkIconSize: Math.max(px(10), typo.body - 1),
+		checkIconSize: Math.max(8, checkSize - 5),
 		delSize,
-		delIconSize: Math.max(px(12), typo.body + 1),
+		delIconSize: Math.max(9, Math.round(delSize * 0.62)),
 		confirmSize: isMedium ? Math.max(px(24), typo.body + 10) : Math.max(px(22), typo.body + 8),
 	};
 }

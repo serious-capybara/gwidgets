@@ -1,6 +1,7 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
+import Pango from 'gi://Pango';
 import St from 'gi://St';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {VERTICAL} from '../../compatibility.js';
@@ -51,8 +52,7 @@ const PhotoFrame = GObject.registerClass(
 			this.add_child(this._backLayer);
 			this.add_child(this._frontLayer);
 
-			const minSide = Math.min(width, height);
-			this._emptyBox = this._createEmptyState(minSide);
+			this._emptyBox = this._createEmptyState(this._targetWidth, this._targetHeight);
 			this.add_child(this._emptyBox);
 
 			this._controller = null;
@@ -81,42 +81,69 @@ const PhotoFrame = GObject.registerClass(
 			});
 		};
 
-		_createEmptyState(minSide = 216) {
-			const compact = minSide < 120;
-			const typo = widgetTypography(minSide, minSide, this._theme);
+		_createEmptyState(width = 288, height = 216) {
+			const minSide = Math.min(width, height);
+			const compact = width < 115 || height < 125;
+			const typo = widgetTypography(width, height, this._theme);
 			const titleSize = compact ? typo.subheading : typo.title;
 			const subtitleSize = typo.body;
+			const pad = Number.isFinite(this._theme?.cornerPadding)
+				? this._theme.cornerPadding
+				: cornerSafePadding(width, height, this._radius, this._theme?.stroke !== false);
+			const gap = compact ? 3 : Math.max(4, Math.min(10, Math.round(minSide * 0.03)));
+			const bg = this._theme?.background ?? 'rgba(20, 20, 24, 0.9)';
+			const textColor = this._theme?.text ?? 'rgba(255, 255, 255, 0.88)';
+			const mutedColor = this._theme?.muted ?? 'rgba(255, 255, 255, 0.58)';
+			const border = this._theme?.stroke !== false ? `border: 1px solid ${this._theme?.border ?? 'rgba(255,255,255,0.12)'};` : '';
 			const box = new St.BoxLayout({
 				...VERTICAL,
 				style_class: 'widget-photo-empty',
-				style: `border-radius: ${this._radius}px; ${compact
-					? 'padding: 10px; spacing: 3px;'
-					: `padding: ${Math.max(12, Math.min(24, cornerSafePadding(minSide, minSide, this._radius, this._theme?.stroke !== false)))}px; spacing: ${Math.max(4, Math.min(10, Math.round(minSide * 0.03)))}px;`}`,
-				x_align: Clutter.ActorAlign.CENTER,
-				y_align: Clutter.ActorAlign.CENTER,
+				style: `background-color: ${bg}; border-radius: ${this._radius}px; ${border} padding: ${pad}px; spacing: ${gap}px;`,
+				x_expand: true,
+				y_expand: true,
+				x_align: Clutter.ActorAlign.FILL,
+				y_align: Clutter.ActorAlign.FILL,
 				visible: false,
 			});
+			const inner = new St.BoxLayout({
+				...VERTICAL,
+				x_expand: true,
+				y_expand: true,
+				x_align: Clutter.ActorAlign.CENTER,
+				y_align: Clutter.ActorAlign.CENTER,
+				style: `spacing: ${gap}px;`,
+			});
 
-			box.add_child(new St.Icon({
+			inner.add_child(new St.Icon({
 				icon_name: 'folder-pictures-symbolic',
 				style_class: 'widget-photo-empty-icon',
 				icon_size: Math.max(16, Math.min(56, Math.round(minSide * 0.2))),
+				style: `color: ${mutedColor};`,
 				x_align: Clutter.ActorAlign.CENTER,
 			}));
-			box.add_child(new St.Label({
+			const titleLabel = new St.Label({
 				text: _('No photos found'),
 				style_class: 'widget-photo-empty-title',
-				style: `font-size: ${titleSize}px;`,
+				style: `font-size: ${titleSize}px; color: ${textColor};`,
 				x_align: Clutter.ActorAlign.CENTER,
-			}));
-			if (!compact) {
-				box.add_child(new St.Label({
+			});
+			titleLabel.clutter_text.line_wrap = true;
+			titleLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+			titleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+			inner.add_child(titleLabel);
+			if (!compact && height >= 140) {
+				const subtitleLabel = new St.Label({
 					text: _('Add photos in Preferences'),
 					style_class: 'widget-photo-empty-subtitle',
-					style: `font-size: ${subtitleSize}px;`,
+					style: `font-size: ${subtitleSize}px; color: ${mutedColor};`,
 					x_align: Clutter.ActorAlign.CENTER,
-				}));
+				});
+				subtitleLabel.clutter_text.line_wrap = true;
+				subtitleLabel.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+				subtitleLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+				inner.add_child(subtitleLabel);
 			};
+			box.add_child(inner);
 
 			return box;
 		};

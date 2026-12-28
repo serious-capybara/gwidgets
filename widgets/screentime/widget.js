@@ -98,12 +98,20 @@ function shadePanelColor(cssColor, amount) {
 	return `rgba(${mix(r)}, ${mix(g)}, ${mix(b)}, ${a})`;
 };
 
-function screenTimeConfig(width, height) {
+export function screenTimeConfig(width, height) {
 	const aspect = width / Math.max(1, height);
-	const vertical = (aspect < 1.1 && height >= 165) || (width < 150 && aspect < 1.05);
-	const showChart = width >= 185 && height >= 155;
+	const vertical = aspect < 1.15;
+	const showChart = vertical
+		? (height >= 245 && width >= 175)
+		: (width >= 200 && height >= 145);
 	const maxApps = height < 140 ? 2 : height >= 360 ? 8 : vertical ? 4 : 5;
 	return {showChart, vertical, maxApps};
+};
+
+function configureEllipsizedLabel(labelWidget) {
+	labelWidget.clutter_text.line_wrap = false;
+	labelWidget.clutter_text.single_line_mode = true;
+	labelWidget.clutter_text.ellipsize = Pango.EllipsizeMode.END;
 };
 
 export function render({body, actor, theme, sizeForWidget, widget, settings, refresh, isPreview = false}) {
@@ -180,21 +188,26 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 	});
 	splitBox.add_child(rightPanel);
 
-	const headerBox = new St.BoxLayout({...HORIZONTAL});
+	const compactStackHeader = config.vertical && widgetWidth < 110;
+	const headerBox = new St.BoxLayout({
+		...boxOrientation(compactStackHeader),
+		style: compactStackHeader ? 'spacing: 4px;' : '',
+	});
 	leftPanel.add_child(headerBox);
 
 	const totalTimeLabel = new St.Label({
 		style_class: 'widget-screentime-total',
 		text: '0m',
-		x_expand: true,
+		x_expand: !compactStackHeader,
 		y_align: Clutter.ActorAlign.START,
 		style: `color: ${textColor};`,
 	});
+	configureEllipsizedLabel(totalTimeLabel);
 	headerBox.add_child(totalTimeLabel);
 
 	const controlsColumn = new St.BoxLayout({
-		...VERTICAL,
-		x_align: Clutter.ActorAlign.END,
+		...boxOrientation(compactStackHeader),
+		x_align: compactStackHeader ? Clutter.ActorAlign.FILL : Clutter.ActorAlign.END,
 		style_class: 'widget-screentime-controls',
 	});
 	headerBox.add_child(controlsColumn);
@@ -202,18 +215,22 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 	const dateLabel = new St.Label({
 		style_class: 'widget-screentime-date',
 		text: '',
+		x_expand: compactStackHeader,
+		y_align: Clutter.ActorAlign.CENTER,
 		style: `color: ${textColor};`,
 	});
+	configureEllipsizedLabel(dateLabel);
 	controlsColumn.add_child(dateLabel);
 
 	const navButtonsRow = new St.BoxLayout({style_class: 'widget-screentime-controls'});
 	controlsColumn.add_child(navButtonsRow);
 
-	const buildNavButton = (iconName, action) => {
+	const buildNavButton = (iconName, accessibleName, action) => {
 		const button = new St.Button({
 			style_class: 'widget-action-button screentime-nav-button',
 			reactive: true,
 			can_focus: true,
+			accessible_name: accessibleName,
 			style: `border-color: ${textRgba(0.14)};`,
 			child: new St.Icon({
 				style_class: 'widget-screentime-nav-icon',
@@ -229,6 +246,13 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 			};
 			action();
 			return Clutter.EVENT_STOP;
+		}, 'key-press-event', (_actor, event) => {
+			const sym = event.get_key_symbol();
+			if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter || sym === Clutter.KEY_space) {
+				action();
+				return Clutter.EVENT_STOP;
+			};
+			return Clutter.EVENT_PROPAGATE;
 		}, button);
 		navButtonsRow.add_child(button);
 		return button;
@@ -244,8 +268,8 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 		refreshData();
 	};
 
-	const prevButton = buildNavButton('go-previous-symbolic', goToPreviousDay);
-	const nextButton = buildNavButton('go-next-symbolic', goToNextDay);
+	const prevButton = buildNavButton('go-previous-symbolic', _('Previous day'), goToPreviousDay);
+	const nextButton = buildNavButton('go-next-symbolic', _('Next day'), goToNextDay);
 
 	let chartWrap = null;
 	let chartCanvas = null;
@@ -467,27 +491,32 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 
 		const s = state.geometry.scale || 1;
 		const typo = state.geometry.typo ?? widgetTypography(widgetWidth, widgetHeight, theme);
-		const px = (v) => Math.max(1, Math.round(v * s));
-		const iconSize = Math.max(16, Math.min(38, Math.round(22 * typo.scale)));
+		const iconSize = Math.max(14, Math.min(38, Math.round(20 * typo.scale)));
 		const durationFont = typo.body;
 		const emptyFont = typo.body;
-		const rowH = Math.max(iconSize, Math.round(durationFont * 1.45));
-		const rowSpacing = Math.max(4, Math.min(20, Math.round(10 * typo.scale)));
+		const rowH = Math.max(iconSize, Math.ceil(durationFont * 1.4));
+		const rowSpacing = state.geometry.rowSpacing ?? Math.max(4, Math.min(18, Math.round(10 * typo.scale)));
+		const rowGap = state.geometry.rowGap ?? Math.max(4, Math.min(10, Math.round(8 * typo.scale)));
 		const measured = rightPanel.get_height();
-		const fitted = Math.max(0, (measured > 0 ? measured : state.geometry.listHeight || 0) - px(32) - 2);
+		const verticalPad = state.geometry.sideVerticalPad ?? 16;
+		const fitted = measured > 0
+			? Math.max(0, measured - verticalPad)
+			: Math.max(0, state.geometry.listHeight || 0);
 		const maxByHeight = fitted > 0
 			? Math.max(1, Math.floor((fitted + rowSpacing) / (rowH + rowSpacing)))
 			: config.maxApps;
 		const apps = state.snapshot.apps.slice(0, Math.min(config.maxApps, maxByHeight));
 
 		if (apps.length === 0) {
-			appRowsBox.add_child(new St.Label({
+			const emptyLabel = new St.Label({
 				style_class: 'widget-screentime-empty',
-				text: _('No activity recorded'),
+				text: _('No activity'),
 				x_expand: true,
 				x_align: Clutter.ActorAlign.CENTER,
 				style: `color: ${textColor}; font-size: ${emptyFont}px;`,
-			}));
+			});
+			configureEllipsizedLabel(emptyLabel);
+			appRowsBox.add_child(emptyLabel);
 			return;
 		};
 
@@ -497,6 +526,7 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 					...HORIZONTAL,
 					x_align: Clutter.ActorAlign.FILL,
 					style_class: 'widget-screentime-app-row',
+					style: `spacing: ${rowGap}px;`,
 				});
 
 				const iconSlot = new St.Widget({
@@ -523,7 +553,7 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 					y_align: Clutter.ActorAlign.CENTER,
 					style: `color: ${textColor}; font-size: ${durationFont}px;`,
 				});
-				durationLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+				configureEllipsizedLabel(durationLabel);
 				row.add_child(durationLabel);
 
 				appRowsBox.add_child(row);
@@ -540,20 +570,12 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 			currentHeight / (config.vertical ? 260 : REF_HEIGHT))));
 		if (!isFinite(s) || s <= 0) return;
 		const typo = widgetTypography(currentWidth, currentHeight, theme);
+		const rowSpacing = Math.max(3, Math.min(18, Math.round(10 * typo.scale)));
+		const rowGap = Math.max(4, Math.min(10, Math.round(8 * typo.scale)));
 		state.geometry.scale = s;
 		state.geometry.typo = typo;
-
-		const totalWidth = currentWidth;
-		const totalHeight = currentHeight;
-		const mainWidth = config.vertical ? totalWidth : Math.round(totalWidth * MAIN_PANEL_WIDTH_RATIO);
-		const sideWidth = config.vertical ? totalWidth : totalWidth - mainWidth;
-		const mainHeight = config.vertical ? Math.round(totalHeight * 0.56) : totalHeight;
-		const sideHeight = config.vertical ? totalHeight - mainHeight : totalHeight;
-
-		leftPanel.set_size(mainWidth, mainHeight);
-		rightPanel.set_size(sideWidth, sideHeight);
-
-		splitBox.set_size(currentWidth, currentHeight);
+		state.geometry.rowSpacing = rowSpacing;
+		state.geometry.rowGap = rowGap;
 
 		const cornerMinPad = theme?.cornerPadding ?? cornerSafePadding(currentWidth, currentHeight, radius, theme?.stroke !== false);
 		const padTop = Math.max(cornerMinPad, Math.min(28, Math.round(16 * s)));
@@ -561,22 +583,46 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 		const padLeft = Math.max(cornerMinPad, Math.min(34, Math.round(20 * s)));
 		const padRight = Math.max(Math.round(cornerMinPad * 0.75), Math.min(24, Math.round(12 * s)));
 		const sidePadding = Math.max(Math.round(cornerMinPad * 0.85), Math.min(24, Math.round(12 * s)));
-		state.geometry.listHeight = Math.max(0, sideHeight - padTop - padBottom);
-		leftPanel.style = `background-color: ${panelBgColor}; border-radius: ${leftRadius};`
-			+ `padding: ${padTop}px ${padRight}px ${padBottom}px ${padLeft}px;`;
 
-		rightPanel.style = `background-color: ${sideBgColor}; border-radius: ${rightRadius};`
-			+ `padding: ${padTop}px ${sidePadding}px;`;
-
-		headerBox.style = `margin-bottom: ${Math.max(4, Math.min(20, Math.round(12 * s)))}px; padding-right: ${Math.round(5 * s)}px;`;
-		const totalFont = Math.max(typo.title, Math.round(typo.title * 1.45));
+		const totalFont = Math.max(typo.title, Math.round(typo.title * (compactStackHeader ? 1.15 : 1.40)));
 		const dateFont = typo.subheading;
 		const axisFont = typo.caption;
+		const navSize = Math.max(14, Math.min(38, Math.round(NAV_BUTTON_SIZE_PX * s)));
+		const navIconSize = Math.max(9, Math.min(24, Math.round(NAV_ICON_SIZE_PX * s)));
+		const headerMarginBottom = config.showChart ? Math.max(4, Math.min(20, Math.round(12 * s))) : 0;
+		const measuredHeaderHeight = compactStackHeader
+			? Math.ceil(totalFont * 1.2) + Math.max(navSize, Math.ceil(dateFont * 1.25)) + 6
+			: Math.max(Math.ceil(totalFont * 1.25), Math.ceil(dateFont * 1.25) + navSize + 4);
+
+		const totalWidth = currentWidth;
+		const totalHeight = currentHeight;
+		const mainWidth = config.vertical ? totalWidth : Math.round(totalWidth * MAIN_PANEL_WIDTH_RATIO);
+		const sideWidth = config.vertical ? totalWidth : totalWidth - mainWidth;
+		const mainHeight = config.vertical
+			? (config.showChart
+				? Math.round(totalHeight * 0.54)
+				: Math.min(Math.round(totalHeight * 0.55), padTop + Math.round(padTop * 0.55) + measuredHeaderHeight))
+			: totalHeight;
+		const sideHeight = config.vertical ? Math.max(32, totalHeight - mainHeight) : totalHeight;
+		const sideTopPad = config.vertical ? Math.max(6, Math.round(padTop * 0.55)) : padTop;
+		state.geometry.sideVerticalPad = sideTopPad + padBottom;
+		state.geometry.listHeight = Math.max(0, sideHeight - sideTopPad - padBottom);
+
+		leftPanel.set_size(mainWidth, mainHeight);
+		rightPanel.set_size(sideWidth, sideHeight);
+
+		splitBox.set_size(currentWidth, currentHeight);
+
+		leftPanel.style = `background-color: ${panelBgColor}; border-radius: ${leftRadius};`
+			+ `padding: ${padTop}px ${config.vertical ? padLeft : padRight}px ${config.vertical ? Math.round(padBottom * 0.45) : padBottom}px ${padLeft}px;`;
+
+		rightPanel.style = `background-color: ${sideBgColor}; border-radius: ${rightRadius};`
+			+ `padding: ${sideTopPad}px ${sidePadding}px ${padBottom}px ${sidePadding}px;`;
+
+		headerBox.style = `margin-bottom: ${headerMarginBottom}px; padding-right: ${Math.round(5 * s)}px;`;
 		totalTimeLabel.style = `color: ${textColor}; font-size: ${totalFont}px;`;
 		dateLabel.style = `color: ${textColor}; font-size: ${dateFont}px;`;
 
-		const navSize = Math.max(14, Math.min(38, Math.round(NAV_BUTTON_SIZE_PX * s)));
-		const navIconSize = Math.max(9, Math.min(24, Math.round(NAV_ICON_SIZE_PX * s)));
 		if (prevButton.child) prevButton.child.icon_size = navIconSize;
 		if (nextButton.child) nextButton.child.icon_size = navIconSize;
 		const navStyle = `width: ${navSize}px; height: ${navSize}px;`
@@ -585,13 +631,15 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 		setButtonStyle(nextButton, navStyle);
 
 		if (config.showChart) {
-			const headerReserve = Math.max(24, Math.round((HEADER_RESERVED_HEIGHT_PX + HEADER_MARGIN_BOTTOM_PX) * Math.min(1.5, s)));
-			const yAxisWidth = Math.max(20, Math.round(Y_AXIS_WIDTH_PX * Math.min(1.6, s)));
-			const xAxisHeight = Math.max(10, Math.round(X_AXIS_HEIGHT_PX * Math.min(1.6, s)));
-			const chartWrapWidth = Math.max(20, mainWidth - padLeft - padRight);
-			const chartWrapHeight = Math.max(20, mainHeight - padTop - padBottom - headerReserve);
+			const headerReserve = measuredHeaderHeight + headerMarginBottom;
+			const yAxisWidth = Math.max(Math.ceil(axisFont * 3.1), Math.round(Y_AXIS_WIDTH_PX * Math.min(1.6, s)));
+			const xAxisHeight = Math.max(Math.ceil(axisFont * 1.35), Math.round(X_AXIS_HEIGHT_PX * Math.min(1.6, s)));
+			const xAxisOffset = Math.max(3, Math.round(4 * Math.min(1.5, s)));
+			const leftBottomPad = config.vertical ? Math.round(padBottom * 0.45) : padBottom;
+			const chartWrapWidth = Math.max(20, mainWidth - padLeft - (config.vertical ? padLeft : padRight));
+			const chartWrapHeight = Math.max(20, mainHeight - padTop - leftBottomPad - headerReserve);
 			const plotWidth = Math.max(1, chartWrapWidth - yAxisWidth);
-			const plotHeight = Math.max(1, chartWrapHeight - xAxisHeight);
+			const plotHeight = Math.max(1, chartWrapHeight - xAxisHeight - xAxisOffset);
 			Object.assign(state.geometry, { plotWidth, plotHeight });
 
 			chartCanvas.set_position(0, 0);
@@ -603,15 +651,15 @@ export function render({body, actor, theme, sizeForWidget, widget, settings, ref
 				label.style = `color: ${textColor}; font-size: ${axisFont}px;`;
 			});
 
-			xAxisBox.set_position(0, plotHeight + Math.round(4 * Math.min(1.5, s)));
+			xAxisBox.set_position(0, plotHeight + xAxisOffset);
 			xAxisBox.set_size(plotWidth, xAxisHeight);
-			xAxisBox.style = `margin-bottom: ${Math.round(6 * Math.min(1.5, s))}px;`;
+			xAxisBox.style = 'margin-bottom: 0;';
 			xAxisLabels?.forEach(label => {
 				label.style = `color: ${textColor}; font-size: ${axisFont}px;`;
 			});
 		};
 
-		appRowsBox.style = `spacing: ${Math.max(3, Math.min(20, Math.round(14 * s)))}px;`;
+		appRowsBox.style = `spacing: ${rowSpacing}px;`;
 
 		renderDynamic();
 	};

@@ -81,7 +81,7 @@ export function createLyricsView({
 	const padH = narrow ? Math.max(6, Math.min(pad, 10)) : pad;
 	const vPad = narrow ? 4 : 5;
 	const hPad = narrow ? 6 : 10;
-	const rowWidth = Math.max(48, width - padH * 2 - 18);
+	const rowWidth = Math.max(48, width - padH * 2 - 6);
 	const labelWidth = Math.max(36, rowWidth - hPad * 2 - 2);
 
 	const pangoContext = PangoCairo.font_map_get_default().create_context();
@@ -472,7 +472,8 @@ export function createLyricsView({
 		updateFooterText();
 
 		if (isMessage) {
-			view.list.add_child(new St.Widget({height: Math.max(8, Math.round((viewportH - 36) / 2))}));
+			const msgHeight = measureTextHeight(view.lineEntries[0]?.text ?? '', lyricFont, false) + vPad * 2;
+			view.list.add_child(new St.Widget({height: Math.max(4, Math.round((viewportH - msgHeight) / 2))}));
 		} else if (synced) {
 			view.list.add_child(new St.Widget({height: Math.max(6, Math.round(viewportH * 0.12))}));
 		};

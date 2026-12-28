@@ -101,9 +101,10 @@ export function computeGithubLayout(refW, refH, theme, useGreen) {
 			username: Math.min(typo.title, 14),
 			badge: typo.caption,
 			label: typo.caption,
-			entryWidth: clamp(Math.round(contentW * 0.62), 56, 90),
+			entryWidth: clamp(Math.round(contentW * 0.62), 36, Math.max(36, contentW - 28)),
 			footer: 0, month: 0, spacing: 3, gap: 1, daysW: 0,
-			footerFont: 0, statFont: typo.body, statValueFont: typo.subheading, dayRows: {}, maxWeeks: 14,
+			footerFont: 0, statFont: typo.body, statValueFont: typo.subheading, dayRows: {},
+			maxWeeks: isWide ? 28 : 16,
 		}
 		: isMini
 			? {
@@ -111,10 +112,10 @@ export function computeGithubLayout(refW, refH, theme, useGreen) {
 				username: typo.title,
 				badge: typo.caption,
 				label: typo.caption,
-				entryWidth: clamp(Math.round(contentW * 0.6), 96, 150),
+				entryWidth: clamp(Math.round(contentW * 0.6), 72, Math.max(72, contentW - 36)),
 				footer: 0, month: 0, spacing: 5, gap: 2, daysW: 24,
 				footerFont: typo.caption, statFont: typo.body, statValueFont: typo.subheading,
-				dayRows: translateDayRows(DAY_LABEL_ROWS_MINI), maxWeeks: 16,
+				dayRows: translateDayRows(DAY_LABEL_ROWS_MINI), maxWeeks: 18,
 			}
 			: isLarge
 				? {
@@ -122,7 +123,7 @@ export function computeGithubLayout(refW, refH, theme, useGreen) {
 					username: typo.title,
 					badge: typo.caption,
 					label: typo.caption,
-					entryWidth: clamp(Math.round(minSide * 0.42), 160, 260),
+					entryWidth: clamp(Math.round(minSide * 0.42), 140, Math.max(140, contentW - 56)),
 					footer: clamp(Math.round(typo.caption * 1.15), 14, 22),
 					month: typo.caption,
 					spacing: 8, gap: 3,
@@ -137,7 +138,7 @@ export function computeGithubLayout(refW, refH, theme, useGreen) {
 					username: typo.title,
 					badge: typo.caption,
 					label: typo.caption,
-					entryWidth: clamp(Math.round(contentW * 0.55), 120, 180),
+					entryWidth: clamp(Math.round(contentW * 0.55), 100, Math.max(100, contentW - 44)),
 					footer: typo.caption,
 					month: typo.caption,
 					spacing: 6, gap: 2, daysW: 28,
@@ -152,13 +153,19 @@ export function computeGithubLayout(refW, refH, theme, useGreen) {
 	const monthBottomMargin = isMini ? 0 : 4;
 	const childCount = 2 + (showStats ? 1 : 0) + (showFooter ? 1 : 0);
 	const mainGaps = Math.max(0, childCount - 1) * layout.spacing;
-	const statsBudget = showStats ? 68 : 0;
-	const matrixBudget = Math.max(28, contentH - layout.avatar - layout.month - layout.footer -
+	const statRowPadV = Math.max(4, Math.round(typo.scale * 5));
+	const statRowH = Math.max(16, Math.ceil(Math.max(layout.statFont, layout.statValueFont) * 1.35) + statRowPadV * 2);
+	const statsBudget = showStats ? (statRowH * 3 + 16) : 0;
+	const headerH = Math.max(layout.avatar, Math.ceil(layout.username * 1.3));
+	const monthH = layout.month > 0 ? Math.ceil(layout.month * 1.3) : 0;
+	const footerH = showFooter ? Math.max(layout.footer, Math.ceil(layout.footerFont * 1.3)) : 0;
+	const matrixBudget = Math.max(28, contentH - headerH - monthH - footerH -
 		monthBottomMargin - mainGaps - statsBudget);
-	const cellMax = isLarge ? 20 : 16;
-	const cellSize = Math.max(3, Math.min(cellMax, Math.floor((matrixBudget - 6 * cellGap) / 7)));
 	const matrixBodyGap = isTiny ? 0 : isMini ? 6 : 0;
 	const availableGridWidth = Math.max(28, contentW - dayLabelsWidth - matrixBodyGap);
+	const narrowCellCap = availableGridWidth < 130 ? Math.max(5, Math.floor((availableGridWidth - 9 * cellGap) / 10)) : 16;
+	const cellMax = isLarge ? 20 : narrowCellCap;
+	const cellSize = Math.max(3, Math.min(cellMax, Math.floor((matrixBudget - 6 * cellGap) / 7)));
 	const weeks = Math.max(4, Math.min(layout.maxWeeks,
 		Math.floor((availableGridWidth + cellGap) / (cellSize + cellGap))));
 
@@ -172,6 +179,7 @@ export function computeGithubLayout(refW, refH, theme, useGreen) {
 		isLarge,
 		typo,
 		layout,
+		statRowPadV,
 		cellSize,
 		cellGap,
 		dayLabelsWidth,
@@ -220,7 +228,6 @@ export function createHeatmapView({
 	});
 	const gridCanvas = new St.DrawingArea({
 		x_expand: false,
-		style: `background-color: ${bgColor};`,
 	});
 
 	matrixBody.add_child(dayLabelsColumn);
@@ -256,12 +263,13 @@ export function createHeatmapView({
 		if (isMini) return;
 		const pitch = cellSize + cellGap;
 		monthLabelsRow.destroy_all_children();
-		monthLabelsRow.style = `margin-left: ${dayLabelsWidth}px; height: ${layout.month}px; margin-bottom: ${monthBottomMargin}px;`;
+		const monthH = Math.ceil(layout.month * 1.3);
+		monthLabelsRow.style = `margin-left: ${dayLabelsWidth}px; height: ${monthH}px; margin-bottom: ${monthBottomMargin}px;`;
 
 		let curMonth = -1;
 		let lastLabelEnd = -50;
-		const minLabelSpacing = isLarge ? 20 : 30;
-		const estimatedLabelWidth = 30;
+		const estimatedLabelWidth = Math.max(24, Math.round(layout.month * 2.5));
+		const minLabelSpacing = Math.max(16, Math.round(layout.month * 1.6));
 
 		for (let w = 0; w < weeksToRender; w++) {
 			const weekStartUnix = startUnix + w * 7 * 86400;
@@ -359,7 +367,7 @@ export function createHeatmapView({
 };
 
 export function createStatsView(metrics) {
-	const {textColor, accentHex, typo, layout} = metrics;
+	const {textColor, accentHex, typo, layout, statRowPadV = 6} = metrics;
 	const statsBox = new St.BoxLayout({
 		...VERTICAL,
 		x_expand: true,
@@ -370,7 +378,8 @@ export function createStatsView(metrics) {
 		statsBox.destroy_all_children();
 		const accentRgb = parseCssColor(accentHex);
 		const accentBytes = `${Math.round(accentRgb.r * 255)},${Math.round(accentRgb.g * 255)},${Math.round(accentRgb.b * 255)}`;
-		const statBg = `background-color: rgba(${accentBytes},0.08);`;
+		const statPadH = Math.max(8, Math.round(statRowPadV * 2));
+		const statBg = `background-color: rgba(${accentBytes},0.08); padding: ${statRowPadV}px ${statPadH}px;`;
 		const statsData = [
 			{icon: 'emoji-recent-symbolic', label: _('Today'), value: String(todayCount)},
 			{icon: 'media-playlist-consecutive-symbolic', label: _('Current streak'), value: `${currentStreak}d`},
@@ -393,19 +402,26 @@ export function createStatsView(metrics) {
 				style: `color: ${accentHex};`,
 				y_align: Clutter.ActorAlign.CENTER,
 			}));
-			row.add_child(new St.Label({
+			const statLabel = new St.Label({
 				style_class: 'widget-github-stat-label',
 				text: stat.label,
 				x_expand: true,
 				y_align: Clutter.ActorAlign.CENTER,
 				style: `color: ${textColor}; font-size: ${statFont}px;`,
-			}));
-			row.add_child(new St.Label({
+			});
+			statLabel.clutter_text.line_wrap = false;
+			statLabel.clutter_text.single_line_mode = true;
+			statLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+			row.add_child(statLabel);
+			const valueLabel = new St.Label({
 				style_class: 'widget-github-stat-value',
 				text: stat.value,
 				y_align: Clutter.ActorAlign.CENTER,
 				style: `color: ${textColor}; font-size: ${statValueFont}px;`,
-			}));
+			});
+			valueLabel.clutter_text.line_wrap = false;
+			valueLabel.clutter_text.single_line_mode = true;
+			row.add_child(valueLabel);
 			statsBox.add_child(row);
 		};
 	};

@@ -4,8 +4,8 @@
 }
 
 .widget-screentime-total {
-	font-size: 32px;
 	font-weight: 600;
+	font-feature-settings: "tnum";
 }
 
 .widget-screentime-controls {
@@ -13,38 +13,37 @@
 }
 
 .widget-screentime-date {
-	font-size: 14px;
 	font-weight: 600;
 	opacity: 0.63;
 }
 
 .widget-screentime-axis {
-	font-size: 10px;
 	font-weight: 600;
 	opacity: 0.63;
+	font-feature-settings: "tnum";
 }
 
 .widget-screentime-empty {
-	font-size: 16px;
 	font-weight: 600;
 	opacity: 0.63;
 }
 
 .widget-screentime-duration {
 	font-weight: 600;
-	opacity: 0.63;
+	font-feature-settings: "tnum";
+	opacity: 0.72;
 }
 
 .widget-screentime-nav-icon {
-	opacity: 0.63;
+	opacity: 0.72;
 }
 
 .widget-screentime-app-row {
-	spacing: 10px;
+	spacing: 8px;
 }
 
 .widget-screentime-app-list {
-	spacing: 14px;
+	spacing: 8px;
 }
 
 .screentime-widget StButton {
@@ -63,8 +62,9 @@
 .screentime-widget .screentime-nav-button:hover,
 .screentime-widget .screentime-nav-button:focus,
 .screentime-widget .screentime-nav-button:active {
-	width: 26px;
-	height: 26px;
+	min-width: 0;
+	min-height: 0;
+	padding: 0;
 	border-width: 1px;
 	border-style: solid;
 	border-radius: 6px;
