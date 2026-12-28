@@ -104,6 +104,7 @@ export class DesktopRenderer {
 		if (!enabled) {
 			this._editor.clearSelection();
 		};
+		this._syncPrimaryVisibility();
 		this.rebuild();
 	};
 
@@ -125,9 +126,14 @@ export class DesktopRenderer {
 		this._views.clear();
 	};
 
+	_syncPrimaryVisibility() {
+		if (!this._layer) return;
+		this._layer.visible = Boolean(this._editMode || this._secondaryMonitors?.isPrimaryEnabled?.() !== false);
+	};
+
 	allLayersMap() {
 		const layers = new Map();
-		if (this._layer) {
+		if (this._layer && this._layer.visible) {
 			const primaryIndex = Number.isInteger(Main.layoutManager.primaryIndex)
 				? Main.layoutManager.primaryIndex
 				: 0;
@@ -143,7 +149,7 @@ export class DesktopRenderer {
 		if (this._raisingLayers) return;
 		this._raisingLayers = true;
 		try {
-			if (this._layer) raiseActor(this._layer);
+			if (this._layer && this._layer.visible) raiseActor(this._layer);
 			for (const actor of this._secondaryMonitors?.getLayersMap().values() ?? []) {
 				raiseActor(actor);
 			};
@@ -159,6 +165,7 @@ export class DesktopRenderer {
 	syncSecondaryMonitors(forceRebuild = false) {
 		if (!this._secondaryMonitors) return;
 		this._secondaryMonitors.sync({forceRebuild});
+		this._syncPrimaryVisibility();
 		this.raiseLayers();
 		this.syncWorkspaceSources();
 		this._workspaceIntegration?.queueSync();
@@ -190,6 +197,7 @@ export class DesktopRenderer {
 			x_expand: true,
 			y_expand: true,
 		});
+		this._syncPrimaryVisibility();
 
 		backgroundGroup.add_child(this._layer);
 		this.raiseLayers();
@@ -237,6 +245,7 @@ export class DesktopRenderer {
 				return;
 			};
 			this._secondaryMonitors?.sync();
+			this._syncPrimaryVisibility();
 		};
 		this.raiseLayers();
 		this.syncWorkspaceSources();
@@ -368,6 +377,7 @@ export class DesktopRenderer {
 			this._editor.raiseOverlays();
 			this._editor.restoreSelection();
 		};
+		this._syncPrimaryVisibility();
 		this._secondaryMonitors?.queueSync();
 		this.raiseLayers();
 		this.syncWorkspaceSources();

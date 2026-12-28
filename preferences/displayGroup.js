@@ -1,15 +1,12 @@
 import Adw from 'gi://Adw';
-import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
-const MODE_KEY = 'secondary-monitor-mode';
-const TARGET_KEY = 'secondary-monitor-target';
-const CONNECTORS_KEY = 'secondary-monitor-connectors';
-const BLUR_KEY = 'secondary-monitor-blur';
+const MODE_KEY = 'monitor-display-mode';
+const BUILTIN_KEY = 'builtin-monitor-connector';
 const RUNTIME_DISPLAYS_KEY = 'runtime-displays-json';
-const MODES = ['off', 'mirror', 'clone'];
-const TARGETS = ['all', 'selected'];
+const MODES = ['all', 'built-in', 'external'];
+const AUTO_CONNECTOR = 'auto';
 
 const hasKey = (settings, key) => Boolean(settings?.settings_schema?.has_key(key));
 const setLabel = (widget, label) => (widget.update_property([Gtk.AccessibleProperty.LABEL], [label]), widget);
@@ -24,163 +21,164 @@ function parseRuntimeDisplays(raw) {
 			if (!connector || seen.has(connector)) return acc;
 			seen.add(connector);
 			acc.push({
-				connector, displayName: String(d.displayName ?? '').trim(),
-				width: Math.max(0, Math.round(Number(d.width) || 0)),
-				height: Math.max(0, Math.round(Number(d.height) || 0)),
-				isPrimary: Boolean(d.isPrimary), isVirtual: Boolean(d.isVirtual),
+				connector,
+				displayName: String(d.displayName ?? '').trim(),
+				isBuiltin: Boolean(d.isBuiltin),
 			});
 			return acc;
 		}, []);
-	} catch { return []; }
-}
-
-const readSavedConnectors = settings => hasKey(settings, CONNECTORS_KEY)
-	? [...new Set(settings.get_strv(CONNECTORS_KEY).map(s => String(s ?? '').trim()).filter(Boolean))] : [];
-
-function buildMonitorEntries(settings, _) {
-	const live = hasKey(settings, RUNTIME_DISPLAYS_KEY) ? parseRuntimeDisplays(settings.get_string(RUNTIME_DISPLAYS_KEY)) : [];
-	const saved = readSavedConnectors(settings), savedSet = new Set(saved), liveByConn = new Map(live.map(d => [d.connector, d]));
-	const entries = live.filter(d => !d.isPrimary).map(d => {
-		const title = !d.displayName || d.displayName === d.connector ? d.connector : `${d.displayName} (${d.connector})`;
-		const dims = d.width > 0 && d.height > 0 ? `${d.width}x${d.height}` : '';
-		const subtitle = d.isVirtual ? (dims ? `${dims} · ${_('Wireless / Virtual')}` : _('Wireless / Virtual')) : (dims || _('Connected display'));
-		return {connector: d.connector, title, subtitle, active: savedSet.has(d.connector)};
-	});
-	// Keep saved offline connectors visible so stale entries can still be unchecked cleanly.
-	for (const connector of saved) {
-		const match = liveByConn.get(connector);
-		if (match && !match.isPrimary) continue;
-		entries.push({connector, title: connector, subtitle: match?.isPrimary ? _('Currently set as primary monitor') : _('Not currently connected'), active: true});
+	} catch {
+		return [];
 	}
-	return entries;
 }
 
-const createComboRow = (title, subtitle, labels, tooltip) => setLabel(
-	new Adw.ComboRow({title, subtitle, model: Gtk.StringList.new(labels), use_markup: false, tooltip_text: tooltip}),
-	title
-);
+function formatDisplayLabel(display) {
+	if (!display.displayName || display.displayName === display.connector) return display.connector;
+	return `${display.connector} · ${display.displayName}`;
+}
+
+function buildBuiltinOptions(settings, _) {
+	const live = hasKey(settings, RUNTIME_DISPLAYS_KEY)
+		? parseRuntimeDisplays(settings.get_string(RUNTIME_DISPLAYS_KEY))
+		: [];
+	const saved = hasKey(settings, BUILTIN_KEY)
+		? (settings.get_string(BUILTIN_KEY).trim() || AUTO_CONNECTOR)
+		: AUTO_CONNECTOR;
+	const options = [
+		{value: AUTO_CONNECTOR, label: _('Built-in')},
+		...live.map(d => ({value: d.connector, label: formatDisplayLabel(d)})),
+	];
+	// Keep an offline saved connector selectable so unplugging a display does not reset user choice.
+	if (saved !== AUTO_CONNECTOR && !live.some(d => d.connector === saved)) {
+		options.push({value: saved, label: _('%s (Disconnected)').replace('%s', saved)});
+	}
+	return {options, saved};
+}
 
 function createEmptyRow(title, subtitle) {
-	const row = setLabel(new Adw.ActionRow({title, subtitle, sensitive: false, activatable: false, use_markup: false}), title);
-	row.add_prefix(new Gtk.Image({icon_name: 'video-display-symbolic'}));
+	const row = setLabel(new Adw.ActionRow({
+		title, subtitle, sensitive: false, activatable: false, use_markup: false,
+	}), title);
+	row.add_prefix(new Gtk.Image({
+		icon_name: 'video-display-symbolic',
+		accessible_role: Gtk.AccessibleRole.PRESENTATION,
+	}));
 	return row;
 }
 
 export function createDisplayGroup({settings, _}) {
-	const group = new Adw.PreferencesGroup({
-		title: GLib.markup_escape_text(_('Extra Monitors (HDMI & Wireless)'), -1),
-		description: GLib.markup_escape_text(_('Share desktop widgets onto connected HDMI, USB-C, or wireless displays without altering your primary monitor layout.'), -1),
-	});
+	const title = _('Monitors');
+	const group = setLabel(new Adw.PreferencesGroup({
+		title: GLib.markup_escape_text(title, -1),
+		description: GLib.markup_escape_text(
+			_('Choose which wired or wireless monitors display your desktop widgets.'),
+			-1,
+		),
+	}), title);
 
 	if (!hasKey(settings, MODE_KEY)) {
-		group.add(createEmptyRow(_('Extra monitor settings unavailable'), _('Reload GNOME Shell or recompile extension schemas to configure extra monitors.')));
+		group.add(createEmptyRow(
+			_('Monitor settings unavailable'),
+			_('Reload GNOME Shell or recompile extension schemas to configure monitors.'),
+		));
 		return {group, destroy: () => {}};
 	}
 
-	let destroyed = false, syncing = false, dynamicRows = [], dynamicSignals = [];
-	let lastSignature = null, blurAttached = false, blurBound = false, groupDestroyId = 0;
-	const connectorRows = new Map();
+	let destroyed = false;
+	let syncing = false;
+	let builtinOptions = [];
+	let lastBuiltinSignature = '';
+	let groupDestroyId = 0;
 
-	const modeRow = createComboRow(
-		_('Extra monitors'), _('Choose whether widgets appear on connected HDMI, USB-C, or wireless displays'),
-		[_('Primary monitor only'), _('Projected layout (matches screen size)'), _('GPU mirror (lowest power for wireless)')],
-		_('Choose how widgets are shown on extra monitors')
-	);
-	const targetRow = createComboRow(
-		_('Display selection'), _('Choose whether widgets appear on all extra monitors or only selected ones'),
-		[_('All extra monitors'), _('Selected monitors')], _('Select which extra monitors display widgets')
-	);
-	const blurRow = setLabel(new Adw.SwitchRow({
-		title: _('Blur on extra monitors'),
-		subtitle: _('Use extra GPU memory for frosted wallpaper blur behind projected widgets'),
-		use_markup: false, tooltip_text: _('Enable frosted wallpaper blur behind projected widgets'),
-	}), _('Blur on extra monitors'));
-	if (hasKey(settings, BLUR_KEY)) { settings.bind(BLUR_KEY, blurRow, 'active', Gio.SettingsBindFlags.DEFAULT); blurBound = true; }
+	const modeRow = setLabel(new Adw.ComboRow({
+		title: _('Monitor(s)'),
+		subtitle: _('Monitors that display desktop widgets.'),
+		model: Gtk.StringList.new([_('All'), _('Built-in'), _('External')]),
+		use_markup: false,
+		tooltip_text: _('Choose which monitors display your desktop widgets'),
+	}), _('Monitor(s)'));
+
+	const builtinRow = setLabel(new Adw.ComboRow({
+		title: _('Built-in monitor'),
+		subtitle: _('Name of the built-in monitor.'),
+		model: Gtk.StringList.new([_('Built-in')]),
+		use_markup: false,
+		tooltip_text: _('Choose which monitor is treated as the built-in monitor'),
+	}), _('Built-in monitor'));
+	builtinRow.set_sensitive(hasKey(settings, BUILTIN_KEY));
+
 	group.add(modeRow);
-	group.add(targetRow);
+	group.add(builtinRow);
 
-	const clearDynamicRows = () => {
-		for (const [row, id] of dynamicSignals) row.disconnect(id);
-		for (const row of dynamicRows) group.remove(row);
-		dynamicSignals = []; dynamicRows = []; connectorRows.clear();
+	const syncModeRow = () => {
+		if (destroyed) return;
+		const rawMode = settings.get_string(MODE_KEY);
+		const modeIdx = Math.max(0, MODES.indexOf(rawMode));
+		syncing = true;
+		try {
+			if (modeRow.get_selected() !== modeIdx) modeRow.set_selected(modeIdx);
+		} finally {
+			syncing = false;
+		}
 	};
 
-	const syncMonitorRows = (mode, target) => {
-		if (mode === 'off' || target !== 'selected') {
-			if (lastSignature !== 'hidden') {
-				clearDynamicRows();
-				if (!blurAttached) { group.add(blurRow); blurAttached = true; }
-				lastSignature = 'hidden';
+	const syncBuiltinRow = () => {
+		if (destroyed) return;
+		const {options, saved} = buildBuiltinOptions(settings, _);
+		const signature = options.map(o => `${o.value}\0${o.label}`).join('\n');
+		const targetIdx = Math.max(0, options.findIndex(o => o.value === saved));
+		syncing = true;
+		try {
+			// Skip resetting the StringList when entries are unchanged to avoid dropdown flicker.
+			if (signature !== lastBuiltinSignature) {
+				builtinRow.set_model(Gtk.StringList.new(options.map(o => o.label)));
+				lastBuiltinSignature = signature;
+				builtinOptions = options;
 			}
-			return;
-		}
-		const entries = buildMonitorEntries(settings, _);
-		const signature = entries.length === 0 ? 'empty' : entries.map(e => `${e.connector}\0${e.title}\0${e.subtitle}`).join('\n');
-		// Update switches in place so keyboard focus stays intact during toggles.
-		if (signature === lastSignature) {
-			syncing = true;
-			for (const e of entries) { const r = connectorRows.get(e.connector); if (r && r.get_active() !== e.active) r.set_active(e.active); }
+			if (builtinRow.get_selected() !== targetIdx) builtinRow.set_selected(targetIdx);
+		} finally {
 			syncing = false;
-			return;
 		}
-		if (blurAttached) { group.remove(blurRow); blurAttached = false; }
-		clearDynamicRows();
-		if (entries.length === 0) {
-			const emptyRow = createEmptyRow(_('No extra monitors detected'), _('Connect an HDMI or wireless display to choose it here.'));
-			group.add(emptyRow); dynamicRows.push(emptyRow);
-		} else {
-			for (const entry of entries) {
-				const row = setLabel(new Adw.SwitchRow({
-					title: entry.title, subtitle: entry.subtitle, active: entry.active, use_markup: false, tooltip_text: entry.title,
-				}), entry.title);
-				row.set_sensitive(hasKey(settings, CONNECTORS_KEY));
-				const id = row.connect('notify::active', () => {
-					if (destroyed || syncing || !hasKey(settings, CONNECTORS_KEY)) return;
-					const next = new Set(readSavedConnectors(settings));
-					if (row.get_active()) next.add(entry.connector); else next.delete(entry.connector);
-					settings.set_strv(CONNECTORS_KEY, [...next]);
-				});
-				dynamicSignals.push([row, id]); dynamicRows.push(row); connectorRows.set(entry.connector, row); group.add(row);
-			}
-		}
-		group.add(blurRow); blurAttached = true; lastSignature = signature;
 	};
 
 	const syncAll = () => {
-		if (destroyed) return;
-		const rawMode = settings.get_string(MODE_KEY), mode = MODES.includes(rawMode) ? rawMode : 'off';
-		const rawTarget = hasKey(settings, TARGET_KEY) ? settings.get_string(TARGET_KEY) : 'all';
-		const target = TARGETS.includes(rawTarget) ? rawTarget : 'all';
-		syncing = true;
-		const modeIdx = MODES.indexOf(mode), targetIdx = TARGETS.indexOf(target);
-		if (modeRow.get_selected() !== modeIdx) modeRow.set_selected(modeIdx);
-		if (targetRow.get_selected() !== targetIdx) targetRow.set_selected(targetIdx);
-		syncing = false;
-		targetRow.set_sensitive(mode !== 'off' && hasKey(settings, TARGET_KEY));
-		syncMonitorRows(mode, target);
-		blurRow.set_sensitive(mode === 'mirror' && hasKey(settings, BLUR_KEY));
+		syncModeRow();
+		syncBuiltinRow();
 	};
-
 	syncAll();
-	const bindCombo = (row, key, values) => row.connect('notify::selected', () => {
-		if (destroyed || syncing || !hasKey(settings, key)) return;
-		const next = values[row.get_selected()] ?? values[0];
-		if (settings.get_string(key) !== next) settings.set_string(key, next);
-		syncAll();
+
+	const modeSelectedId = modeRow.connect('notify::selected', () => {
+		if (destroyed || syncing || !hasKey(settings, MODE_KEY)) return;
+		const nextMode = MODES[modeRow.get_selected()] ?? MODES[0];
+		if (settings.get_string(MODE_KEY) !== nextMode) settings.set_string(MODE_KEY, nextMode);
 	});
-	const modeSelectedId = bindCombo(modeRow, MODE_KEY, MODES), targetSelectedId = bindCombo(targetRow, TARGET_KEY, TARGETS);
-	const settingsSignals = [MODE_KEY, TARGET_KEY, CONNECTORS_KEY, RUNTIME_DISPLAYS_KEY]
-		.filter(k => hasKey(settings, k)).map(k => settings.connect(`changed::${k}`, syncAll));
+
+	const builtinSelectedId = builtinRow.connect('notify::selected', () => {
+		if (destroyed || syncing || !hasKey(settings, BUILTIN_KEY)) return;
+		const selected = builtinOptions[builtinRow.get_selected()]?.value ?? AUTO_CONNECTOR;
+		if (settings.get_string(BUILTIN_KEY) !== selected) settings.set_string(BUILTIN_KEY, selected);
+	});
+
+	const settingsSignals = [
+		hasKey(settings, MODE_KEY) ? settings.connect(`changed::${MODE_KEY}`, syncModeRow) : 0,
+		hasKey(settings, BUILTIN_KEY) ? settings.connect(`changed::${BUILTIN_KEY}`, syncBuiltinRow) : 0,
+		hasKey(settings, RUNTIME_DISPLAYS_KEY) ? settings.connect(`changed::${RUNTIME_DISPLAYS_KEY}`, syncBuiltinRow) : 0,
+	].filter(Boolean);
 
 	const destroy = () => {
 		if (destroyed) return;
 		destroyed = true;
-		if (groupDestroyId) { group.disconnect(groupDestroyId); groupDestroyId = 0; }
-		modeRow.disconnect(modeSelectedId); targetRow.disconnect(targetSelectedId);
+		if (groupDestroyId) {
+			group.disconnect(groupDestroyId);
+			groupDestroyId = 0;
+		}
+		modeRow.disconnect(modeSelectedId);
+		builtinRow.disconnect(builtinSelectedId);
 		for (const id of settingsSignals) settings.disconnect(id);
-		settingsSignals.length = 0; clearDynamicRows();
-		if (blurBound) { Gio.Settings.unbind(blurRow, 'active'); blurBound = false; }
+		settingsSignals.length = 0;
+		builtinOptions = [];
 	};
+
 	groupDestroyId = group.connect('destroy', destroy);
 	return {group, destroy};
 }

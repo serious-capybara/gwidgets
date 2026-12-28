@@ -62,15 +62,10 @@ export class ExtensionController {
 		if (this._settings.settings_schema?.has_key('layout-edge-margin')) {
 			this._settings.connectObject('changed::layout-edge-margin', onSpacingChanged, this);
 		};
-		const onSecondaryChanged = () => this._renderer?.syncSecondaryMonitors(true);
-		for (const key of [
-			'secondary-monitor-mode',
-			'secondary-monitor-target',
-			'secondary-monitor-connectors',
-			'secondary-monitor-blur',
-		]) {
+		const onDisplaySettingsChanged = () => this._renderer?.syncSecondaryMonitors(true);
+		for (const key of ['monitor-display-mode', 'builtin-monitor-connector']) {
 			if (this._settings.settings_schema?.has_key(key)) {
-				this._settings.connectObject(`changed::${key}`, onSecondaryChanged, this);
+				this._settings.connectObject(`changed::${key}`, onDisplaySettingsChanged, this);
 			};
 		};
 	};

@@ -80,13 +80,39 @@ export function resolveMonitorContexts(layoutManager, monitorManager = null) {
 	return contexts;
 }
 
-/** Return secondary monitor contexts matching the configured mode and connector filter. */
-export function selectSecondaryMonitors(contexts, {mode, target, connectors} = {}) {
-	if (!mode || mode === 'off') return [];
-	const nonPrimary = (contexts ?? []).filter(c => c && !c.isPrimary && c.width > 0 && c.height > 0);
-	if (target !== 'selected') return nonPrimary;
-	const allowset = new Set(connectors ?? []);
-	return nonPrimary.filter(c => allowset.has(c.connector));
+/** Normalize monitor display mode to all, built-in, or external. */
+export function normalizeMonitorDisplayMode(mode) {
+	return mode === 'built-in' || mode === 'external' ? mode : 'all';
+}
+
+/** Resolve the built-in monitor connector from explicit config or detected monitor flags. */
+export function resolveBuiltinConnector(contexts, configuredBuiltin = 'auto') {
+	const configured = typeof configuredBuiltin === 'string' ? configuredBuiltin.trim() : '';
+	if (configured && configured !== 'auto') {
+		const matched = (contexts ?? []).find(c => c?.connector === configured);
+		return matched ? matched.connector : configured;
+	}
+	const list = (contexts ?? []).filter(Boolean);
+	return list.find(c => c.isBuiltin && c.connector)?.connector ??
+		list.find(c => c.isPrimary && c.connector)?.connector ??
+		list.find(c => c.connector)?.connector ??
+		null;
+}
+
+/** Return whether a monitor context should show widgets under the active display mode. */
+export function isMonitorEnabledForMode(ctx, contexts, config = {}) {
+	if (!ctx || !(ctx.width > 0) || !(ctx.height > 0)) return false;
+	const mode = normalizeMonitorDisplayMode(config?.mode);
+	if (mode === 'all') return true;
+	const builtin = resolveBuiltinConnector(contexts, config?.builtinConnector ?? 'auto');
+	const isBuiltIn = Boolean(builtin && ctx.connector === builtin) || (!builtin && Boolean(ctx.isBuiltin));
+	return mode === 'built-in' ? isBuiltIn : !isBuiltIn;
+}
+
+/** Return secondary monitor contexts matching the configured monitor display mode. */
+export function selectSecondaryMonitors(contexts, config = {}) {
+	const list = contexts ?? [];
+	return list.filter(c => c && !c.isPrimary && isMonitorEnabledForMode(c, list, config));
 }
 
 /** Serialize display contexts into the JSON payload stored for preferences. */
