@@ -36,7 +36,7 @@ export class ExtensionController {
 		}, accent => this._gallery.setAccentColor(accent, false));
 		this._renderer.enable();
 		this._gallery.enable();
-		this._workspaceIntegration.enable(this._renderer.layer);
+		this._workspaceIntegration.enable(this._renderer.allLayersMap());
 		this._settings.connectObject('changed::layout-json', () => {
 			if (this._layout.isSaving)
 				return;
@@ -61,6 +61,17 @@ export class ExtensionController {
 		};
 		if (this._settings.settings_schema?.has_key('layout-edge-margin')) {
 			this._settings.connectObject('changed::layout-edge-margin', onSpacingChanged, this);
+		};
+		const onSecondaryChanged = () => this._renderer?.syncSecondaryMonitors(true);
+		for (const key of [
+			'secondary-monitor-mode',
+			'secondary-monitor-target',
+			'secondary-monitor-connectors',
+			'secondary-monitor-blur',
+		]) {
+			if (this._settings.settings_schema?.has_key(key)) {
+				this._settings.connectObject(`changed::${key}`, onSecondaryChanged, this);
+			};
 		};
 	};
 

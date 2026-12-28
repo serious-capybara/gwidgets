@@ -34,6 +34,12 @@ function teardownSharedWallpaper(layer) {
 	host?.destroy();
 };
 
+export function cleanupAllSharedWallpapers() {
+	for (const layer of [...sharedWallpapers.keys()]) {
+		teardownSharedWallpaper(layer);
+	};
+};
+
 function acquireSharedWallpaper(layer, monitorIndex) {
 	if (!layer) return null;
 	let entry = sharedWallpapers.get(layer);
@@ -51,6 +57,7 @@ function acquireSharedWallpaper(layer, monitorIndex) {
 	};
 
 	const monitor = Main.layoutManager.monitors[monitorIndex] ?? Main.layoutManager.primaryMonitor;
+	if (!monitor) return null;
 	const host = new St.Widget({
 		name: 'widgets-shared-wallpaper',
 		x: 0,
@@ -103,9 +110,11 @@ function acquireSharedWallpaper(layer, monitorIndex) {
 	}, host);
 
 	Main.layoutManager.connectObject('monitors-changed', () => {
-		const updated = Main.layoutManager.primaryMonitor ?? Main.layoutManager.monitors[entry.monitorIndex];
+		const updated = Main.layoutManager.monitors[entry.monitorIndex] ?? Main.layoutManager.primaryMonitor;
 		if (!updated || !entry.host || !entry.wallpaper) return;
+		entry.host.set_position(0, 0);
 		entry.host.set_size(updated.width, updated.height);
+		entry.wallpaper.set_position(0, 0);
 		entry.wallpaper.set_size(updated.width, updated.height);
 	}, host);
 
@@ -139,7 +148,9 @@ class BlurredSurface {
 
 	create() {
 		try {
-			const monitorIndex = Main.layoutManager.primaryIndex;
+			const monitorIndex = Number.isInteger(this._options.monitorIndex)
+				? this._options.monitorIndex
+				: Main.layoutManager.primaryIndex;
 			const monitor = Main.layoutManager.monitors[monitorIndex] ?? Main.layoutManager.primaryMonitor;
 			const useBmsPipeline = typeof this._options.attachPipeline === 'function';
 			this._surface = new St.Widget({
@@ -169,7 +180,7 @@ class BlurredSurface {
 					this._surface
 				);
 			} else {
-				wallpaper = new St.Widget({width: monitor.width, height: monitor.height});
+				wallpaper = new St.Widget({width: monitor?.width ?? 1920, height: monitor?.height ?? 1080});
 				wallpaper.connectObject('child-added', (container, child) => {
 					if (child instanceof Meta.BackgroundActor)
 						container.set_child_below_sibling(child, null);

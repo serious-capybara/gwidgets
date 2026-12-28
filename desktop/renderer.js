@@ -11,9 +11,10 @@ import {warn} from '../logger.js';
 import {WIDGETS, getLoadedWidgetModule, loadWidgetModule} from './catalog.js';
 import {DEFAULT_ZOOM, cornerSafePadding, effectiveBorderRadius, normalizeFonts, normalizeRatio, previewDimensions} from '../utils/widgetSize.js';
 import {sizeForWidget} from './layout.js';
-import {createBlurredSurface, raiseActor} from './surface.js';
+import {cleanupAllSharedWallpapers, createBlurredSurface, raiseActor} from './surface.js';
 import {DesktopEditor} from './editor.js';
 import {DesktopAppLauncher} from './appLauncher.js';
+import {SecondaryMonitorManager} from './secondaryMonitors.js';
 
 
 const ZERO_PADDING_WIDGETS = new Set(['clock', 'photos', 'music', 'screentime', 'applauncher']);
@@ -42,8 +43,10 @@ export class DesktopRenderer {
 		this._rebuiltMonitorHeight = 0;
 		this._previewQueue = [];
 		this._previewIdleId = 0;
+		this._raisingLayers = false;
 		this._editor = new DesktopEditor(this, layout, theme, onRemove, onResize, onFontChange, onRatioChange);
 		this._appLauncher = new DesktopAppLauncher(this);
+		this._secondaryMonitors = new SecondaryMonitorManager(settings, layout, this);
 	};
 
 	enable() {
@@ -52,6 +55,7 @@ export class DesktopRenderer {
 		Main.layoutManager.connectObject('monitors-changed', () => this._scheduleGeometrySync(), this);
 		Main.panel?.connectObject('notify::height', () => this._scheduleGeometrySync(), this);
 		this.rebuild();
+		this.syncSecondaryMonitors(true);
 	};
 
 	destroy() {
@@ -66,8 +70,12 @@ export class DesktopRenderer {
 		};
 		Main.layoutManager.disconnectObject(this);
 		Main.panel?.disconnectObject(this);
+		Main.layoutManager._backgroundGroup?.disconnectObject(this);
 		this._appLauncher.destroy();
+		this._secondaryMonitors?.destroy();
+		this._secondaryMonitors = null;
 		this._destroyLayer();
+		cleanupAllSharedWallpapers();
 		this._editor.destroy();
 		this._layoutSettings = null;
 		this._layout = null;
@@ -117,11 +125,50 @@ export class DesktopRenderer {
 		this._views.clear();
 	};
 
+	allLayersMap() {
+		const layers = new Map();
+		if (this._layer) {
+			const primaryIndex = Number.isInteger(Main.layoutManager.primaryIndex)
+				? Main.layoutManager.primaryIndex
+				: 0;
+			layers.set(primaryIndex, this._layer);
+		};
+		for (const [monitorIndex, actor] of this._secondaryMonitors?.getLayersMap() ?? []) {
+			if (actor) layers.set(monitorIndex, actor);
+		};
+		return layers;
+	};
+
+	raiseLayers() {
+		if (this._raisingLayers) return;
+		this._raisingLayers = true;
+		try {
+			if (this._layer) raiseActor(this._layer);
+			for (const actor of this._secondaryMonitors?.getLayersMap().values() ?? []) {
+				raiseActor(actor);
+			};
+		} finally {
+			this._raisingLayers = false;
+		};
+	};
+
+	syncWorkspaceSources() {
+		this._workspaceIntegration?.setSources(this.allLayersMap());
+	};
+
+	syncSecondaryMonitors(forceRebuild = false) {
+		if (!this._secondaryMonitors) return;
+		this._secondaryMonitors.sync({forceRebuild});
+		this.raiseLayers();
+		this.syncWorkspaceSources();
+		this._workspaceIntegration?.queueSync();
+	};
+
 	_destroyLayer() {
-		this._workspaceIntegration.setSource(null);
+		this._workspaceIntegration?.setSources(null);
 		this._clearViews();
 		if (this._layer) {
-			Main.layoutManager._backgroundGroup?.disconnectObject(this._layer);
+			Main.layoutManager._backgroundGroup?.disconnectObject(this);
 			this._layer.destroy();
 			this._layer = null;
 		};
@@ -145,13 +192,16 @@ export class DesktopRenderer {
 		});
 
 		backgroundGroup.add_child(this._layer);
-		raiseActor(this._layer);
+		this.raiseLayers();
+		backgroundGroup.disconnectObject(this);
 		backgroundGroup.connectObject(CHILD_ADDED, (_group, child) => {
-			if (this._layer && child !== this._layer) {
-				raiseActor(this._layer);
+			if (this._raisingLayers) return;
+			for (const layer of this.allLayersMap().values()) {
+				if (child === layer) return;
 			};
-		}, this._layer);
-		this._workspaceIntegration.setSource(this._layer);
+			this.raiseLayers();
+		}, this);
+		this.syncWorkspaceSources();
 		this._syncLayerGeometry(true);
 	};
 
@@ -179,15 +229,17 @@ export class DesktopRenderer {
 
 		this._layer.set_position(monitor.x, monitor.y);
 		this._layer.set_size(monitor.width, monitor.height);
-		raiseActor(this._layer);
-		const sizeChanged = monitor.width !== this._rebuiltMonitorWidth ||
+		const primarySizeChanged = monitor.width !== this._rebuiltMonitorWidth ||
 			monitor.height !== this._rebuiltMonitorHeight;
 		if (!initial && !this._rebuildIdleId) {
-			if (this._layout.adaptToMonitor() || sizeChanged) {
+			if (primarySizeChanged || this._layout.adaptToMonitor()) {
 				this.rebuild();
 				return;
 			};
+			this._secondaryMonitors?.sync();
 		};
+		this.raiseLayers();
+		this.syncWorkspaceSources();
 		this._editor.updateControlPosition();
 
 		this._workspaceIntegration.queueSync();
@@ -316,6 +368,9 @@ export class DesktopRenderer {
 			this._editor.raiseOverlays();
 			this._editor.restoreSelection();
 		};
+		this._secondaryMonitors?.queueSync();
+		this.raiseLayers();
+		this.syncWorkspaceSources();
 		this._workspaceIntegration.queueSync();
 	};
 
@@ -334,6 +389,8 @@ export class DesktopRenderer {
 		oldView.actor.destroy();
 
 		this._createWidget(widget);
+		this._secondaryMonitors?.queueSync();
+		this.syncWorkspaceSources();
 		this._workspaceIntegration.queueSync();
 
 		if (this._editMode) {
@@ -344,9 +401,23 @@ export class DesktopRenderer {
 		};
 	};
 
-	_createWidget(widget) {
+	createExternalWidget(layer, widget, {
+		monitorIndex = Main.layoutManager.primaryIndex,
+		allowBlur = true,
+		interactive = true,
+		editMode = false,
+		isMirror = false,
+	} = {}) {
+		if (!layer || !widget) return null;
 		const [width, height] = sizeForWidget(widget);
-		const baseTheme = this._theme.current();
+		const rawBaseTheme = this._theme.current();
+		const baseTheme = !allowBlur && rawBaseTheme.blur
+			? {
+				...rawBaseTheme,
+				blur: false,
+				background: rawBaseTheme.dark ? '#242424' : '#ffffff',
+			}
+			: rawBaseTheme;
 		const radius = effectiveBorderRadius(baseTheme.radius, width, height);
 		const cornerPadding = cornerSafePadding(width, height, radius, baseTheme.stroke !== false);
 		const isZeroPad = ZERO_PADDING_WIDGETS.has(widget.type);
@@ -362,9 +433,9 @@ export class DesktopRenderer {
 		const densityClass = densityStyleClass(widget.type, width, height);
 		const actorParams = {
 			style_class: `widget widget-${widget.type}${densityClass}`,
-			reactive: true,
-			can_focus: true,
-			track_hover: true,
+			reactive: interactive,
+			can_focus: interactive,
+			track_hover: interactive,
 		};
 		const style = this._theme.styleForWidget({...widget, width, height}, theme);
 		actorParams.style = style;
@@ -374,7 +445,7 @@ export class DesktopRenderer {
 				style_class: `${actorParams.style_class} widget-blurred-surface`,
 				style: `color: ${theme.text};`})
 			: new St.BoxLayout({...actorParams, ...VERTICAL});
-		this._layer.add_child(actor);
+		layer.add_child(actor);
 		actor.set_clip_to_allocation(true);
 		actor.set_size(width, height);
 		const strokeInset = theme.stroke !== false ? 1 : 0;
@@ -386,6 +457,7 @@ export class DesktopRenderer {
 		if (blurredSurface) {
 			try {
 				const blurredBackground = createBlurredSurface(actor, {
+					monitorIndex,
 					radius: theme.bms?.enabled ? theme.bms.radius : 18,
 					brightness: theme.bms?.enabled ? theme.bms.brightness : 1,
 					cornerRadius: Math.max(0, theme.radius - strokeInset),
@@ -419,15 +491,27 @@ export class DesktopRenderer {
 			body,
 			editBorder: null,
 			removeButton: null,
+			isMirror: Boolean(isMirror),
 		};
+
+		this._renderWidget(widget, body, theme, editMode, interactive);
+		return view;
+	};
+
+	_createWidget(widget) {
+		const view = this.createExternalWidget(this._layer, widget, {
+			monitorIndex: Main.layoutManager.primaryIndex,
+			allowBlur: true,
+			interactive: true,
+			editMode: this._editMode,
+		});
+		if (!view) return;
 		this._views.set(widget.id, view);
 
 		if (this._editMode) {
 			this._editor.makeDraggable(view);
 			this._editor.addControls(view);
 		};
-
-		this._renderWidget(widget, body, theme, this._editMode);
 	};
 
 
@@ -524,6 +608,7 @@ export class DesktopRenderer {
 			view.actor.set_position(widget.x, widget.y);
 			view.actor.set_size(widget.width, widget.height);
 			this._editor.syncControls(widget);
+			this._secondaryMonitors?.queueSync();
 			return;
 		};
 
@@ -537,5 +622,6 @@ export class DesktopRenderer {
 		});
 
 		this._editor.syncControls(widget, true);
+		this._secondaryMonitors?.queueSync();
 	};
 };

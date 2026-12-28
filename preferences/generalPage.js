@@ -2,6 +2,7 @@ import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
+import {createDisplayGroup} from './displayGroup.js';
 import {createShortcutRow, createSwitchRow, showToast} from './helpers.js';
 
 const GALLERY_SHORTCUT_KEY = 'toggle-gallery';
@@ -78,6 +79,9 @@ export function createGeneralPage({settings, window, toastOverlay, _}) {
 		_('Display the widget gallery button in the GNOME top panel')
 	));
 	page.add(widgetsGroup);
+
+	const displayGroup = createDisplayGroup({settings, _});
+	page.add(displayGroup.group);
 
 	const layoutGroup = new Adw.PreferencesGroup({
 		title: _('Layout'),
@@ -227,6 +231,7 @@ export function createGeneralPage({settings, window, toastOverlay, _}) {
 		destroyed = true;
 		cancellable.cancel();
 		settings.disconnect(shortcutSignalId);
+		displayGroup.destroy();
 	});
 
 	return page;

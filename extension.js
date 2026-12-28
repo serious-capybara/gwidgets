@@ -37,8 +37,10 @@ export default class DesktopWidgetsExtension extends Extension {
 	};
 
 	_removeGalleryKeybinding() {
-		Main.wm.removeKeybinding('toggle-gallery');
-		this._galleryKeybindingInstalled = false;
+		if (this._galleryKeybindingInstalled) {
+			Main.wm.removeKeybinding('toggle-gallery');
+			this._galleryKeybindingInstalled = false;
+		};
 	};
 
 	setEditMode(enabled) {

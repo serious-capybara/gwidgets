@@ -150,5 +150,39 @@
 			<summary>Solid surface default migration</summary>
 			<description>Tracks migration to solid widget surfaces by default.</description>
 		</key>
+		<key name="secondary-monitor-mode" type="s">
+			<choices>
+				<choice value="off" />
+				<choice value="mirror" />
+				<choice value="clone" />
+			</choices>
+			<default>'off'</default>
+			<summary>Secondary monitor widget mode</summary>
+			<description>Choose whether secondary displays show no widgets, a mirror layout, or a scaled clone of the primary display.</description>
+		</key>
+		<key name="secondary-monitor-target" type="s">
+			<choices>
+				<choice value="all" />
+				<choice value="selected" />
+			</choices>
+			<default>'all'</default>
+			<summary>Secondary monitor target</summary>
+			<description>Apply secondary monitor widgets to all secondary displays or only selected connectors.</description>
+		</key>
+		<key name="secondary-monitor-connectors" type="as">
+			<default>[]</default>
+			<summary>Selected secondary monitor connectors</summary>
+			<description>Connector names enabled when secondary monitor target is set to selected.</description>
+		</key>
+		<key name="secondary-monitor-blur" type="b">
+			<default>false</default>
+			<summary>Blur widgets on secondary monitors</summary>
+			<description>Allow translucent blurred widget surfaces on secondary monitor mirror layouts.</description>
+		</key>
+		<key name="runtime-displays-json" type="s">
+			<default>'[]'</default>
+			<summary>Runtime monitor descriptors</summary>
+			<description>JSON snapshot of currently connected displays published for preferences UI.</description>
+		</key>
 	</schema>
 </schemalist>
