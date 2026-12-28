@@ -25,9 +25,19 @@ function destroyActor(actor) {
 };
 
 function workspacesInView(view) {
-  if (!view) return [];
-  if (Array.isArray(view._workspaces)) return view._workspaces;
-  return view._workspace ? [view._workspace] : [];
+  const target = view?._workspacesView ?? view;
+  if (!target) return [];
+  if (Array.isArray(target._workspaces)) return target._workspaces;
+  return target._workspace ? [target._workspace] : [];
+};
+
+function findViewForMonitor(views, monitorIndex) {
+  if (!Array.isArray(views)) return null;
+  const direct = views[monitorIndex];
+  if (direct && (!Number.isInteger(direct._monitorIndex) || direct._monitorIndex === monitorIndex)) {
+    return direct;
+  };
+  return views.find(v => v?._monitorIndex === monitorIndex) ?? null;
 };
 
 export class WorkspaceIntegration {
@@ -37,7 +47,7 @@ export class WorkspaceIntegration {
     this._thumbnailsBox = null;
     this._sources = new Map();
     this._overviewClones = new Map();
-    this._observedViews = new Set();
+    this._observedActors = new Set();
     this._overviewSyncId = 0;
     this._workspaceAnimationClones = new Set();
   };
@@ -53,6 +63,15 @@ export class WorkspaceIntegration {
     Main.uiGroup.connectObject(CHILD_ADDED, (_group, child) => {
       if (child instanceof WorkspaceAnimationMonitorGroup) {
         this._addWorkspaceAnimationMonitorGroup(child);
+      };
+    }, this);
+
+    Main.layoutManager.overviewGroup?.connectObject(CHILD_ADDED, (_group, child) => {
+      if (child && ('_workspacesView' in child || '_thumbnails' in child)) {
+        this._attachSecondaryDisplay(child);
+        if (this._overview?.visible || this._overview?.visibleTarget) {
+          this.queueSync();
+        };
       };
     }, this);
 
@@ -97,6 +116,7 @@ export class WorkspaceIntegration {
   destroy() {
     this._cancelSync();
     Main.uiGroup.disconnectObject(this);
+    Main.layoutManager.overviewGroup?.disconnectObject(this);
     this._workspacesDisplay?.disconnectObject(this);
     this._thumbnailsBox?.disconnectObject(this);
     this._workspacesDisplay = null;
@@ -156,14 +176,14 @@ export class WorkspaceIntegration {
   };
 
   desktopPointForStagePoint(stageX, stageY) {
-		if (!Main.overview.visible && !Main.overview.visibleTarget) {
+		const primaryIndex = Main.layoutManager.primaryIndex;
+		const monitor = Main.layoutManager.primaryMonitor;
+		if (!monitor || (!Main.overview.visible && !Main.overview.visibleTarget)) {
 			return null;
 		};
 
 		for (const {clone, target} of this._overviewClones.values()) {
-			const monitorIndex = target?.monitorIndex ?? Main.layoutManager.primaryIndex;
-			const monitor = Main.layoutManager.monitors?.[monitorIndex] ?? Main.layoutManager.primaryMonitor;
-			if (!monitor) continue;
+			if (target?.monitorIndex !== primaryIndex) continue;
 			const [x, y] = clone.get_transformed_position();
 			const [width, height] = clone.get_transformed_size();
 			if (width <= 0 || height <= 0 || stageX < x || stageX > x + width || stageY < y || stageY > y + height) {
@@ -205,15 +225,22 @@ export class WorkspaceIntegration {
   };
 
   _clearOverviewClones() {
-    for (const view of this._observedViews) {
-      view.disconnectObject(this);
+    for (const actor of this._observedActors) {
+      actor.disconnectObject(this);
     };
-    this._observedViews.clear();
+    this._observedActors.clear();
     for (const { clone } of [...this._overviewClones.values()]) {
       destroyActor(clone);
     };
 
     this._overviewClones.clear();
+  };
+
+  _observeOverviewActor(actor, setupSignals) {
+    if (!actor || this._observedActors.has(actor)) return;
+    this._observedActors.add(actor);
+    actor.connectObject('destroy', () => this._observedActors.delete(actor), this);
+    setupSignals(actor);
   };
 
   _clearWorkspaceAnimationClones() {
@@ -265,7 +292,8 @@ export class WorkspaceIntegration {
   };
 
   _addWorkspaceAnimationMonitorGroup(monitorGroup) {
-    if (!this._sourceForMonitor(monitorGroup?.index)) return;
+    const monitorIndex = monitorGroup?._monitor?.index ?? monitorGroup?.index;
+    if (!this._sourceForMonitor(monitorIndex)) return;
 
     for (const workspaceGroup of monitorGroup._workspaceGroups ?? []) {
       this._addWorkspaceAnimationClone(workspaceGroup);
@@ -326,19 +354,54 @@ export class WorkspaceIntegration {
   };
 
   _attachWorkspacesView(view) {
-    const workspaces = workspacesInView(view);
-    if (this._sources.size === 0 || workspaces.length === 0) {
+    const targetView = view?._workspacesView ?? view;
+    const workspaces = workspacesInView(targetView);
+    if (this._sources.size === 0 || !targetView) {
       return;
     };
-    if (!this._observedViews.has(view)) {
-      this._observedViews.add(view);
-      view.connectObject(
-        CHILD_ADDED, (_v, child) => this._attachWorkspace(child),
-        'destroy', () => this._observedViews.delete(view),
-        this);
-    };
+    this._observeOverviewActor(targetView, observed => {
+      observed.connectObject(CHILD_ADDED, (_v, child) => this._attachWorkspace(child), this);
+    });
     for (const workspace of workspaces) {
       this._attachWorkspace(workspace);
+    };
+  };
+
+  _attachThumbnailsBox(box) {
+    if (!box || this._sources.size === 0) return;
+    this._observeOverviewActor(box, observed => {
+      observed.connectObject(
+        CHILD_ADDED, (_b, thumbnail) => this._attachThumbnail(thumbnail),
+        'notify::visible', () => {
+          if (observed.visible && (this._overview?.visible || this._overview?.visibleTarget)) {
+            this.queueSync();
+          };
+        },
+        this);
+    });
+    for (const thumbnail of box._thumbnails ?? []) {
+      this._attachThumbnail(thumbnail);
+    };
+  };
+
+  _attachSecondaryDisplay(display) {
+    if (!display || this._sources.size === 0) return;
+    this._observeOverviewActor(display, observed => {
+      observed.connectObject(CHILD_ADDED, (_d, child) => {
+        if (child === observed._workspacesView || Array.isArray(child?._workspaces) || child?._workspace) {
+          this._attachWorkspacesView(child);
+          this.queueSync();
+        } else if (child === observed._thumbnails || Array.isArray(child?._thumbnails)) {
+          this._attachThumbnailsBox(child);
+          this.queueSync();
+        };
+      }, this);
+    });
+    if (display._workspacesView) {
+      this._attachWorkspacesView(display._workspacesView);
+    };
+    if (display._thumbnails) {
+      this._attachThumbnailsBox(display._thumbnails);
     };
   };
 
@@ -362,12 +425,20 @@ export class WorkspaceIntegration {
       const monitor = Main.layoutManager.monitors?.[monitorIndex];
       if (!monitor) continue;
 
-      const workspaceView = views?.[monitorIndex];
-      if (workspaceView) {
-        this._attachWorkspacesView(workspaceView);
+      const rawView = findViewForMonitor(views, monitorIndex);
+      if (rawView && ('_workspacesView' in rawView || '_thumbnails' in rawView)) {
+        this._attachSecondaryDisplay(rawView);
+        for (const thumbnail of rawView._thumbnails?._thumbnails ?? []) {
+          const thumbEntry = this._thumbnailTarget(thumbnail, monitor, monitorIndex);
+          if (thumbEntry) {
+            targets.set(thumbEntry.container, thumbEntry.target);
+          };
+        };
+      } else if (rawView) {
+        this._attachWorkspacesView(rawView);
       };
 
-      for (const workspace of workspacesInView(workspaceView)) {
+      for (const workspace of workspacesInView(rawView)) {
         const entry = this._workspaceTarget(workspace, monitor, monitorIndex);
         if (entry) {
           targets.set(entry.container, entry.target);
