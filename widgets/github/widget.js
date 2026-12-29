@@ -20,7 +20,6 @@ import {
 	clearGithubCache,
 } from './api.js';
 import {
-	EMPTY_CELL_COLOR,
 	formatCount,
 	computeStats,
 	computeGithubLayout,
@@ -52,15 +51,31 @@ export function style(theme) {
 	return surfaceStyle(theme);
 };
 
-export function render({body, widget, theme, sizeForWidget, settings, refresh, isPreview = false}) {
+export function formatCommitBadge(yearTotal, metrics) {
+	const countText = formatCount(yearTotal);
+	const availW = metrics?.layout?.badgeAvailW ?? 0;
+	const font = metrics?.layout?.badge ?? 10;
+	if (availW >= Math.ceil(font * 6.0)) {
+		return _('%s commits').format(countText);
+	};
+	return countText;
+};
+
+function configureSingleLine(labelWidget, ellipsize = Pango.EllipsizeMode.END) {
+	labelWidget.clutter_text.line_wrap = false;
+	labelWidget.clutter_text.single_line_mode = true;
+	labelWidget.clutter_text.ellipsize = ellipsize;
+};
+
+export function render({body, widget, theme, sizeForWidget, settings, refresh, editMode = false, isPreview = false}) {
 	if (!isPreview) {
 		watchSettings(body, settings, ['github-username', 'github-use-green'], refresh);
 	};
 
 	const useGreen = settingBoolean(settings, 'github-use-green');
 	const [refW, refH] = sizeForWidget ? sizeForWidget(widget) : [480, 216];
-	const metrics = computeGithubLayout(refW, refH, theme, useGreen);
-	const {textColor, levelColors, isMini, isLarge, layout} = metrics;
+	const metrics = computeGithubLayout(refW, refH, theme, useGreen, {editMode, isPreview});
+	const {textColor, mutedColor, levelColors, emptyCellColor, isMini, stackedHeader, showFooter, legendMode, layout} = metrics;
 	const textRgba = a => cssColorToRgba(textColor, a);
 	const avatarSize = layout.avatar;
 
@@ -94,7 +109,7 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		...HORIZONTAL,
 		x_align: Clutter.ActorAlign.FILL,
 		x_expand: true,
-		style: `spacing: ${isMini ? 5 : 8}px;`,
+		style: `spacing: ${layout.headerGap}px;${!stackedHeader && layout.editRightReserve > 0 ? ` padding-right: ${layout.editRightReserve}px;` : ''}`,
 	});
 
 	const avatarInitialsLabel = new St.Label({
@@ -123,33 +138,33 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		x_expand: true,
 		x_align: Clutter.ActorAlign.FILL,
 		y_align: Clutter.ActorAlign.CENTER,
-		style: `font-size: ${layout.username}px; color: ${textColor};`,
+		style: `font-size: ${layout.username}px; color: ${textColor};${stackedHeader && layout.editRightReserve > 0 ? ` padding-right: ${layout.editRightReserve}px;` : ''}`,
 		reactive: true,
 		can_focus: true,
 		accessible_name: _('Edit GitHub username'),
 	});
-	usernameLabel.clutter_text.line_wrap = false;
-	usernameLabel.clutter_text.single_line_mode = true;
-	usernameLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+	configureSingleLine(usernameLabel, Pango.EllipsizeMode.END);
 
 	const usernameEntry = new St.Entry({
 		can_focus: true,
 		x_expand: true,
 		y_align: Clutter.ActorAlign.CENTER,
-		style: `font-size: ${layout.username}px; color: ${textColor}; width: ${layout.entryWidth}px;`,
+		style: `font-size: ${layout.username}px; color: ${textColor}; width: ${stackedHeader ? layout.entryWidth : Math.max(40, layout.entryWidth - avatarSize - layout.headerGap)}px;`,
 	});
 	usernameEntry.hide();
 
+	const badgeEllipsize = layout.badgeAvailW >= Math.ceil(layout.badge * 2.6)
+		? Pango.EllipsizeMode.NONE
+		: Pango.EllipsizeMode.END;
 	const badgeLabel = new St.Label({
-		style_class: 'widget-github-bold',
+		style_class: stackedHeader ? 'widget-github-secondary' : 'widget-github-bold',
 		text: '',
 		x_expand: false,
+		x_align: stackedHeader ? Clutter.ActorAlign.START : Clutter.ActorAlign.END,
 		y_align: Clutter.ActorAlign.CENTER,
-		style: `font-size: ${layout.badge || 11}px; color: ${textColor};`,
+		style: `font-size: ${layout.badge}px; color: ${stackedHeader ? mutedColor : textColor};${stackedHeader && layout.row2EditReserve > 0 ? ` padding-right: ${layout.row2EditReserve}px;` : ''}`,
 	});
-	badgeLabel.clutter_text.line_wrap = false;
-	badgeLabel.clutter_text.single_line_mode = true;
-	badgeLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+	configureSingleLine(badgeLabel, badgeEllipsize);
 
 	const statusFont = layout.footerFont || Math.max(8, layout.badge);
 	const statusLabel = new St.Label({
@@ -158,69 +173,86 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		x_expand: true,
 		x_align: Clutter.ActorAlign.FILL,
 		y_align: Clutter.ActorAlign.CENTER,
-		style: `font-size: ${statusFont}px; color: ${textColor};`,
+		style: `font-size: ${statusFont}px; color: ${mutedColor};`,
 	});
-	statusLabel.clutter_text.line_wrap = false;
-	statusLabel.clutter_text.single_line_mode = true;
-	statusLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+	configureSingleLine(statusLabel, Pango.EllipsizeMode.END);
 	const setStatus = text => {
 		statusLabel.text = text;
 	};
 
-	headerBox.add_child(avatarWidget);
-	headerBox.add_child(usernameLabel);
-	headerBox.add_child(usernameEntry);
-	headerBox.add_child(badgeLabel);
+	let headerTitleCol = null;
+	if (stackedHeader) {
+		headerTitleCol = new St.BoxLayout({
+			...VERTICAL,
+			x_expand: true,
+			y_align: Clutter.ActorAlign.CENTER,
+			style: 'spacing: 2px;',
+		});
+		headerTitleCol.add_child(usernameLabel);
+		headerTitleCol.add_child(badgeLabel);
+		headerBox.add_child(avatarWidget);
+		headerBox.add_child(headerTitleCol);
+		headerBox.add_child(usernameEntry);
+	} else {
+		headerBox.add_child(avatarWidget);
+		headerBox.add_child(usernameLabel);
+		headerBox.add_child(usernameEntry);
+		headerBox.add_child(badgeLabel);
+	};
 	mainBox.add_child(headerBox);
 
 	const heatmap = createHeatmapView({
 		metrics,
 		useGreen,
-		bgColor: theme.background,
+		emptyCellColor,
 		ownerActor: mainBox,
 	});
 	mainBox.add_child(heatmap.actor);
 
-	const statsView = isLarge ? createStatsView(metrics) : null;
+	const statsView = createStatsView(metrics);
 	if (statsView) mainBox.add_child(statsView.actor);
 
-	if (!isMini && refH >= 155) {
+	if (showFooter) {
 		const footerBox = new St.BoxLayout({
 			...HORIZONTAL,
 			x_align: Clutter.ActorAlign.FILL,
 			x_expand: true,
-			style: 'spacing: 8px;',
+			style: 'spacing: 6px;',
 		});
 		footerBox.add_child(statusLabel);
 
-		if (metrics.contentW >= 185) {
+		if (legendMode !== 'none') {
 			const legendBox = new St.BoxLayout({
 				y_align: Clutter.ActorAlign.CENTER,
 				x_align: Clutter.ActorAlign.END,
 				x_expand: false,
 				style_class: 'widget-github-legend',
 			});
-			const legendFont = layout.footerFont || 12;
-			const legendCellSize = Math.max(6, Math.min(13, Math.round(legendFont * 0.85)));
-			legendBox.add_child(new St.Label({
-				style_class: 'widget-github-secondary widget-github-legend-less',
-				text: _('Less'),
-				y_align: Clutter.ActorAlign.CENTER,
-				style: `font-size: ${legendFont}px; color: ${textColor};`,
-			}));
-			for (const color of [EMPTY_CELL_COLOR, ...levelColors.slice().reverse()]) {
+			const legendFont = layout.footerFont || 10;
+			const legendCellSize = Math.max(5, Math.min(11, Math.round(legendFont * 0.82)));
+			if (legendMode === 'full') {
+				legendBox.add_child(new St.Label({
+					style_class: 'widget-github-secondary widget-github-legend-less',
+					text: _('Less'),
+					y_align: Clutter.ActorAlign.CENTER,
+					style: `font-size: ${legendFont}px; color: ${mutedColor};`,
+				}));
+			};
+			for (const color of [emptyCellColor, ...levelColors.slice().reverse()]) {
 				legendBox.add_child(new St.Widget({
 					style_class: 'widget-github-legend-cell',
 					y_align: Clutter.ActorAlign.CENTER,
 					style: `background-color: ${color}; width: ${legendCellSize}px; height: ${legendCellSize}px;`,
 				}));
 			};
-			legendBox.add_child(new St.Label({
-				style_class: 'widget-github-secondary widget-github-legend-more',
-				text: _('More'),
-				y_align: Clutter.ActorAlign.CENTER,
-				style: `font-size: ${legendFont}px; color: ${textColor};`,
-			}));
+			if (legendMode === 'full') {
+				legendBox.add_child(new St.Label({
+					style_class: 'widget-github-secondary widget-github-legend-more',
+					text: _('More'),
+					y_align: Clutter.ActorAlign.CENTER,
+					style: `font-size: ${legendFont}px; color: ${mutedColor};`,
+				}));
+			};
 			footerBox.add_child(legendBox);
 		};
 		mainBox.add_child(footerBox);
@@ -286,8 +318,7 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 			() => !state.cancellable.is_cancelled() && requestGeneration === state.requestGeneration &&
 				requestedUsername === username && mainBox.get_parent() === body,
 			({byDate, yearTotal}) => {
-				const countText = formatCount(yearTotal);
-				badgeLabel.text = metrics.contentW < 115 ? countText : _('%s commits').format(countText);
+				badgeLabel.text = formatCommitBadge(yearTotal, metrics);
 				const now = GLib.DateTime.new_now_local();
 				setStatus(isMini ? now.format('%H:%M') : _('Synced %s').format(now.format('%H:%M')));
 				latestByDate = byDate;
@@ -313,7 +344,12 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		if (state.editing) return;
 		state.editing = true;
 		usernameEntry.text = username;
-		usernameLabel.hide();
+		if (stackedHeader && headerTitleCol) {
+			avatarWidget.hide();
+			headerTitleCol.hide();
+		} else {
+			usernameLabel.hide();
+		};
 		usernameEntry.show();
 		global.stage.set_key_focus(usernameEntry);
 	};
@@ -323,7 +359,12 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		state.editing = false;
 		const submitted = normalizeUsername(usernameEntry.get_text());
 		usernameEntry.hide();
-		usernameLabel.show();
+		if (stackedHeader && headerTitleCol) {
+			avatarWidget.show();
+			headerTitleCol.show();
+		} else {
+			usernameLabel.show();
+		};
 		if (global.stage.get_key_focus() === usernameEntry) {
 			global.stage.set_key_focus(null);
 		};
@@ -476,7 +517,7 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 		const latestYear = yearKeys.length ? yearKeys[yearKeys.length - 1] : null;
 		const sumAll = [...cached.values()].reduce((a, b) => a + b, 0);
 		const yearTotal = latestYear !== null ? (data.total[latestYear] ?? sumAll) : sumAll;
-		badgeLabel.text = _('%s commits').format(formatCount(yearTotal));
+		badgeLabel.text = formatCommitBadge(yearTotal, metrics);
 		setStatus(isMini ? _('Cached') : _('Cached offline'));
 		renderContributionStats(cached);
 		const fetchedAt = Number(data.fetchedAt);
@@ -484,6 +525,7 @@ export function render({body, widget, theme, sizeForWidget, settings, refresh, i
 	};
 
 	heatmap.renderMatrix(null);
+	renderContributionStats(new Map());
 	updateHeader();
 
 	if (isPreview) {

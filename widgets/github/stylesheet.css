@@ -1,10 +1,12 @@
 .widget-github-bold,
 .widget-github-secondary {
 	font-weight: 700;
+	line-height: 1.15em;
 }
 
-.widget-github-secondary {
-	opacity: 0.55;
+.widget-github-day-label {
+	font-weight: 600;
+	line-height: 1em;
 }
 
 .widget-github-avatar {
@@ -14,7 +16,7 @@
 
 .widget-github-stats {
 	spacing: 6px;
-	margin-top: 4px;
+	margin-top: 2px;
 }
 
 .widget-github-legend {
@@ -22,11 +24,11 @@
 }
 
 .widget-github-legend-less {
-	margin-right: 3px;
+	margin-right: 2px;
 }
 
 .widget-github-legend-more {
-	margin-left: 3px;
+	margin-left: 2px;
 }
 
 .widget-github-legend-cell {
@@ -38,12 +40,18 @@
 	spacing: 8px;
 }
 
+.widget-github-stat-chip {
+	border-radius: 8px;
+	spacing: 4px;
+}
+
 .widget-github-stat-label {
-	font-weight: 400;
-	opacity: 0.55;
+	font-weight: 500;
+	line-height: 1.15em;
 }
 
 .widget-github-stat-value {
 	font-weight: 700;
 	font-feature-settings: "tnum";
+	line-height: 1.15em;
 }
